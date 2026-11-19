@@ -53,57 +53,16 @@ async def deny_todo_json_hook(
     }
 
 
-async def run_agent(prompt: str, workdir: Path, model: str, max_turns: int) -> str:
-    """エージェントを新規セッションで 1 回実行し、ResultMessage の subtype を返す。"""
-    from claude_agent_sdk import (
-        AssistantMessage,
-        ClaudeAgentOptions,
-        HookMatcher,
-        ResultMessage,
-        TextBlock,
-        ToolUseBlock,
-        query,
-    )
+async def run_agent(prompt, workdir, model, max_turns, catalog, limits):
+    from claude_agent_sdk import ClaudeAgentOptions, HookMatcher
+    from util.agent_run import run_query
 
+    info = catalog.get(model)
     options = ClaudeAgentOptions(
-        model=model,
-        system_prompt=build_system_prompt(workdir),
+        model=info.id, system_prompt=build_system_prompt(workdir),
         allowed_tools=["Read", "Write", "Edit", "Glob", "Grep"],
-        permission_mode="acceptEdits",
-        cwd=str(workdir),
-        max_turns=max_turns,
-        setting_sources=[],
-        hooks={
-            "PreToolUse": [
-                HookMatcher(
-                    matcher="Read|Write|Edit|Glob|Grep",
-                    hooks=[deny_todo_json_hook],
-                )
-            ]
-        },
+        permission_mode="acceptEdits", cwd=str(workdir), max_turns=max_turns,
+        max_budget_usd=limits.max_budget_usd, setting_sources=[],
+        hooks={"PreToolUse": [HookMatcher(matcher="Read|Write|Edit|Glob|Grep", hooks=[deny_todo_json_hook])]},
     )
-
-    subtype = "no_result"
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    print(f"  agent: {block.text}", flush=True)
-                elif isinstance(block, ToolUseBlock):
-                    print(
-                        f"  [tool] {block.name}: {summarize_tool_input(block.input)}",
-                        flush=True,
-                    )
-        elif isinstance(message, ResultMessage):
-            subtype = message.subtype
-            detail = ""
-            if message.subtype != "success":
-                detail = f" errors={message.errors}"
-            elif message.is_error:
-                detail = f" (warning: is_error=True, api_error_status={message.api_error_status})"
-            print(
-                f"  result: subtype={message.subtype} turns={message.num_turns}"
-                f" cost=${message.total_cost_usd}{detail}",
-                flush=True,
-            )
-    return subtype
+    return await run_query(prompt, options, model, info, limits)

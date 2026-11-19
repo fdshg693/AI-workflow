@@ -18,9 +18,9 @@ from todo_detail_runner import (
     touches_protected_todo,
 )
 from todo_state import load_todo_state, save_todo
-from util.models import load_catalog
+from util.config import load_catalog
 
-CATALOG = load_catalog()
+CATALOG = load_catalog(Path(__file__).resolve().parents[1] / "config.example.toml")
 FALLBACK = CATALOG.default_id
 
 
@@ -337,7 +337,7 @@ class PromptModelTest(unittest.TestCase):
             resolved_model=FALLBACK,
         )
         self.assertIn("`haiku`", text)
-        self.assertIn(CATALOG.get("fable").evaluation, text)
+        self.assertIn(CATALOG.get("fable").note, text)
         self.assertIn(f"省略時の model は `{FALLBACK}`", text)
 
     def test_split_prompt_mentions_parent_model(self):

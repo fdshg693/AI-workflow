@@ -8,7 +8,7 @@ from typing import Any
 
 import _paths  # noqa: F401
 from constants import TODO_FILE
-from util.models import ModelCatalog, normalize_model
+from util.config import ModelCatalog, normalize_model
 
 
 def normalize_detail(value: Any) -> str:

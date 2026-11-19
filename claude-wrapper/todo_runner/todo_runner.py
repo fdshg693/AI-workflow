@@ -39,7 +39,8 @@ _WRAPPER_ROOT = Path(__file__).resolve().parents[1]
 if str(_WRAPPER_ROOT) not in sys.path:
     sys.path.insert(0, str(_WRAPPER_ROOT))
 
-from util.models import load_catalog  # noqa: E402
+from util.config import load_config
+from util.agent_run import run_query  # noqa: E402
 
 TODO_FILE = "todo.json"
 NEXT_FILE = "NEXT.md"
@@ -178,42 +179,15 @@ def summarize_tool_input(tool_input: dict) -> str:
     return text if len(text) <= 120 else text[:117] + "..."
 
 
-async def run_agent(prompt: str, workdir: Path, model: str, max_turns: int) -> str:
-    """エージェントを新規セッションで 1 回実行し、ResultMessage の subtype を返す。
-
-    continue_conversation / resume を渡さないため、呼び出しごとに
-    会話コンテキストは完全にリセットされる。
-    """
+async def run_agent(prompt, workdir, model, max_turns, catalog, limits):
+    info = catalog.get(model)
     options = ClaudeAgentOptions(
-        model=model,
-        system_prompt=build_system_prompt(workdir),
+        model=info.id, system_prompt=build_system_prompt(workdir),
         allowed_tools=["Read", "Write", "Edit", "Glob", "Grep"],
-        permission_mode="acceptEdits",
-        cwd=str(workdir),
-        max_turns=max_turns,
-        setting_sources=[],  # ユーザー/プロジェクト設定を読み込まず再現性を確保
+        permission_mode="acceptEdits", cwd=str(workdir), max_turns=max_turns,
+        max_budget_usd=limits.max_budget_usd, setting_sources=[],
     )
-
-    subtype = "no_result"
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    print(f"  agent: {block.text}")
-                elif isinstance(block, ToolUseBlock):
-                    print(f"  [tool] {block.name}: {summarize_tool_input(block.input)}")
-        elif isinstance(message, ResultMessage):
-            subtype = message.subtype
-            detail = ""
-            if message.subtype != "success":
-                detail = f" errors={message.errors}"
-            elif message.is_error:
-                detail = f" (warning: is_error=True, api_error_status={message.api_error_status})"
-            print(
-                f"  result: subtype={message.subtype} turns={message.num_turns}"
-                f" cost=${message.total_cost_usd}{detail}"
-            )
-    return subtype
+    return await run_query(prompt, options, model, info, limits)
 
 
 async def run(
@@ -223,6 +197,7 @@ async def run(
     max_iterations: int,
     max_turns: int,
     max_stagnant: int,
+    catalog, limits,
 ) -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     print(f"作業ディレクトリ: {workdir}")
@@ -244,7 +219,7 @@ async def run(
 
         total = len(state["tasks"]) if state else 0
         print(f"\n=== イテレーション {iteration} (done={count_done(state)}/{total}) ===")
-        subtype = await run_agent(prompt, workdir, model, max_turns)
+        subtype = await run_agent(prompt, workdir, model, max_turns, catalog, limits)
         if subtype != "success":
             print(f"\nエージェントが異常終了しました（subtype={subtype}）。中断します。")
             return 1
@@ -269,7 +244,9 @@ async def run(
 
 def main() -> None:
     try:
-        catalog = load_catalog()
+        config = load_config()
+        catalog = config.catalog
+        limits = config.limits["todo_runner"]
     except (OSError, ValueError) as exc:
         raise SystemExit(f"モデルカタログを読めません: {exc}") from exc
 
@@ -288,24 +265,27 @@ def main() -> None:
     parser.add_argument(
         "--max-iterations",
         type=int,
-        default=20,
-        help="エージェント呼び出しの上限回数（既定: 20）",
+        default=limits.max_iterations,
+        help=f"エージェント呼び出しの上限回数（既定: {limits.max_iterations}）",
     )
     parser.add_argument(
         "--max-turns",
         type=int,
-        default=15,
-        help="1 回の実行内でのエージェントのターン上限（既定: 15）",
+        default=limits.max_turns,
+        help=f"1 回の実行内でのエージェントのターン上限（既定: {limits.max_turns}）",
     )
     parser.add_argument(
         "--max-stagnant",
         type=int,
-        default=3,
-        help="完了タスク数が増えないまま許容する連続回数（既定: 3）",
+        default=limits.max_stagnant,
+        help=f"完了タスク数が増えないまま許容する連続回数（既定: {limits.max_stagnant}）",
     )
     args = parser.parse_args()
+    for key in ("max_iterations", "max_turns", "max_stagnant"):
+        if getattr(args, key) <= 0:
+            parser.error(f"--{key.replace(chr(95), chr(45))} は正の整数が必要です")
     if not catalog.is_allowed(args.model):
-        parser.error(f"不明な --model {args.model!r}（許可: {catalog.allowed_text()}）")
+        parser.error(f"不明な --model {args.model!r}（許可: {catalog.allowed_text()}）。実 ID はカタログの id に書いてください")
 
     exit_code = asyncio.run(
         run(
@@ -315,6 +295,7 @@ def main() -> None:
             max_iterations=args.max_iterations,
             max_turns=args.max_turns,
             max_stagnant=args.max_stagnant,
+            catalog=catalog, limits=limits,
         )
     )
     raise SystemExit(exit_code)

@@ -12,7 +12,7 @@ detail モード:
 使い方:
     python todo_detail_runner/todo_detail_runner.py "達成したい目標" [--workdir DIR] [--model haiku]
 
-各タスクの model は util/models.json のカタログ id。省略時は --model。
+各タスクの model は config.toml のカタログエイリアス。省略時は --model。
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ from pathlib import Path
 import _paths  # noqa: F401
 from agent import run_agent, touches_protected_todo
 from constants import TODO_FILE
-from util.models import (
+from util.config import (
     ModelCatalog,
     invalid_tasks_model_error,
-    load_catalog,
+    load_config,
     normalize_model,
     resolve_task_model,
 )
@@ -86,6 +86,7 @@ async def run(
     max_turns: int,
     max_stagnant: int,
     catalog: ModelCatalog,
+    limits,
 ) -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     print(f"作業ディレクトリ: {workdir}", flush=True)
@@ -147,7 +148,7 @@ async def run(
             print(f"対象: 初回 plan（model={task_model}）", flush=True)
 
         clear_result_file(workdir)
-        subtype = await run_agent(prompt, workdir, task_model, max_turns)
+        subtype = await run_agent(prompt, workdir, task_model, max_turns, catalog, limits)
         if subtype != "success":
             print(
                 f"\nエージェントが異常終了しました（subtype={subtype}）。中断します。", flush=True
@@ -192,7 +193,9 @@ async def run(
 
 def main() -> None:
     try:
-        catalog = load_catalog()
+        config = load_config()
+        catalog = config.catalog
+        limits = config.limits["todo_detail_runner"]
     except (OSError, ValueError) as exc:
         raise SystemExit(f"モデルカタログを読めません: {exc}") from exc
 
@@ -216,24 +219,27 @@ def main() -> None:
     parser.add_argument(
         "--max-iterations",
         type=int,
-        default=20,
-        help="エージェント呼び出しの上限回数（既定: 20）",
+        default=limits.max_iterations,
+        help=f"エージェント呼び出しの上限回数（既定: {limits.max_iterations}）",
     )
     parser.add_argument(
         "--max-turns",
         type=int,
-        default=15,
-        help="1 回の実行内でのエージェントのターン上限（既定: 15）",
+        default=limits.max_turns,
+        help=f"1 回の実行内でのエージェントのターン上限（既定: {limits.max_turns}）",
     )
     parser.add_argument(
         "--max-stagnant",
         type=int,
-        default=3,
-        help="前進しないまま許容する連続回数（既定: 3）",
+        default=limits.max_stagnant,
+        help=f"前進しないまま許容する連続回数（既定: {limits.max_stagnant}）",
     )
     args = parser.parse_args()
+    for key in ("max_iterations", "max_turns", "max_stagnant"):
+        if getattr(args, key) <= 0:
+            parser.error(f"--{key.replace(chr(95), chr(45))} は正の整数が必要です")
     if not catalog.is_allowed(args.model):
-        parser.error(f"不明な --model {args.model!r}（許可: {catalog.allowed_text()}）")
+        parser.error(f"不明な --model {args.model!r}（許可: {catalog.allowed_text()}）。実 ID はカタログの id に書いてください")
 
     exit_code = asyncio.run(
         run(
@@ -243,7 +249,7 @@ def main() -> None:
             max_iterations=args.max_iterations,
             max_turns=args.max_turns,
             max_stagnant=args.max_stagnant,
-            catalog=catalog,
+            catalog=catalog, limits=limits,
         )
     )
     raise SystemExit(exit_code)

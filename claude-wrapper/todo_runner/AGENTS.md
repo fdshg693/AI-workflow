@@ -2,7 +2,7 @@
 
 エージェントの記憶を「システムプロンプト + 目標 + NEXT.md + todo.json 等の実ファイル」だけに限定し、TODO が全完了するまで **1 呼び出し = 1 タスク** で新規セッションを繰り返す。`resume` / `continue_conversation` は使わない。セットアップは親の [`../AGENTS.md`](../AGENTS.md) を参照。
 
-`--model` は [`../util/models.json`](../util/models.json) のカタログ id。省略時はカタログの `default`。分割・detail モードが要る変種は [`../todo_detail_runner/AGENTS.md`](../todo_detail_runner/AGENTS.md)。
+`--model` は [`../config.example.toml`](../config.example.toml) のカタログのエイリアス。省略時はカタログの `default`。分割・detail モードが要る変種は [`../todo_detail_runner/AGENTS.md`](../todo_detail_runner/AGENTS.md)。
 
 ## ファイル
 
@@ -34,4 +34,6 @@ cd workflow\claude-wrapper
 python todo_runner\todo_runner.py "達成したい目標" --workdir <作業ディレクトリ> --model haiku
 ```
 
-主なオプション: `--max-iterations`（既定 20）、`--max-turns`（既定 15）、`--max-stagnant`（既定 3）。`--workdir` 既定は `./todo_workspace`。`--model` はカタログ id（[`../util/AGENTS.md`](../util/AGENTS.md)）。PowerShell では `sonnet[1m]` のような括弧付き id を `"sonnet[1m]"` と引用すること。
+主なオプション: `--max-iterations`（config.toml から取得）、`--max-turns`（config.toml から取得）、`--max-stagnant`（config.toml から取得）。`--workdir` 既定は `./todo_workspace`。`--model` はカタログのエイリアス（[`../util/AGENTS.md`](../util/AGENTS.md)）。PowerShell では `sonnet[1m]` のような括弧付き id を `"sonnet[1m]"` と引用すること。
+
+上限・モデルの既定値は `config.toml` で設定する。セットアップと旧カタログからの移行は親の [AGENTS.md](../AGENTS.md) を参照。実行結果は `logs/agent.jsonl` に記録する。

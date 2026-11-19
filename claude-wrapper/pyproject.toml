@@ -2,9 +2,10 @@
 name = "claude-wrapper"
 version = "0.1.0"
 description = "Claude Agent SDK を使ったカスタマイズ Claude 利用ツール"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "claude-agent-sdk",
+    "anyio",
 ]
 
 [build-system]

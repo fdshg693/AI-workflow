@@ -14,20 +14,19 @@
 - `minimal_agent/` — カタログ default モデルに一回限りのクエリを送る最小の動作確認（[`minimal_agent/AGENTS.md`](minimal_agent/AGENTS.md)）
 - `todo_runner/` — todo.json / NEXT.md 駆動の自律タスク実行ループ（[`todo_runner/AGENTS.md`](todo_runner/AGENTS.md)）
 - `todo_detail_runner/` — 上記に各タスクの `detail` モードと `model` を足した変種（[`todo_detail_runner/AGENTS.md`](todo_detail_runner/AGENTS.md)）
-- `util/` — 共有ヘルパー。モデルカタログ [`util/models.json`](util/models.json) と解決ロジック（[`util/AGENTS.md`](util/AGENTS.md)）
+- `util/` — 共有ヘルパー。モデルカタログ [`config.toml`](config.example.toml) と解決ロジック（[`util/AGENTS.md`](util/AGENTS.md)）
 - `pyproject.toml` — 共通依存（`claude-agent-sdk`）。各スクリプトはパッケージ化せずファイルとして実行する
 
 ## セットアップ
 
 前提: `claude` CLI がインストール・ログイン済みであること（または環境変数 `ANTHROPIC_API_KEY` を設定）。
 
-グローバルPythonにインストールする:
-
-```powershell
-python -m pip install claude-agent-sdk
+```sh
+cp config.example.toml config.toml
+uv run --project . python minimal_agent/minimal_agent.py
 ```
 
-動作確認は `python minimal_agent\minimal_agent.py`（詳細は [`minimal_agent/AGENTS.md`](minimal_agent/AGENTS.md)）。
+旧 `util/models.json` を使っていた場合、各モデルの ID・評価を `config.toml` の `id`・`note` に移してください。設定項目の説明は `config.example.toml` を参照。実行記録は `logs/agent.jsonl` に保存します。
 
 ## 参照した公式ドキュメント
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import _paths  # noqa: F401
 from constants import NEXT_FILE, RESULT_FILE, TODO_FILE
 from todo_state import detail_for_json, normalize_detail
-from util.models import ModelCatalog
+from util.config import ModelCatalog
 
 SYSTEM_PROMPT_TEMPLATE = """\
 あなたは自律タスク実行エージェントです。

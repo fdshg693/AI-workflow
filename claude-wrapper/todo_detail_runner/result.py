@@ -16,7 +16,7 @@ from todo_state import (
     outcome_allowed,
     save_todo,
 )
-from util.models import ModelCatalog, resolve_task_model
+from util.config import ModelCatalog, resolve_task_model
 
 
 def parse_agent_children(raw_tasks: Any) -> tuple[list[dict], str | None]:

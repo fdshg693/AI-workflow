@@ -1,6 +1,6 @@
 # minimal_agent — Claude Agent SDK の最小動作確認
 
-[`../util/models.json`](../util/models.json) の default モデルに一回限りのクエリを送り、応答テキストと終了ステータスを表示する。認証は `claude` CLI のログイン、または `ANTHROPIC_API_KEY`。セットアップは親の [`../AGENTS.md`](../AGENTS.md) を参照。
+[`../config.example.toml`](../config.example.toml) の default モデルに一回限りのクエリを送り、応答テキストと終了ステータスを表示する。認証は `claude` CLI のログイン、または `ANTHROPIC_API_KEY`。セットアップは親の [`../AGENTS.md`](../AGENTS.md) を参照。
 
 ## ファイル
 
@@ -17,7 +17,9 @@ python minimal_agent\minimal_agent.py
 
 ```text
 私はClaudeで、... をサポートするエージェントです。
-終了: success
+  result: subtype=success turns=1 cost=$...
 ```
 
 使うモデルはカタログの `default`（現状 `haiku`）。許可 id と解決先は [`../util/AGENTS.md`](../util/AGENTS.md)。
+
+上限・モデルの既定値は `config.toml` で設定する。セットアップと旧カタログからの移行は親の [AGENTS.md](../AGENTS.md) を参照。実行結果は `logs/agent.jsonl` に記録する。

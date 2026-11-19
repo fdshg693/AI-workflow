@@ -27,13 +27,13 @@ import logging
 import os
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import github_client
 import logging_setup
 import run_agent
 import state
+from sandbox_config import Config, load_config
 
 # get_installation_token.pyのJWT署名・token取得ロジックを再利用する
 # （GitHub App認証の実装をgithub_app/とorchestrator/で重複させないため）。
@@ -41,10 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "github_app"))
 import get_installation_token  # noqa: E402
 
 
-DEFAULT_OWNER = "fdshg693"
-DEFAULT_REPO = "AI"
 MENTION = "@sandbox"
-DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS = "OWNER,COLLABORATOR"
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 logger = logging.getLogger(__name__)
@@ -71,94 +68,6 @@ def load_dotenv(path: Path) -> None:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         os.environ[key] = value
-
-
-def missing_required_key_message(key: str, env_path: Path) -> str:
-    env_state = "未設定" if key not in os.environ else "空で設定されている"
-    if not env_path.is_file():
-        file_state = f"想定した .env は {env_path} ですが、ファイルがありません。"
-    else:
-        file_state = f"{env_path} はありますが、{key} が無いか空です。"
-    return f"{key} が解決できません。\n環境変数 {key} は{env_state}です。\n{file_state}"
-
-
-@dataclass
-class Config:
-    github_app_id: str
-    github_app_private_key_path: str
-    github_app_installation_id: str
-    anthropic_api_key: str
-    image: str
-    owner: str
-    repo: str
-    base_branch: str
-    model: str
-    max_turns: int
-    poll_interval_seconds: int
-    max_issues_per_cycle: int
-    container_memory: str
-    container_cpus: str
-    container_pids_limit: int
-    container_timeout_seconds: int
-    state_db_path: str
-    allowed_author_associations: frozenset[str]
-    log_level: str
-    log_dir: str
-    log_retention_days: int
-
-    @classmethod
-    def from_env(cls) -> "Config":
-        load_dotenv(ENV_PATH)
-
-        def require(name: str) -> str:
-            value = os.environ.get(name)
-            if not value:
-                sys.exit(missing_required_key_message(name, ENV_PATH))
-            return value
-
-        def default_env(name: str, default: str) -> str:
-            """環境変数が未設定、または空文字・空白のみの場合もデフォルトへフォールバックする。
-
-            ``os.environ.get(name, default)`` は変数が未設定のときのみデフォルトを返し、
-            空文字列が設定されている場合は空文字列をそのまま返してしまう。本ヘルパは
-            「未設定」と「空・空白のみ」を同列に扱い、いずれでもデフォルトへフォールバック
-            させる（例: 数値系変数が空のまま ``int("")`` で ``ValueError`` を投げる問題の予防）。
-            """
-            value = os.environ.get(name)
-            if value is None or not value.strip():
-                return default
-            return value
-
-        allowed_raw = default_env(
-            "SANDBOX_ALLOWED_AUTHOR_ASSOCIATIONS", DEFAULT_ALLOWED_AUTHOR_ASSOCIATIONS
-        )
-        allowed_author_associations = frozenset(
-            part.strip().upper() for part in allowed_raw.split(",") if part.strip()
-        )
-
-        return cls(
-            github_app_id=require("GITHUB_APP_ID"),
-            github_app_private_key_path=require("GITHUB_APP_PRIVATE_KEY_PATH"),
-            github_app_installation_id=require("GITHUB_APP_INSTALLATION_ID"),
-            anthropic_api_key=require("ANTHROPIC_API_KEY"),
-            image=require("SANDBOX_IMAGE"),
-            owner=default_env("GITHUB_OWNER", DEFAULT_OWNER),
-            repo=default_env("GITHUB_REPO", DEFAULT_REPO),
-            base_branch=default_env("SANDBOX_BASE_BRANCH", "main"),
-            model=default_env("SANDBOX_MODEL", "sonnet"),
-            max_turns=int(default_env("SANDBOX_MAX_TURNS", "40")),
-            poll_interval_seconds=int(default_env("SANDBOX_POLL_INTERVAL_SECONDS", "60")),
-            max_issues_per_cycle=int(default_env("SANDBOX_MAX_ISSUES_PER_CYCLE", "1")),
-            container_memory=default_env("SANDBOX_CONTAINER_MEMORY", "2g"),
-            container_cpus=default_env("SANDBOX_CONTAINER_CPUS", "2"),
-            container_pids_limit=int(default_env("SANDBOX_CONTAINER_PIDS_LIMIT", "512")),
-            container_timeout_seconds=int(default_env("SANDBOX_CONTAINER_TIMEOUT_SECONDS", "1200")),
-            state_db_path=default_env("SANDBOX_STATE_DB_PATH", state.DEFAULT_DB_PATH),
-            allowed_author_associations=allowed_author_associations,
-            log_level=default_env("SANDBOX_LOG_LEVEL", "INFO"),
-            log_dir=default_env("SANDBOX_LOG_DIR", logging_setup.DEFAULT_LOG_DIR),
-            log_retention_days=int(default_env("SANDBOX_LOG_RETENTION_DAYS", "14")),
-        )
 
 
 def fetch_fresh_token(config: Config) -> str:
@@ -265,7 +174,11 @@ def poll_once(config: Config, store: state.AttemptStore) -> None:
 
 
 def main() -> None:
-    config = Config.from_env()
+    load_dotenv(ENV_PATH)
+    try:
+        config = load_config()
+    except ValueError as exc:
+        sys.exit(str(exc))
     logging_setup.setup_logging(
         level=config.log_level,
         log_dir=logging_setup.resolve_log_dir(config.log_dir),

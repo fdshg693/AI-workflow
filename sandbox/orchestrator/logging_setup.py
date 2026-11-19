@@ -27,7 +27,6 @@ import sys
 from pathlib import Path
 
 ORCHESTRATOR_DIR = Path(__file__).resolve().parent
-DEFAULT_LOG_DIR = "data/logs"
 
 current_issue_number: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "current_issue_number", default=None

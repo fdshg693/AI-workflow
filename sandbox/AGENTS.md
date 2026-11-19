@@ -42,3 +42,7 @@ GitHub ISSUEの `@sandbox` メンションをポーリングで検知し、使�
 - `main`への直接pushはGitHub App権限では防げない（Contents:Writeが必須のため）。[docs/branch-protection.md](docs/branch-protection.md)のブランチ保護ルール（`required_pull_request_reviews`）が唯一の防御であり、初回セットアップ時に必ず適用すること。
 - ログの置き場所は`SANDBOX_LOG_DIR`（既定`orchestrator/data/logs/`、gitignore対象）。`poller.py`本体のログ（`orchestrator.log`、JSON Lines）は`TimedRotatingFileHandler`で日次ローテーションし、`SANDBOX_LOG_RETENTION_DAYS`（既定14）世代分のみ保持する。ISSUE単位のコンテナ実行ログ（`issues/issue-<N>-<開始時刻>.log`）は`docker run`の標準出力/標準エラーを丸ごと保存したもので、タイムアウト時の部分出力も含む。使い捨てコンテナ内には残らないため、コンテナ内失敗の調査は必ずこのファイルを見る（自動削除されない。`state.py --show <issue_number>`から該当パスを辿れる）。
 - `TokenRedactionFilter`（`orchestrator/logging_setup.py`）は、フォーマット後のログメッセージ全文に対する正規表現ベースのtoken伏字化で、全ハンドラ共通の安全網として効く。`run_agent.py`の既存`_redact()`（コマンド引数列だけが対象のピンポイント対策）やtokenを`os.environ`から即除去する設計と併存する追加の多層防御であり、いずれか一方に置き換えるものではない。
+
+## 設定
+
+正本はホスト側 `orchestrator/config.toml`。コンテナには解決済みモデル ID と制限を環境変数で渡し、コンテナ内では設定を読まない。`GITHUB_OWNER` / `GITHUB_REPO`、`SANDBOX_IMAGE` / `SANDBOX_BASE_BRANCH` / `SANDBOX_MODEL` / `SANDBOX_MAX_TURNS` / `SANDBOX_MAX_ISSUES_PER_CYCLE` / `SANDBOX_POLL_INTERVAL_SECONDS` / `SANDBOX_AGENT_TIMEOUT_SECONDS` / `SANDBOX_CONTAINER_TIMEOUT_SECONDS` / `SANDBOX_MAX_BUDGET_USD` / `SANDBOX_CONTAINER_MEMORY` / `SANDBOX_CONTAINER_CPUS` / `SANDBOX_CONTAINER_PIDS_LIMIT` / `SANDBOX_STATE_DB_PATH` / `SANDBOX_ALLOWED_AUTHOR_ASSOCIATIONS` / `SANDBOX_LOG_LEVEL` / `SANDBOX_LOG_DIR` / `SANDBOX_LOG_RETENTION_DAYS` で上書きできる。空文字は未設定扱い。

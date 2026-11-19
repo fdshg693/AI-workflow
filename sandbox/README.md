@@ -23,7 +23,7 @@ AIコーディングツールは便利だが、強力な権限を与えるのは
    ```
 
 4. `workflow/sandbox/orchestrator/.env.example`を`.env`にコピーし、GitHub App認証情報・
-   `ANTHROPIC_API_KEY`・`SANDBOX_IMAGE`等を埋める（各変数の意味は`.env.example`内コメント参照）。
+   `ANTHROPIC_API_KEY`等の認証情報を埋める。`orchestrator/config.example.toml` を同階層の `config.toml` にコピーして設定を作り、モデル・イメージ・上限等を編集する。
 
 ### 起動方法
 

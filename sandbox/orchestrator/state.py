@@ -15,13 +15,11 @@ ISSUEを人手で再試行させたい場合は、本ファイルをCLIとして
 """
 
 import argparse
-import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 ORCHESTRATOR_DIR = Path(__file__).resolve().parent
-DEFAULT_DB_PATH = "data/state.db"
 
 
 def resolve_db_path(raw_path: str) -> Path:
@@ -102,8 +100,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="ISSUE試行記録ストアの手動操作CLI")
     parser.add_argument(
         "--db-path",
-        default=os.environ.get("SANDBOX_STATE_DB_PATH", DEFAULT_DB_PATH),
-        help="SQLiteファイルパス（既定: 環境変数SANDBOX_STATE_DB_PATH、未設定なら%(default)s）",
+        default=None,
+        help="SQLiteファイルパス（既定: config.toml の paths.state_db_path）",
     )
     parser.add_argument(
         "--reset",
@@ -123,6 +121,14 @@ def main() -> None:
     if args.reset is None and args.show is None:
         parser.error("--reset または --show のいずれかを指定してください")
 
+    if args.db_path is None:
+        from poller import ENV_PATH, load_dotenv
+        from sandbox_config import load_config
+        load_dotenv(ENV_PATH)
+        try:
+            args.db_path = load_config(require_secrets=False).state_db_path
+        except ValueError as exc:
+            parser.error(str(exc))
     store = AttemptStore(resolve_db_path(args.db_path))
 
     if args.show is not None:

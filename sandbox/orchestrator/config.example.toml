@@ -1,0 +1,30 @@
+# config.toml にコピーして編集。認証情報は .env に置く。
+[models]
+default = "sonnet"
+[models.sonnet]
+id = "sonnet"
+provider = "anthropic"
+[providers.anthropic]
+[limits]
+max_turns = 40
+max_issues_per_cycle = 1
+agent_timeout_seconds = 1080
+container_timeout_seconds = 1200
+poll_interval_seconds = 60
+max_budget_usd = 5.0
+[container]
+image = "sandbox-agent:latest"
+memory = "2g"
+cpus = "2"
+pids_limit = 512
+[github]
+owner = "fdshg693"
+repo = "AI"
+base_branch = "main"
+allowed_author_associations = ["OWNER", "COLLABORATOR"]
+[paths]
+state_db_path = "data/state.db"
+log_dir = "data/logs"
+[logging]
+level = "INFO"
+retention_days = 14

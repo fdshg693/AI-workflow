@@ -111,9 +111,7 @@ class RunResult:
 
 
 def _issue_log_path(config, issue_number: int) -> Path:
-    log_dir = logging_setup.resolve_log_dir(
-        getattr(config, "log_dir", logging_setup.DEFAULT_LOG_DIR)
-    )
+    log_dir = logging_setup.resolve_log_dir(config.log_dir)
     issues_dir = log_dir / "issues"
     issues_dir.mkdir(parents=True, exist_ok=True)
     started_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -194,6 +192,12 @@ def run_container(issue: dict, token: str, anthropic_api_key: str, config) -> Ru
         f"SANDBOX_BASE_BRANCH={config.base_branch}",
         "-e",
         f"SANDBOX_MODEL={config.model}",
+        "-e",
+        f"SANDBOX_MODEL_ALIAS={config.model_alias}",
+        "-e",
+        f"SANDBOX_AGENT_TIMEOUT_SECONDS={config.agent_timeout_seconds}",
+        "-e",
+        f"SANDBOX_MAX_BUDGET_USD={config.max_budget_usd}",
         "-e",
         f"SANDBOX_MAX_TURNS={config.max_turns}",
         config.image,
@@ -321,48 +325,55 @@ def _build_system_prompt(
 
 
 async def _run_agent_query(
-    prompt: str, workdir: Path, model: str, max_turns: int
+    prompt: str, workdir: Path, model: str, max_turns: int,
+    max_budget_usd: float, timeout_seconds: int, model_alias: str,
 ) -> tuple[str, str]:
-    """`query()`を新規セッションで1回実行し、(subtype, 最後のテキスト応答)を返す。"""
-    # 遅延import: このモジュールはホスト側でも読み込まれるが、claude-agent-sdkは
-    # Dockerイメージ内にのみインストールされているため、コンテナモード実行時にのみ
-    # importする（ホスト側のpoller.py実行にこの依存を要求しないため）。
+    """Run once and emit one JSON record even if the SDK times out or fails."""
+    import anyio
     from claude_agent_sdk import (
-        AssistantMessage,
-        ClaudeAgentOptions,
-        ResultMessage,
-        TextBlock,
-        ToolUseBlock,
-        query,
+        AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage,
+        TextBlock, ToolUseBlock, query,
     )
 
     options = ClaudeAgentOptions(
-        model=model,
-        system_prompt=prompt,
-        permission_mode="bypassPermissions",
-        disallowed_tools=["Agent"],
-        cwd=str(workdir),
-        max_turns=max_turns,
-        setting_sources=[],
-        sandbox=_load_sandbox_option(),
+        model=model, system_prompt=prompt, permission_mode="bypassPermissions",
+        disallowed_tools=["Agent"], cwd=str(workdir), max_turns=max_turns,
+        max_budget_usd=max_budget_usd, setting_sources=[], sandbox=_load_sandbox_option(),
     )
-
-    subtype = "no_result"
+    record = {"requested_alias": model_alias, "model_id": model, "init_model": None,
+              "model_usage": None, "session_id": None, "num_turns": None,
+              "total_cost_usd": None, "subtype": None, "terminal_reason": "failed",
+              "is_error": None}
     last_text = ""
-    async for message in query(prompt="ISSUEの内容に対応してください。", options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    logger.info(f"agent: {block.text}")
-                    last_text = block.text
-                elif isinstance(block, ToolUseBlock):
-                    logger.info(f"[tool] {block.name}")
-        elif isinstance(message, ResultMessage):
-            subtype = message.subtype
-            logger.info(
-                f"result: subtype={subtype} turns={message.num_turns} cost=${message.total_cost_usd}"
-            )
-    return subtype, last_text
+    try:
+        with anyio.fail_after(timeout_seconds):
+            async for message in query(prompt="ISSUEの内容に対応してください。", options=options):
+                if isinstance(message, SystemMessage) and message.subtype == "init":
+                    record["init_model"] = message.data.get("model")
+                    record["session_id"] = message.data.get("session_id")
+                elif isinstance(message, AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, TextBlock):
+                            logger.info(f"agent: {block.text}")
+                            last_text = block.text
+                        elif isinstance(block, ToolUseBlock):
+                            logger.info(f"[tool] {block.name}")
+                elif isinstance(message, ResultMessage):
+                    for key in ("session_id", "num_turns", "total_cost_usd", "subtype", "is_error", "terminal_reason"):
+                        value = getattr(message, key, None)
+                        if key != "session_id" or value:
+                            record[key] = value
+                    record["model_usage"] = getattr(message, "model_usage", None)
+        if record["subtype"] is None:
+            record["terminal_reason"] = "failed"
+        if record["is_error"]:
+            return "error", last_text
+        return record["subtype"] or "no_result", last_text
+    except TimeoutError:
+        record["terminal_reason"] = "timeout"
+        raise
+    finally:
+        print(json.dumps({"event": "agent_run", **record}, ensure_ascii=False, default=str), flush=True)
 
 
 def container_main() -> None:
@@ -377,8 +388,11 @@ def container_main() -> None:
     issue_body = os.environ.get("SANDBOX_ISSUE_BODY", "")
     repo = os.environ["SANDBOX_REPO"]
     branch = os.environ["SANDBOX_BRANCH"]
-    model = os.environ.get("SANDBOX_MODEL", "sonnet")
-    max_turns = int(os.environ.get("SANDBOX_MAX_TURNS", "40"))
+    model = os.environ["SANDBOX_MODEL"]
+    model_alias = os.environ["SANDBOX_MODEL_ALIAS"]
+    max_turns = int(os.environ["SANDBOX_MAX_TURNS"])
+    max_budget_usd = float(os.environ["SANDBOX_MAX_BUDGET_USD"])
+    timeout_seconds = int(os.environ["SANDBOX_AGENT_TIMEOUT_SECONDS"])
 
     # コンテナは1回の実行で1ISSUEだけを扱いプロセスはそのまま終了するため、
     # with文で明示的にリセットせずプロセス全体へ効かせる。
@@ -395,7 +409,7 @@ def container_main() -> None:
         base_sha = _clone_and_branch(repo, branch, token, workdir)
 
         prompt = _build_system_prompt(workdir, issue_number, issue_title, issue_body)
-        subtype, last_text = asyncio.run(_run_agent_query(prompt, workdir, model, max_turns))
+        subtype, last_text = asyncio.run(_run_agent_query(prompt, workdir, model, max_turns, max_budget_usd, timeout_seconds, model_alias))
 
         if subtype != "success":
             result["detail"] = f"エージェントが異常終了しました（subtype={subtype}）"

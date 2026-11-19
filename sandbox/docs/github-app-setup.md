@@ -55,7 +55,7 @@
 
 `workflow/sandbox/github_app/get_installation_token.py` を、上記3値を環境変数に設定した上で
 実行し、installation access tokenが取得できることを確認する。このCLIは `.env` を読まない
-（`poller.py` だけが `orchestrator/.env` を読む）。詳細は
+（`poller.py` と `state.py` が `orchestrator/.env` を読む）。詳細は
 [../github_app/get_installation_token.py](../github_app/get_installation_token.py) のdocstring参照。
 
 ## 6. ブランチ保護との組み合わせ（前提の再掲）
@@ -64,3 +64,5 @@
 mainブランチへの直接pushを防ぐのはApp権限ではなく**リポジトリ側のブランチ保護ルール**の
 役割であり、[branch-protection.md](branch-protection.md)で設定する。本ステップの時点では
 まだブランチ保護は未設定であることに注意。
+
+設定は `orchestrator/config.example.toml` を `config.toml` にコピーして編集し、GitHub App 認証情報と `ANTHROPIC_API_KEY` は `orchestrator/.env` に設定する。

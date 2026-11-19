@@ -7,6 +7,12 @@ GitHub ISSUEのラベル（`tool:claude-code`必須、`model:<alias>`任意）�
 - `README.md` — 概要・前提条件・`workflow/schedule/ai-schedule`への登録手順・停止方法・環境変数一覧・トラブルシュート
 - 元の実装プランは完了に伴い削除済み（[plans/guides/plan-execution.md](../../../plans/guides/plan-execution.md)の「完了後の後片付け」節参照）。設計判断の要約は本ファイルに集約する
 
+## 設定
+
+- 設定は `config.toml`（`config.example.toml` をコピー）、秘密は `.env` に置く。
+- `ISSUE_AGENT_*` 環境変数は一時上書き。空文字は未設定扱い。キーの意味と既定値は `config.example.toml` を参照する。
+- 上書き可能: `ISSUE_AGENT_OWNER`, `ISSUE_AGENT_REPO`, `ISSUE_AGENT_TOOL_LABELS`, `ISSUE_AGENT_SUPPORTED_TOOL_LABELS`, `ISSUE_AGENT_ALLOWED_LOGINS`, `ISSUE_AGENT_MAX_TURNS`, `ISSUE_AGENT_AGENT_TIMEOUT_SECONDS`, `ISSUE_AGENT_WORKER_TIMEOUT_SECONDS`, `ISSUE_AGENT_MAX_ISSUES_PER_CYCLE`, `ISSUE_AGENT_MAX_BUDGET_USD`, `ISSUE_AGENT_STATE_DB_PATH`, `ISSUE_AGENT_LOG_DIR`, `ISSUE_AGENT_WORKTREE_ROOT`。ラベルとログインの上書きはカンマ区切り。
+
 ## 前提となる設計方針
 
 - **チェック/worker分離**: `check.py`はラベル検索・認可判定・試行記録管理のみ行う。実際の作業（worktree作成・Claude起動・コミット確認・PR確認・ISSUEコメント・後片付け）は`worker.py`を`python -m issue_agent.worker --issue-number N`としてsubprocessで**同期呼び出し**し、完了を待ってから終了する。
@@ -28,7 +34,7 @@ workflow/schedule/issue-agent/
 ├── scripts/
 │   └── check.ps1                   # workflow/schedule/ai-scheduleから呼ばれる薄いラッパー。issue_agent.checkを1回だけ実行する
 ├── issue_agent/
-│   ├── config.py                    # 環境変数駆動の設定（Config.from_env()）
+│   ├── config.py                    # TOMLと環境変数上書きの設定（Config.from_env()）
 │   ├── environment.py               # .env読込（load_environment()、各エントリポイントのmain()冒頭から呼ぶ）
 │   ├── check.py                     # チェックスクリプト本体（ラベル検索・認可判定・attempt_store管理・worker起動）
 │   ├── worker.py                    # CLIエントリポイント。ISSUE取得→dispatch解決→worktree作成→Claude起動→

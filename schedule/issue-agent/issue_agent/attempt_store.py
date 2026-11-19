@@ -17,15 +17,14 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .environment import load_environment
+from .config import Config
 
 ISSUE_AGENT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB_PATH = "data/state.db"
 
 
 def resolve_db_path(raw_path: str) -> Path:
@@ -101,7 +100,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="ISSUE試行記録ストアの手動操作CLI")
     parser.add_argument(
         "--db-path",
-        default=os.environ.get("ISSUE_AGENT_STATE_DB_PATH", DEFAULT_DB_PATH),
+        default=None,
         help="SQLiteファイルパス（既定: 環境変数ISSUE_AGENT_STATE_DB_PATH、未設定なら%(default)s）",
     )
     parser.add_argument(
@@ -122,7 +121,7 @@ def main() -> None:
     if args.reset is None and args.show is None:
         parser.error("--reset または --show のいずれかを指定してください")
 
-    store = AttemptStore(resolve_db_path(args.db_path))
+    store = AttemptStore(resolve_db_path(args.db_path or Config.from_env().state_db_path))
 
     if args.show is not None:
         attempt = store.get_attempt(args.show)

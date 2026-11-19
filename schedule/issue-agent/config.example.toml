@@ -1,0 +1,32 @@
+# config.toml にコピーして編集。秘密情報は環境変数または .env に置く。
+[models]
+default = "sonnet"
+[models.haiku]
+id = "haiku"
+[models.sonnet]
+id = "sonnet"
+[models.opus]
+id = "opus"
+[models.fable]
+id = "fable"
+
+[limits]
+max_turns = 40
+agent_timeout_seconds = 1100
+worker_timeout_seconds = 1200
+max_issues_per_cycle = 1
+max_budget_usd = 5.0
+
+[github]
+owner = "fdshg693"
+repo = "AI"
+tracked_tool_labels = ["tool:claude-code"]
+supported_tool_labels = ["tool:claude-code"]
+# 空の場合は毎周期 collaborator を取得する。
+allowed_logins = []
+
+[paths]
+# 相対パスは issue-agent ディレクトリ基準。worktree_root はリポジトリ外に置く。
+state_db_path = "data/state.db"
+log_dir = "data/logs"
+worktree_root = "../../../ai-worktrees"

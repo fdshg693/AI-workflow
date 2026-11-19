@@ -14,8 +14,9 @@ GitHub ISSUEにラベル（`tool:claude-code`必須、`model:<alias>`任意）�
 
 1. `gh` CLIでログイン済みであること（`gh auth status`で確認）。ログインアカウントは対象リポジトリのcollaboratorである必要がある（ラベル付与者の認可判定の照合先が`gh api repos/{owner}/{repo}/collaborators`のため、`gh`自身のトークンの権限とは別に、認可対象ユーザー側の権限も要件になる）。
 2. `ANTHROPIC_API_KEY`環境変数を設定する（`claude_agent_sdk`が使用）。環境変数として直接exportする代わりに`workflow/schedule/issue-agent/.env`に書いてもよい（`cp .env.example .env`して値を埋める。`.env`は`issue_agent/environment.py`の`load_environment()`が各エントリポイントの`main()`冒頭で自動読み込みする。`override=False`のため既にexport済みの環境変数が優先される）。
-3. リポジトリルートで`uv sync`する（ルートの`pyproject.toml`のworkspace memberとして本パッケージが含まれる）。
-4. `workflow/schedule/ai-schedule`にintervalジョブとして登録する（`workflow/schedule/ai-schedule/config/jobs.yaml`、詳細は[workflow/schedule/ai-schedule/AGENTS.md](../ai-schedule/AGENTS.md)参照）:
+3. `cp workflow/schedule/issue-agent/config.example.toml workflow/schedule/issue-agent/config.toml` で設定を作成し、対象リポジトリ・モデル・上限を編集する。
+4. リポジトリルートで`uv sync`する（ルートの`pyproject.toml`のworkspace memberとして本パッケージが含まれる）。
+5. `workflow/schedule/ai-schedule`にintervalジョブとして登録する（`workflow/schedule/ai-schedule/config/jobs.yaml`、詳細は[workflow/schedule/ai-schedule/AGENTS.md](../ai-schedule/AGENTS.md)参照）:
 
    ```yaml
    jobs:
@@ -44,25 +45,11 @@ uv run python -m issue_agent.check
 
 `workflow/schedule/ai-schedule/config/jobs.yaml`の該当ジョブを`enabled: false`にして`uv run ai-schedule sync config/jobs.yaml`を実行する（またはジョブ自体を設定ファイルから削除する）。次回起動時は未処理のISSUEから再開する（試行記録は`data/state.db`にSQLiteで永続化されているため、1 ISSUE = 1回までの試行制限は維持される）。
 
-### 環境変数一覧
+### 設定とモデル
 
-すべて任意（未設定時は既定値を使う）。`issue_agent/config.py`の`Config.from_env()`参照。
-`ANTHROPIC_API_KEY`含め、シェルでexportする代わりに`workflow/schedule/issue-agent/.env`（`.env.example`参照）に
-書いてもよい。
+設定は [config.example.toml](config.example.toml) をコピーして作る `config.toml` にまとめる。`model:opus` のようなラベルは `[models]` のエイリアスを選び、未指定なら `models.default` を使う。SDK にはそのエイリアスの `id` を渡す。未知のラベルや不正な設定は実行前に拒否する。
 
-| 環境変数                             | 既定値                                               | 意味                                                                                                                               |
-| ------------------------------------ | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `ISSUE_AGENT_OWNER`                  | `fdshg693`                                           | 対象リポジトリのowner                                                                                                              |
-| `ISSUE_AGENT_REPO`                   | `AI`                                                 | 対象リポジトリ名                                                                                                                   |
-| `ISSUE_AGENT_TOOL_LABELS`            | `tool:claude-code`                                   | 検索対象の`tool:`ラベル一覧（カンマ区切り）                                                                                        |
-| `ISSUE_AGENT_SUPPORTED_TOOL_LABELS`  | `tool:claude-code`                                   | 実際にdispatchできる`tool:`ラベル一覧（カンマ区切り）。`tracked`の部分集合で、対応予定だが未実装のラベルを先に検索対象へ加える用途 |
-| `ISSUE_AGENT_ALLOWED_LOGINS`         | (未設定＝毎周期`gh api`でcollaborator一覧を動的取得) | 認可対象ログインを固定したい場合のカンマ区切りリスト                                                                               |
-| `ISSUE_AGENT_MAX_ISSUES_PER_CYCLE`   | `1`                                                  | 1周期あたりworkerを起動する最大件数                                                                                                |
-| `ISSUE_AGENT_WORKER_TIMEOUT_SECONDS` | `1200`                                               | workerサブプロセスのタイムアウト秒数                                                                                               |
-| `ISSUE_AGENT_STATE_DB_PATH`          | `data/state.db`                                      | 試行記録SQLiteのパス（相対パスは`workflow/schedule/issue-agent/`基準）                                                             |
-| `ISSUE_AGENT_LOG_DIR`                | `data/logs`                                          | issueごとのworkerログの出力先（相対パスは`workflow/schedule/issue-agent/`基準）                                                    |
-| `ISSUE_AGENT_MAX_TURNS`              | `40`                                                 | Claude Agent SDK `query()`の`max_turns`                                                                                            |
-| `ISSUE_AGENT_WORKTREE_ROOT`          | `<repo親>/ai-worktrees`                              | ISSUE専用git worktreeの配置先ルート                                                                                                |
+秘密情報は `.env` または環境変数に置く。`ISSUE_AGENT_*` は一時上書きとして使用でき、空文字は無視する。名前は [AGENTS.md](AGENTS.md#設定) を参照。エージェントのタイムアウトは worker のタイムアウトより短く設定する。実行ログにはモデル・セッション・ターン数・費用と終了理由が JSON で記録される。
 
 ### 誤って打ち切ったISSUEを再試行させたい場合
 

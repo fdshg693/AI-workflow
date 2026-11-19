@@ -109,17 +109,17 @@ def run_worker(config: Config, issue_number: int) -> dict:
         labels = [label["name"] for label in issue.get("labels", [])]
 
         tool_label = dispatch.resolve_tool_label(labels)
-        model = dispatch.resolve_model_label(labels)
+        model = dispatch.resolve_model_label(labels, config)
         handler = dispatch.resolve_handler(tool_label)
 
-        workdir = worktree.create(issue_number)
+        workdir = worktree.create(issue_number, config.worktree_root)
         base_sha = _rev_parse_head(workdir)
 
         logger.info(f"issue #{issue_number}: starting agent (model={model}, workdir={workdir})")
-        invocation = handler(issue=issue, workdir=workdir, model=model)
+        invocation = handler(issue=issue, workdir=workdir, model=model, config=config)
         result["session_id"] = invocation.session_id
 
-        if invocation.subtype != "success":
+        if invocation.subtype != "success" or invocation.is_error:
             result["detail"] = f"エージェントが異常終了しました（subtype={invocation.subtype}）"
         else:
             commit_count = _commit_count(workdir, base_sha)

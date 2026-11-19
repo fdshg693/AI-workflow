@@ -5,6 +5,7 @@ description = "GitHub ISSUEのラベルを検知し、worktree上でClaude Code�
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2",
+    "anyio>=4",
     "claude-agent-sdk",
     "python-dotenv",
 ]

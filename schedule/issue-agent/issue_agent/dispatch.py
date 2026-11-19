@@ -13,25 +13,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
+import json
+
+import anyio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from .worktree import branch_name
+from .config import Config
 
 logger = logging.getLogger(__name__)
 
 TOOL_LABEL_PREFIX = "tool:"
 MODEL_LABEL_PREFIX = "model:"
-DEFAULT_MODEL_ALIAS = "sonnet"
-# ClaudeAgentOptions(model=...)にそのまま渡せるエイリアス。SDK自身がフルの
-# モデルIDへ解決する（workflow/claude-wrapper/AGENTS.mdで`haiku`→`claude-haiku-4-5`
-# の解決を実機確認済み）。
-KNOWN_MODEL_ALIASES = frozenset({"haiku", "sonnet", "opus", "fable"})
-
 DENY_SETTINGS_PATH = Path(__file__).resolve().parent / "deny_permissions.json"
-DEFAULT_MAX_TURNS = 40
 
 SYSTEM_PROMPT_TEMPLATE = """\
 あなたはGitHub ISSUE対応の自律コーディングエージェントです。
@@ -87,6 +83,7 @@ class AgentInvocation:
     subtype: str
     session_id: str | None
     last_text: str
+    is_error: bool = False
 
 
 def resolve_tool_label(labels: list[str]) -> str:
@@ -99,15 +96,15 @@ def resolve_tool_label(labels: list[str]) -> str:
     return tool_labels[0]
 
 
-def resolve_model_label(labels: list[str]) -> str:
+def resolve_model_label(labels: list[str], config: Config) -> str:
     """issueのラベル一覧から`model:`ラベルを解決する。無指定ならデフォルトエイリアス。"""
     model_labels = [label for label in labels if label.startswith(MODEL_LABEL_PREFIX)]
     if not model_labels:
-        return DEFAULT_MODEL_ALIAS
+        return config.default_model
     if len(model_labels) > 1:
         raise DispatchError(f"model:ラベルが複数見つかりました: {model_labels}")
     alias = model_labels[0].removeprefix(MODEL_LABEL_PREFIX)
-    if alias not in KNOWN_MODEL_ALIASES:
+    if alias not in config.models:
         raise DispatchError(f"未対応のmodel:エイリアスです: {alias}")
     return alias
 
@@ -120,22 +117,10 @@ def resolve_handler(tool_label: str) -> Callable[..., AgentInvocation]:
     return handler
 
 
-def _max_turns() -> int:
-    raw = os.environ.get("ISSUE_AGENT_MAX_TURNS")
-    return int(raw) if raw and raw.strip() else DEFAULT_MAX_TURNS
-
-
-async def _run_claude_code_query(issue: dict, workdir: Path, model: str) -> AgentInvocation:
-    # 遅延import: claude-agent-sdkはこのモジュールが読み込まれる全ての場面
-    # （dispatch.resolve_*()を使うだけのtestsも含む）で必須ではないため、
-    # 実際にエージェントを起動するここでのみimportする。
+async def _run_claude_code_query(issue: dict, workdir: Path, model: str, config: Config) -> AgentInvocation:
     from claude_agent_sdk import (
-        AssistantMessage,
-        ClaudeAgentOptions,
-        ResultMessage,
-        TextBlock,
-        ToolUseBlock,
-        query,
+        AssistantMessage, ClaudeAgentOptions, ResultMessage, SystemMessage,
+        TextBlock, ToolUseBlock, query,
     )
 
     prompt = SYSTEM_PROMPT_TEMPLATE.format(
@@ -147,37 +132,55 @@ async def _run_claude_code_query(issue: dict, workdir: Path, model: str) -> Agen
     )
 
     options = ClaudeAgentOptions(
-        model=model,
+        model=config.models[model].id,
         system_prompt=prompt,
         permission_mode="bypassPermissions",
         disallowed_tools=["Agent"],
         cwd=str(workdir),
-        max_turns=_max_turns(),
+        max_turns=config.max_turns,
+        max_budget_usd=config.max_budget_usd,
         settings=str(DENY_SETTINGS_PATH),
     )
 
-    subtype = "no_result"
-    session_id: str | None = None
+    record = {"requested_alias": model, "catalog_id": config.models[model].id,
+              "init_model": None, "canonicalModel": [], "session_id": None,
+              "num_turns": None, "total_cost_usd": None, "subtype": None,
+              "terminal_reason": None, "is_error": None}
     last_text = ""
-    async for message in query(prompt="ISSUEの内容に対応してください。", options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    logger.info(f"agent: {block.text}")
-                    last_text = block.text
-                elif isinstance(block, ToolUseBlock):
-                    logger.info(f"[tool] {block.name}")
-        elif isinstance(message, ResultMessage):
-            subtype = message.subtype
-            session_id = message.session_id
-            logger.info(
-                f"result: subtype={subtype} session_id={session_id} turns={message.num_turns}"
-            )
-    return AgentInvocation(subtype=subtype, session_id=session_id, last_text=last_text)
+    try:
+        with anyio.fail_after(config.agent_timeout_seconds):
+            async for message in query(prompt="ISSUEの内容に対応してください。", options=options):
+                if isinstance(message, SystemMessage) and message.subtype == "init":
+                    record["init_model"] = message.data.get("model")
+                    record["session_id"] = message.data.get("session_id")
+                elif isinstance(message, AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, TextBlock):
+                            logger.info("agent: %s", block.text)
+                            last_text = block.text
+                        elif isinstance(block, ToolUseBlock):
+                            logger.info("[tool] %s", block.name)
+                elif isinstance(message, ResultMessage):
+                    record.update(session_id=message.session_id or record["session_id"], subtype=message.subtype,
+                                  num_turns=message.num_turns, total_cost_usd=message.total_cost_usd,
+                                  canonicalModel=list((getattr(message, "model_usage", None) or {}).keys()),
+                                  terminal_reason=getattr(message, "terminal_reason", None),
+                                  is_error=message.is_error)
+        if record["subtype"] is None:
+            record.update(subtype="no_result", terminal_reason="failed", is_error=True)
+    except TimeoutError:
+        record.update(subtype="timeout", terminal_reason="timeout", is_error=True)
+    except Exception:
+        logger.exception("agent execution failed")
+        record.update(subtype="failed", terminal_reason="failed", is_error=True)
+    finally:
+        logger.info("%s", json.dumps(record, ensure_ascii=False, default=str))
+    return AgentInvocation(subtype=record["subtype"], session_id=record["session_id"],
+                           last_text=last_text, is_error=record["is_error"])
 
 
-def run_claude_code(*, issue: dict, workdir: Path, model: str) -> AgentInvocation:
-    return asyncio.run(_run_claude_code_query(issue, workdir, model))
+def run_claude_code(*, issue: dict, workdir: Path, model: str, config: Config) -> AgentInvocation:
+    return asyncio.run(_run_claude_code_query(issue, workdir, model, config))
 
 
 _HANDLERS: dict[str, Callable[..., AgentInvocation]] = {"claude-code": run_claude_code}

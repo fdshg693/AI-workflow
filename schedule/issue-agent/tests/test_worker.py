@@ -17,15 +17,15 @@ SUCCESS_INVOCATION = dispatch.AgentInvocation(
 
 
 def _config() -> Config:
-    return Config(owner="o", repo="r")
+    return Config.from_env(Path(__file__).resolve().parents[1] / "config.example.toml")
 
 
 def _patch_common(monkeypatch, *, invocation=SUCCESS_INVOCATION, workdir=Path("/tmp/issue-7")):
     monkeypatch.setattr(github_ops, "get_issue", lambda owner, repo, number: ISSUE)
     monkeypatch.setattr(dispatch, "resolve_tool_label", lambda labels: "tool:claude-code")
-    monkeypatch.setattr(dispatch, "resolve_model_label", lambda labels: "sonnet")
+    monkeypatch.setattr(dispatch, "resolve_model_label", lambda labels, config: "sonnet")
     monkeypatch.setattr(dispatch, "resolve_handler", lambda tool_label: lambda **kwargs: invocation)
-    monkeypatch.setattr(worktree, "create", lambda issue_number: workdir)
+    monkeypatch.setattr(worktree, "create", lambda issue_number, root: workdir)
     monkeypatch.setattr(worker, "_rev_parse_head", lambda workdir: "base-sha")
     comments: list[str] = []
     monkeypatch.setattr(
@@ -122,3 +122,11 @@ def test_run_worker_reports_and_skips_cleanup_when_dispatch_fails_before_worktre
     assert result["detail"] == "no tool label"
     assert cleanups == []  # workdirが作られていないので後片付けは呼ばれない
     assert "作業ブランチ" not in comments[0]
+
+
+def test_success_subtype_with_error_is_failure(monkeypatch):
+    invocation = dispatch.AgentInvocation(subtype="success", session_id="sess", last_text="", is_error=True)
+    _, cleanups = _patch_common(monkeypatch, invocation=invocation)
+    result = worker.run_worker(_config(), 7)
+    assert result["success"] is False
+    assert cleanups == [(Path("/tmp/issue-7"), True)]

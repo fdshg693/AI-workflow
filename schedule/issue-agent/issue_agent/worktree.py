@@ -13,7 +13,6 @@ worktreeの削除は本モジュールが提供するのみで、いつ呼ぶか
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 from pathlib import Path
 
@@ -22,7 +21,6 @@ from .attempt_store import ISSUE_AGENT_ROOT
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = ISSUE_AGENT_ROOT.parent.parent
-DEFAULT_WORKTREE_ROOT = REPO_ROOT.parent / "ai-worktrees"
 
 
 class WorktreeError(RuntimeError):
@@ -38,23 +36,20 @@ def _run_git(args: list[str]) -> str:
     return result.stdout
 
 
-def worktree_root() -> Path:
-    raw = os.environ.get("ISSUE_AGENT_WORKTREE_ROOT")
-    return Path(raw) if raw and raw.strip() else DEFAULT_WORKTREE_ROOT
-
-
 def branch_name(issue_number: int) -> str:
     return f"issue-agent/issue-{issue_number}"
 
 
-def create(issue_number: int) -> Path:
+def create(issue_number: int, worktree_root: str) -> Path:
     """ISSUE専用worktreeを作成し、そのパスを返す。
 
     同名のworktreeが既に残っている場合（前回試行の後片付け漏れ等）は、
     `-B`で既存ブランチを現在のHEADへリセットしつつ作り直す前提のため、
     先に既存worktreeを取り除く。
     """
-    root = worktree_root()
+    root = Path(worktree_root)
+    if not root.is_absolute():
+        root = (ISSUE_AGENT_ROOT / root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"issue-{issue_number}"
     if path.exists():

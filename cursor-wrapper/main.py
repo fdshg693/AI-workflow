@@ -16,6 +16,10 @@ import argparse
 import json
 import os
 import subprocess
+import sys
+import threading
+import time
+from dataclasses import asdict, is_dataclass
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,15 +37,9 @@ from cursor_sdk import (
 )
 
 
-REQUESTED_MODEL = "grok-4.5-medium"
-MODEL_ALIASES = {
-    # Cursor renamed the Grok 4.5 slugs in July 2026.
-    "grok-4.5-medium": "cursor-grok-4.5-medium",
-}
-DEFAULT_PROMPT = (
-    "このリポジトリの目的を1文で説明し、その説明を補強するための小さな"
-    "サンプルコードを1つ示してください。"
-)
+from cursor_config import Limits, Model, load_config
+from cursor_prompts import DEFAULT_PROMPT, PLANNER_INSTRUCTIONS
+
 BRIDGE_READY_PREFIX = "cursor-sdk-bridge ready "
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 
@@ -125,31 +123,93 @@ def stop_bridge(process: subprocess.Popen[str]) -> None:
         process.stderr.close()
 
 
-def resolve_model(client: CursorClient, api_key: str, requested: str) -> str | ModelSelection:
-    """Resolve a requested model ID and its current parameterized variant."""
 
-    models = Cursor.models.list(client=client, api_key=api_key)
-    available = {model.id for model in models}
-    if requested in available:
-        return requested
 
-    alias = MODEL_ALIASES.get(requested)
-    if alias in available:
-        return alias
+def resolve_model(models: list, requested: Model) -> str | ModelSelection:
+    """Validate the configured ID and optional variant against SDK discovery."""
+    model = next ( (m for m in models if m.id == requested.id), None)
+    if model is None:
+        raise RuntimeError(f"モデル {requested.id!r} は利用できません")
+    if not requested.variant:
+        return requested.id
+    for variant in model.variants:
+        params = {p.id: p.value for p in variant.params}
+        if all(params.get(k) == v for k, v in requested.variant.items()):
+            return ModelSelection(id=model.id, params=variant.params)
+    raise RuntimeError(f"モデル {requested.id!r} に variant {requested.variant!r} はありません")
 
-    if requested == "grok-4.5-medium":
-        grok_model = next((model for model in models if model.id == "grok-4.5"), None)
-        if grok_model is not None:
-            for variant in grok_model.variants:
-                params = {(param.id, param.value) for param in variant.params}
-                if {("effort", "medium"), ("fast", "false")} <= params:
-                    return ModelSelection(id=grok_model.id, params=variant.params)
 
-    grok_models = sorted(model for model in available if "grok-4.5" in model)
-    available_text = ", ".join(grok_models) or "なし"
-    raise RuntimeError(
-        f"モデル {requested!r} は利用できません。利用可能なGrok 4.5: {available_text}"
-    )
+def _json_value(value):
+    if is_dataclass(value):
+        return asdict(value)
+    return value
+
+
+def execute_run(agent, prompt: str, alias: str, model: str | ModelSelection, limits: Limits, phase: str):
+    """Monitor each run and record its outcome even when streaming fails."""
+    run = agent.send(prompt)
+    started = time.monotonic()
+    turns = 0
+    reason = None
+    result = None
+    error = None
+    cancel_error = None
+    lock = threading.Lock()
+
+    def cancel(why):
+        nonlocal reason, cancel_error
+        with lock:
+            if reason is not None:
+                return
+            reason = why
+        try:
+            run.cancel()
+        except Exception as exc:
+            cancel_error = str(exc)
+            print(f"[run] cancel failed: {exc}", file=sys.stderr)
+
+    timer = threading.Timer(limits.timeout_seconds, cancel, args=("timeout",))
+    timer.daemon = True
+    timer.start()
+    try:
+        for message in run.messages():
+            kind = message.get('type') if isinstance(message, dict) else getattr(message, 'type', None)
+            if kind == 'usage':
+                turns += 1
+                usage = run.usage
+                if usage is not None and usage.total_tokens >= limits.max_total_tokens:
+                    cancel('max_total_tokens')
+                elif turns >= limits.max_turns:
+                    cancel('max_turns')
+        result = run.wait()
+    except Exception as exc:
+        error = exc
+        cancel('stream_error')
+        raise
+    finally:
+        timer.cancel()
+        timer.join()
+        cost = None
+        try:
+            cost = _json_value(agent.get_usage(run_id=run.id))
+        except Exception:
+            pass
+        record = {
+            'phase': phase, 'requested_alias': alias, 'resolved_model': _json_value(model),
+            'result_model': _json_value(result.model) if result else None,
+            'agent_id': agent.agent_id, 'run_id': result.id if result else run.id,
+            'turns': turns, 'usage': _json_value(result.usage if result else run.usage),
+            'billed_usage': cost, 'duration_ms': result.duration_ms if result else int((time.monotonic()-started)*1000),
+            'status': result.status if result else run.status, 'termination_reason': reason,
+            'error_code': getattr(error, 'code', None), 'cancel_error': cancel_error,
+        }
+        log_path = Path(__file__).resolve().parent / 'logs' / 'agent.jsonl'
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open('a', encoding='utf-8') as out:
+            out.write(json.dumps(record, ensure_ascii=False, default=str) + '\n')
+    if reason or result.status != 'finished':
+        raise RuntimeError(f"{phase} run failed: status={result.status}, reason={reason}")
+    return result
 
 
 @dataclass
@@ -214,28 +274,6 @@ class PlannerRegistry:
         )
 
 
-PLANNER_INSTRUCTIONS = """\
-あなたはタスクプランナーです。ユーザーの目標を達成するために、どのようなサブエージェントを何個用意すべきかを計画し、実行の流れを設計します。
-
-以下の手順に従ってください。
-
-1. ユーザーの目標を分析し、タスクを完遂するために必要な役割（サブエージェント）を特定する。タスクを1人のエージェントでこなせるほど単純なら、サブエージェントを1つだけ登録してもよい。
-
-2. それぞれのサブエージェントについて register_subagent ツールを呼び出して登録する。各サブエージェントには以下を指定する:
-   - name: 識別子。英数字・ハイフン・アンダースコアのみ。空白不可。
-   - description: 親（実行エージェント）が「いつこのサブエージェントを起動すべきか」を判断するための短い説明。広すぎず狭すぎず、具体的に。
-   - prompt: サブエージェントのシステムプロンプト。役割・制約・期待する出力形式を明示する。
-   - model: "inherit"（実行エージェントと同じモデル）または利用可能なモデルIDのいずれか。
-
-3. 全サブエージェントを登録し終えたら、set_handoff_prompt ツールを呼び出して実行エージェントへの引き継ぎプロンプトを設定する。このプロンプトは以下を含むこと:
-   - ユーザーの元の目標
-   - 登録したサブエージェントをどの順序・方法で起動してタスクを完了するかの実行計画
-   - 最終的な成果物の要件
-
-4. ツール呼び出しがすべて完了したら、登録したサブエージェントの一覧を短くまとめて終了する。
-
-利用可能なモデルID: {models}
-"""
 
 
 def build_planner_tools(registry: PlannerRegistry) -> dict[str, CustomTool]:
@@ -305,6 +343,7 @@ def run_planner(
     workspace: Path,
     user_input: str,
     available_models: list[str],
+    alias: str, limits: Limits,
 ) -> PlannerRegistry:
     """Phase 1: planner registers subagents and a handoff prompt via tools."""
 
@@ -321,12 +360,7 @@ def run_planner(
         ),
         client=client,
     ) as agent:
-        result = agent.send(prompt).wait()
-
-    if result.status != "finished":
-        raise RuntimeError(
-            f"Planner run failed: status={result.status}, error={getattr(result, 'error', None)}"
-        )
+        result = execute_run(agent, prompt, alias, model, limits, "planner")
 
     print("[planner] 出力:")
     print(result.result)
@@ -347,6 +381,7 @@ def run_executor(
     model: str | ModelSelection,
     workspace: Path,
     registry: PlannerRegistry,
+    alias: str, limits: Limits,
 ) -> str:
     """Phase 2: fresh executor agent runs the handoff plan with subagents."""
 
@@ -368,12 +403,8 @@ def run_executor(
         ),
         client=client,
     ) as agent:
-        result = agent.send(registry.handoff_prompt).wait()
+        result = execute_run(agent, registry.handoff_prompt, alias, model, limits, "executor")
 
-    if result.status != "finished":
-        raise RuntimeError(
-            f"Executor run failed: status={result.status}, error={getattr(result, 'error', None)}"
-        )
     return result.result
 
 
@@ -386,10 +417,12 @@ def main() -> int:
     parser.add_argument("prompt", nargs="?", default=DEFAULT_PROMPT)
     parser.add_argument(
         "--model",
-        default=os.environ.get("CURSOR_MODEL", REQUESTED_MODEL),
-        help=f"モデルID（既定: {REQUESTED_MODEL}）",
+        help="config.toml のモデルエイリアス",
     )
     args = parser.parse_args()
+
+    config = load_config()
+    alias, requested = config.select(args.model, os.environ.get("CURSOR_MODEL"))
 
     api_key = os.environ.get("CURSOR_API_KEY")
     if not api_key:
@@ -398,14 +431,16 @@ def main() -> int:
     workspace = Path(__file__).resolve().parents[2]
     client, bridge = start_bridge(workspace)
     try:
-        model = resolve_model(client, api_key, args.model)
-        available_models = [m.id for m in Cursor.models.list(client=client, api_key=api_key)]
+        models = list(Cursor.models.list(client=client, api_key=api_key))
+        model = resolve_model(models, requested)
+        available_models = [m.id for m in models]
+        print(f"[model] alias={alias} resolved={_json_value(model)}")
 
         print("[phase 1] プランナーエージェントを実行します...")
-        registry = run_planner(client, api_key, model, workspace, args.prompt, available_models)
+        registry = run_planner(client, api_key, model, workspace, args.prompt, available_models, alias, config.limits)
 
         print("\n[phase 2] 実行エージェントをサブエージェント付きで実行します...")
-        final = run_executor(client, api_key, model, workspace, registry)
+        final = run_executor(client, api_key, model, workspace, registry, alias, config.limits)
 
         print("\n[executor] 最終出力:")
         print(final)
@@ -418,5 +453,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except RuntimeError as error:
+    except (RuntimeError, ValueError, FileNotFoundError) as error:
         raise SystemExit(f"エラー: {error}") from error

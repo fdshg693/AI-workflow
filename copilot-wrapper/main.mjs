@@ -4,6 +4,7 @@
 import { CopilotClient, approveAll } from "@github/copilot-sdk";
 import { resolveBundledCliPath } from "./lib/cliPath.mjs";
 import { resolveConfig } from "./lib/config.mjs";
+import { runSession } from "./lib/run.mjs";
 import { ENV_PATH, loadDotenv } from "./lib/dotenv.mjs";
 import { AVAILABLE_TOOL_NAMES, resolveTools } from "./lib/tools.mjs";
 
@@ -20,15 +21,15 @@ const HELP = `Usage: node main.mjs [options] "<prompt>"
 BYOK (Bring Your Own Key) 経由で OpenAI 互換 API のモデルを Copilot SDK から呼び出す。
 プロンプトは引数または標準入力から渡す。
 
-Connection options (fall back to workflow/copilot-wrapper/.env):
-  -m, --model <id>              モデルID（必須）
-      --base-url <url>          API エンドポイントのベースURL（必須）
+Connection options (config.toml defaults; .env stores secrets):
+  -m, --model <alias>           config.toml のモデルエイリアス
+      --base-url <url>          API エンドポイントのベースURL（一時上書き）
       --api-key <key>           APIキー（ローカルプロバイダーでは省略可）
-      --provider-type <type>    openai | azure | anthropic（既定: openai）
-      --wire-api <api>          completions | responses（既定: completions）
+      --provider-type <type>    openai | azure | anthropic（一時上書き）
+      --wire-api <api>          completions | responses（一時上書き）
       --azure-api-version <v>   providerType=azure のときのAPIバージョン
       --github-token <token>    Copilot SDKランタイム自体を認証するGitHubトークン（BYOK運用では通常不要）
-      --use-logged-in-user      ログイン済みユーザー/gh CLI認証をSDKランタイムに使わせる（既定: 使わない）
+      --use-logged-in-user      ログイン済みユーザー/gh CLI認証をSDKランタイムに使わせる
 
 Run options:
   -p, --prompt <text>           プロンプト（省略時は末尾の位置引数、それも無ければ標準入力）
@@ -45,7 +46,7 @@ Run options:
 Available tools: ${AVAILABLE_TOOL_NAMES.join(", ")}
 
 Examples:
-  node main.mjs --model llama3 --base-url http://localhost:11434/v1 -p "1+1="
+  node main.mjs --model ollama -p "1+1="
   node main.mjs --tool get_time --tool http_get --approve-all -p "現在時刻を教えて"
 `;
 
@@ -177,10 +178,11 @@ async function main() {
     gitHubToken: config.gitHubToken,
     workingDirectory: flags.workingDirectory,
   });
-  await client.start();
-
+  let session;
+  let logged = false;
   try {
-    const session = await client.createSession({
+    await client.start();
+    session = await client.createSession({
       model: config.model,
       provider: config.provider,
       tools,
@@ -192,41 +194,35 @@ async function main() {
       workingDirectory: flags.workingDirectory,
       onPermissionRequest: makePermissionHandler(flags.approveAll),
     });
-
-    let finalEvent;
-    const done = new Promise((res) => {
-      if (config.streaming) {
-        session.on("assistant.message_delta", (event) => {
-          process.stderr.write(event.data.deltaContent);
-        });
-      }
-      session.on("assistant.message", (event) => {
-        finalEvent = event;
-      });
-      session.on("session.idle", () => res());
-      session.on("session.error", (event) => {
-        process.stderr.write(`\n[session.error] ${event.data.message}\n`);
-        res();
-      });
-    });
-
-    await session.send({ prompt: flags.prompt });
-    await done;
-
+    const { finalEvent, log } = await runSession(session, flags.prompt, config);
     if (config.streaming) process.stderr.write("\n");
-
-    if (!finalEvent) {
-      process.stderr.write("Error: no response received from the model\n");
+    process.stderr.write(`${JSON.stringify(log)}\n`);
+    logged = true;
+    if (
+      ["timeout", "max_turns", "budget", "aborted", "error"].includes(
+        log.reason,
+      ) ||
+      !finalEvent
+    ) {
+      process.stderr.write(`Error: run ended with ${log.reason}\n`);
       process.exitCode = 1;
     } else if (flags.json) {
       process.stdout.write(`${JSON.stringify(finalEvent.data, null, 2)}\n`);
     } else {
       process.stdout.write(`${finalEvent.data.content}\n`);
     }
-
-    await session.disconnect();
+  } catch (error) {
+    if (!logged)
+      process.stderr.write(
+        `${JSON.stringify({ requested_alias: config.alias, model_id: config.model, resolved_model: null, provider: config.providerName, session_id: session?.sessionId ?? null, turns: 0, total_tokens: 0, metrics: null, reason: "error" })}\n`,
+      );
+    throw error;
   } finally {
-    await client.stop();
+    try {
+      if (session) await session.disconnect();
+    } finally {
+      await client.stop();
+    }
   }
 }
 

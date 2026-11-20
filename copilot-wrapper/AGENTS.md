@@ -1,60 +1,28 @@
 # Copilot SDK BYOK ラッパー
 
-`@github/copilot-sdk`（Node.js/TypeScript版 GitHub Copilot SDK）を使い、BYOK（Bring Your Own Key）でOpenAI互換APIのモデルを1ターンだけ呼び出すCLIです。接続先（ベースURL・APIキー・モデル）、有効化するカスタムツール、reasoning effort等の実行オプションをすべてコマンドライン引数（または`.env`）で指定して実行できます。
-
-- `main.mjs` — CLI本体。
-- `lib/config.mjs` — CLI引数と`.env`をマージしてBYOKの`ProviderConfig`等を組み立てる。
-- `lib/tools.mjs` — `--tool`で有効化できるデモ用カスタムツール定義（`defineTool` + zod）。
-- `lib/cliPath.mjs` — 下記「既知の問題」の回避策。
-- `lib/dotenv.mjs` — 外部依存なしの最小`.env`ローダー（cline-wrapperと同じ実装）。
+`@github/copilot-sdk` で BYOK モデルを呼び出す CLI。モデルとプロバイダは `config.toml`、秘密情報は `.env` に置く。`lib/config.mjs` が設定を検証し、`lib/run.mjs` が上限と使用量を管理する。
 
 ## セットアップ
 
 ```powershell
 pnpm install --filter copilot-wrapper-byok
+Copy-Item workflow\copilot-wrapper\config.example.toml workflow\copilot-wrapper\config.toml
 Copy-Item workflow\copilot-wrapper\.env.example workflow\copilot-wrapper\.env
-# .env を編集して COPILOT_BYOK_BASE_URL / COPILOT_BYOK_API_KEY / COPILOT_BYOK_MODEL を設定
 ```
 
-`.env`の値はCLI引数で個別に上書きできる（例: `--model`は`COPILOT_BYOK_MODEL`を上書き）。実際の環境変数が`.env`より優先される（`lib/dotenv.mjs`は未設定のキーのみ埋める）。
+`config.toml` のモデル ID・プロバイダ・上限を編集し、必要な API キーを `.env` に設定する。設定項目は [config.example.toml](config.example.toml) を参照。`.env` の既存設定は `COPILOT_BYOK_MODEL` → `[models.<alias>].id`、`COPILOT_BYOK_PROVIDER_TYPE` → `[providers.<name>].type`、`COPILOT_BYOK_BASE_URL` → `base_url`、`COPILOT_BYOK_WIRE_API` → `wire_api`、`COPILOT_BYOK_AZURE_API_VERSION` → `azure_api_version`、`COPILOT_USE_LOGGED_IN_USER` → `[copilot].use_logged_in_user` へ移す。モデル ID を登録後、`COPILOT_BYOK_MODEL` は削除するかエイリアスに変える。旧環境変数と CLI オプションは一時上書きとして使用でき、CLI が優先される。空文字は無視する。
 
 ## 実行
 
-リポジトリルートから、またはこのディレクトリ内から実行する。
-
 ```powershell
-node workflow\copilot-wrapper\main.mjs --model gpt-4 --base-url https://my-api.example.com/v1 --api-key $env:MY_API_KEY -p "1+1="
-
-# Ollama等ローカルプロバイダー（APIキー不要）
-node workflow\copilot-wrapper\main.mjs --model deepseek-coder-v2:16b --base-url http://localhost:11434/v1 -p "Hello!"
-
-# .env の値をそのまま使う場合
-node workflow\copilot-wrapper\main.mjs -p "自己紹介して"
-
-# カスタムツールを有効化 + ストリーミング + JSON出力
-node workflow\copilot-wrapper\main.mjs --tool get_time --tool http_get --stream --json -p "現在時刻を教えて"
+node workflow\copilot-wrapper\main.mjs --model standard -p "1+1="
+# API キー不要の Ollama（config.toml でモデルを登録する）
+node workflow\copilot-wrapper\main.mjs --model ollama -p "Hello!"
+node workflow\copilot-wrapper\main.mjs --tool get_time --stream --json -p "現在時刻を教えて"
+pnpm --filter copilot-wrapper-byok test
 ```
 
-`node main.mjs --help`で全オプション一覧、`node main.mjs --list-tools`で登録済みツール名一覧を表示する。
-
-### 主なオプション
-
-| オプション            | 説明                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `--model` / `-m`      | モデルID（BYOK使用時は必須）                                                               |
-| `--base-url`          | OpenAI互換APIのベースURL（必須）                                                           |
-| `--api-key`           | APIキー（Ollama等ローカルプロバイダーでは省略可）                                          |
-| `--provider-type`     | `openai` \| `azure` \| `anthropic`（既定 `openai`。Azure OpenAIホストは`azure`必須）       |
-| `--wire-api`          | `completions` \| `responses`（openai/azureのみ、既定 `completions`）                       |
-| `--azure-api-version` | `provider-type=azure`のAPIバージョン                                                       |
-| `--tool <name>`       | 有効化するカスタムツール名（複数指定可）。`lib/tools.mjs`参照                              |
-| `--approve-all`       | shell/write等すべてのツール実行を自動承認（危険）。既定は`read`/カスタムツールのみ自動承認 |
-| `--stream`            | ストリーミング出力（差分を標準エラー出力に書き出す）                                       |
-| `--reasoning-effort`  | `low` \| `medium` \| `high` \| `xhigh` \| `max`                                            |
-| `--system`            | システムメッセージに追記する内容                                                           |
-| `--json`              | 最終応答をテキストではなくJSONで出力                                                       |
-
-`provider`（BYOK設定）の各フィールドの意味は`@github/copilot-sdk`パッケージ本体の`README.md`（`Custom Providers`節）が一次情報。詳しい機能やイベントの仕様は[github-copilot-sdk-docs](../../skills/plugins/ai-tools-knowledge/skills/github-copilot-sdk-docs/SKILL.md)スキル経由で公式ドキュメントを参照する。
+`--help` でオプション、`--list-tools` でツール一覧を表示する。`--api-key` は互換性のため残しているが、コマンド履歴やプロセス一覧に秘密が露出し得るため環境変数を推奨する。使用量・終了理由は標準エラーに JSON で記録する。トークン上限は使用量イベント受信後に判定するため超過する場合がある。タイムアウトはセッション作成後の送信・応答待ちに適用する。
 
 ## 権限ポリシー（既定）
 

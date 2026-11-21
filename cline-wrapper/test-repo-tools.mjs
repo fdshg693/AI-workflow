@@ -15,11 +15,11 @@ function assert(cond, msg) {
 }
 
 // grep: find a known token in this repo (e.g. "cline-pass" in lib/config.mjs)
-const grep = await grepSearch.execute({ pattern: "cline-pass", glob: "*.mjs" })
+const grep = await grepSearch.execute({ pattern: "resolveModel", glob: "*.mjs" })
 assert(grep.ok, "grep returns ok")
 assert(
   grep.matches.some((m) => m.path.endsWith("workflow/cline-wrapper/lib/config.mjs")),
-  "grep finds lib/config.mjs referencing cline-pass",
+  "grep finds lib/config.mjs referencing resolveModel",
 )
 assert(grep.matches.every((m) => typeof m.line === "number" && m.preview.length > 0), "grep matches have line+preview")
 

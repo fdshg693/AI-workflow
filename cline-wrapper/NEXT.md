@@ -4,12 +4,12 @@
 
 ## モデル切替をCLIオプション化 — 対応済み
 
-- 既定値は [lib/config.mjs](lib/config.mjs) に集約。`main.mjs` / `repo-search.mjs` は `--model` / `-m` で切替可能（フル id または短い名前）。
+- 既定値は [config.example.toml](config.example.toml) をコピーした `config.toml` に集約。`main.mjs` / `repo-search.mjs` は `--model` / `-m` にカタログのエイリアスを指定して切替可能。
 - 残課題: 利用可能モデル一覧のヘルプ表示や、ClinePass以外の provider 切替 UX。
 
 ## maxIterations超過時のハンドリング改善
 
-- 実際に広範なリポジトリ横断探索を試したところ、explorerステージが `maxIterations(14)` に達し `submit_findings` 未呼び出しのままフォールバックした（`findings files=0`）。answererが自力でファイルを読んで挽回したため最終回答は出たが、stage1の探索コストが無駄になった。
+- 実際に広範なリポジトリ横断探索を試したところ、explorerステージが `explorer_max_iterations` に達し `submit_findings` 未呼び出しのままフォールバックした（`findings files=0`）。answererが自力でファイルを読んで挽回したため最終回答は出たが、stage1の探索コストが無駄になった。
 - `--max-iterations` をCLIから調整できるようにする。
 - 残り2〜3イテレーションを切ったら「そろそろ`submit_findings`を呼べ」と自動リマインドする仕組みがあると安定する。
 

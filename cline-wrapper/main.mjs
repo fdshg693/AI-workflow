@@ -1,17 +1,12 @@
 import { createTool } from "@cline/sdk"
 import { z } from "zod"
 import { runAgent } from "./lib/agent-runner.mjs"
-import { resolveModel } from "./lib/config.mjs"
+import { loadConfig, resolveModel } from "./lib/config.mjs"
 import { ENV_PATH, loadDotenv, missingRequiredKeyMessage } from "./lib/dotenv.mjs"
 
 loadDotenv(ENV_PATH)
 
-const apiKey = process.env.CLINE_API_KEY
 const isSelfTest = process.argv.includes("--self-test")
-if (!isSelfTest && !apiKey) {
-  console.error(missingRequiredKeyMessage("CLINE_API_KEY", ENV_PATH))
-  process.exit(1)
-}
 
 const args = process.argv.slice(2).filter((a) => a !== "--self-test")
 let modelArg = null
@@ -19,7 +14,8 @@ const promptParts = []
 for (let i = 0; i < args.length; i++) {
   const a = args[i]
   if (a === "--model" || a === "-m") {
-    modelArg = args[++i] ?? null
+    if (!args[i + 1] || args[i + 1].startsWith("-")) throw new Error("--model requires an alias")
+    modelArg = args[++i]
   } else {
     promptParts.push(a)
   }
@@ -29,7 +25,10 @@ const prompt =
   promptParts.join(" ") ||
   "Call the record_custom_tool_call tool with the message 'Cline custom tool is working', then briefly report its result."
 
-const { providerId, modelId } = resolveModel(modelArg)
+const config = loadConfig()
+const { alias, providerId, modelId, apiKeyEnv } = resolveModel(config, modelArg ?? undefined)
+const apiKey = process.env[apiKeyEnv]
+if (!isSelfTest && !apiKey) throw new Error(missingRequiredKeyMessage(apiKeyEnv, ENV_PATH))
 
 let customToolCallCount = 0
 
@@ -63,9 +62,13 @@ if (isSelfTest) {
 
 const result = await runAgent({
   apiKey,
+  alias,
   providerId,
   modelId,
-  maxIterations: 3,
+  maxIterations: config.limits.main_max_iterations,
+  timeoutMs: config.limits.timeout_seconds * 1000,
+  maxCostUsd: config.limits.max_cost_usd,
+  maxTotalTokens: config.limits.max_total_tokens,
   tools: [recordCustomToolCall],
   prompt,
   // Demo streams the assistant reply as primary output.

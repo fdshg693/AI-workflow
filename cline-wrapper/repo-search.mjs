@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { z } from "zod"
 import { runAgent } from "./lib/agent-runner.mjs"
 import { createCompletingTool } from "./lib/completing-tool.mjs"
-import { DEFAULT_MODEL_ID, resolveModel } from "./lib/config.mjs"
+import { loadConfig, resolveModel } from "./lib/config.mjs"
 import { ENV_PATH, loadDotenv, missingRequiredKeyMessage } from "./lib/dotenv.mjs"
 import { makeRepoTools } from "./lib/repo-tools.mjs"
 
@@ -25,15 +25,13 @@ for (let i = 0; i < args.length; i++) {
   if (a === "--repo" || a === "-r") {
     repoRoot = resolve(args[++i] ?? ".")
   } else if (a === "--model" || a === "-m") {
-    modelArg = args[++i] ?? null
+    if (!args[i + 1] || args[i + 1].startsWith("-")) throw new Error("--model requires an alias")
+    modelArg = args[++i]
   } else if (a === "-h" || a === "--help") {
     process.stdout.write(
-      "Usage: node repo-search.mjs [--repo <path>] [--model <id>] <question>\n" +
+      "Usage: node repo-search.mjs [--repo <path>] [--model <alias>] <question>\n" +
         "  --repo / -r   Repository root to search (default: cwd)\n" +
-        "  --model / -m  Model id (default: " +
-        DEFAULT_MODEL_ID +
-        "; short name ok, e.g. minimax-m3)\n" +
-        "Reads CLINE_API_KEY from workflow/cline-wrapper/.env.\n",
+        "  --model / -m  Model catalog alias (default: config.toml)\n",
     )
     process.exit(0)
   } else {
@@ -47,13 +45,10 @@ if (!question) {
 }
 repoRoot = resolve(repoRoot)
 
-const { providerId, modelId } = resolveModel(modelArg)
-
-const apiKey = process.env.CLINE_API_KEY
-if (!apiKey) {
-  console.error(missingRequiredKeyMessage("CLINE_API_KEY", ENV_PATH))
-  process.exit(1)
-}
+const config = loadConfig()
+const { alias, providerId, modelId, apiKeyEnv } = resolveModel(config, modelArg ?? undefined)
+const apiKey = process.env[apiKeyEnv]
+if (!apiKey) throw new Error(missingRequiredKeyMessage(apiKeyEnv, ENV_PATH))
 
 // ---------------------------------------------------------------------------
 // Stage 1: Explorer agent
@@ -161,7 +156,7 @@ function makeAnswererTools(repoTools) {
 
 function fmtUsage(u) {
   if (!u) return ""
-  return `in=${u.inputTokens ?? 0} out=${u.outputTokens ?? 0} cost=${u.totalCost ?? 0}`
+  return `in=${u.inputTokens ?? 0} out=${u.outputTokens ?? 0} cost=${u.totalCost ?? "unknown"}`
 }
 
 console.error(`[repo-search] repo=${repoRoot}`)
@@ -174,12 +169,16 @@ const repoTools = makeRepoTools(repoRoot)
 const explorer = makeExplorerTools(repoTools)
 const r1 = await runAgent({
   apiKey,
+  alias,
   providerId,
   modelId,
   systemPrompt: explorerSystemPrompt,
   tools: explorer.tools,
   prompt: `質問: ${question}\nリポジトリルート: ${repoRoot}\n探索を開始し、最後に submit_findings を呼び出して結果を確定してください。`,
-  maxIterations: 14,
+  maxIterations: config.limits.explorer_max_iterations,
+  timeoutMs: config.limits.timeout_seconds * 1000,
+  maxCostUsd: config.limits.max_cost_usd,
+  maxTotalTokens: config.limits.max_total_tokens,
   label: "explorer",
 })
 if (r1.status !== "completed") {
@@ -203,6 +202,7 @@ console.error(`[explorer] findings files=${findings.relevantFiles.length}`)
 const answerer = makeAnswererTools(repoTools)
 const r2 = await runAgent({
   apiKey,
+  alias,
   providerId,
   modelId,
   systemPrompt: answererSystemPrompt,
@@ -212,7 +212,10 @@ const r2 = await runAgent({
     `リポジトリルート: ${repoRoot}\n\n` +
     `先行の探索エージェントが確定した関連ファイル情報（JSON）:\n${findingsJson}\n\n` +
     `この情報をもとに、重要度の高いファイルから read_file で読み、根拠のある回答を作成し、最後に submit_answer を呼び出して確定してください。`,
-  maxIterations: 10,
+  maxIterations: config.limits.answerer_max_iterations,
+  timeoutMs: config.limits.timeout_seconds * 1000,
+  maxCostUsd: config.limits.max_cost_usd,
+  maxTotalTokens: config.limits.max_total_tokens,
   label: "answerer",
 })
 if (r2.status !== "completed") {

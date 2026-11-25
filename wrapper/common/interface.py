@@ -82,7 +82,7 @@ class AgentResult:
 
 @dataclass(frozen=True)
 class CoreCapabilities:
-    """コアごとの能力差。値の根拠は plans/multi-agent-wrapper/progress/01-research-results.md。
+    """コアごとの能力差。各コアの動作確認状況は wrapper/AGENTS.md を参照。
 
     - can_disable_shell: シェル系ツールを確実に外せるか
     - protection: "pre-deny" はフック等で保護ファイルへのアクセスを事前に拒否できる。"post-check" は共通層の事後検査だけ

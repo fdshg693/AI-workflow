@@ -1,0 +1,121 @@
+# wrapper/ — AI エージェント非依存のワークフロー基盤
+
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+
+各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
+
+## 構成と依存の向き
+
+```
+workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
+```
+
+- `common/` — SDK に依存しない共通層。workflows と cores から import される。common は両者を import しない（コアは `common/registry.py` の登録表から名前で引き、遅延 import する）
+  - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（Protocol）
+  - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES`
+  - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`（モデル・上限の確定）、`allowed_catalog()`（planner への提示とタスクの `model` の検証）
+  - `run.py` — `run_agent()`。コアの 1 回実行を、システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。ワークフローはコアの `run()` を直接呼ばずにこれを使う
+  - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
+  - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant`）
+- `cores/<name>/` — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
+- `workflows/<workflow>/` — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
+  - [minimal_agent](workflows/minimal_agent/AGENTS.md) — 1 回だけ問い合わせる動作確認。コンポーネント `agent`
+  - [todo_runner](workflows/todo_runner/AGENTS.md) — todo.json / NEXT.md 駆動の反復。コンポーネント `worker`
+  - [todo_detail_runner](workflows/todo_detail_runner/AGENTS.md) — detail・タスクごとの model 付きの反復。コンポーネント `plan` / `execute` / `split`
+
+## ワークフローの書き方
+
+- コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
+- プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す
+- アプリ専用のファイルは `protected_paths` で渡し、戻り値の `violations` で違反を判定する
+- テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う
+
+## コアを足す手順
+
+1. `cores/<name>/__init__.py` に `CORE` を置く（`common.interface.Core` を満たす）。`capabilities` は SDK の能力に合わせる
+2. `common/registry.py` の `CORE_MODULES` に `"<name>": "cores.<name>"` を足す
+3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
+
+## コア一覧
+
+| コア                             | extra     | 状態                                                                                   |
+| -------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| [claude](cores/claude/core.py)   | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
+| [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
+| [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
+| [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
+
+### cores/claude
+
+- `access` ごとに `tools=` でモデルに見せるツールを列挙する（read-only: Read/Glob/Grep、workspace-write: ＋Write/Edit）。Bash は見せない。`permission_mode = acceptEdits`、`setting_sources = []`（設定では変えない）
+- `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
+- `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`
+- ログの `extra` に旧版の `init_model` / `canonicalModel` / `subtype` / `is_error` と、`stop_reason` / `sdk_duration_ms` / `permission_denials` を残す。`usage` はトークン数と `total_tokens`
+- 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は `common/cli.py` が読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
+
+### cores/codex
+
+- `thread_start(cwd=workdir, sandbox=read_only|workspace_write, approval_mode=deny_all, developer_instructions=system_prompt, ephemeral=True, config=...)`。`config` で `/tmp`・`$TMPDIR` への書き込みとネットワークを外し、ユーザーの `~/.codex/config.toml` から入るフック・アプリ（MCP コネクタ）・プラグイン・画像生成・goal・ブラウザ・Web 検索を切る（Claude の `setting_sources = []` に当たる）。`multi_agent_v1__*`（サブエージェント）は切れずに残るが、同じサンドボックスの中で動く
+- `approval_mode = deny_all` は必須。既定の `auto_review` はサンドボックス外への昇格（`/tmp` への書き込みなど）を自動で承認してしまう
+- シェルは外せない（`can_disable_shell = false`）。`features.shell_tool = false` で `exec_command` は消えるが、読み取りツールが無くなりファイルを読めなくなる。`tool_guidance` で「読み取り専用のコマンドに限り可、作成・編集は apply_patch」と補う。書き込みはサンドボックスで作業ディレクトリに限られる
+- 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
+- `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
+- タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する（旧 codex-wrapper の「作成時間を含まない」問題は解消）。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
+- `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
+- 認証は `codex login` のログイン状態だけ。`provider` を付けたエイリアスは起動時にエラー
+
+実 API での確認（課金あり）:
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py
+uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.txt〜haiku3.txt に書く" --workdir <dir>
+```
+
+### cores/cursor
+
+- `CURSOR_API_KEY` で認証する。モデルの variant はコンポーネントの `options.cursor.variant` で渡す。
+- 読み取り専用では read / grep / glob / ls を許可する。書き込み可の場合は edit を加える。shell と task は除外する。
+- SDK には edit のパスを制限する引数がない。作業ディレクトリを cwd に渡し、作業範囲はプロンプトで指示する。保護ファイルは共通層が事後検査し、変更があれば元に戻す（`protection = post-check`）。
+- usage 通知数がターン上限を超えた時点、または累計トークンが上限に達した時点で実行をキャンセルする。usage 通知はターン後に届くため、ターン上限を 1 つ超えることがある。
+- 終了後に SDK から請求額を取得できた場合は、セントから換算した USD をログに記録する。
+
+### cores/copilot
+
+- GitHub Copilot の認証は `COPILOT_GITHUB_TOKEN` → `GH_TOKEN` → `GITHUB_TOKEN` → Copilot CLI のログインの順に選ぶ。ログインの可否は `use_logged_in_user` で設定する。BYOK はエイリアスの `provider` と、そのプロバイダの `api_key_env` で指定する。
+- シェルを除外し、保護パスへのアクセスを PreToolUse フックで拒否する（`protection = pre-deny`）。権限コールバックは作業ディレクトリ内への書き込みのみ許可し、読み取り専用の場合は書き込みを拒否する。
+- ターン開始の通知数と usage 通知の累計トークンを監視し、セッションの中断 API で上限を適用する。
+
+Cline は対象外（SDK が Node 専用で、Python から包むにはブリッジが要るため）。既存の `../cline-wrapper` は引き続き使える。
+
+## セットアップ
+
+```sh
+cp config.example.toml config.toml   # 設定キーの説明は config.example.toml のコメントが正
+cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）
+uv sync --package workflow-wrapper --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
+codex login                          # codex を使うとき
+```
+
+Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
+
+Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得する。事前取得は `uv run --package workflow-wrapper --extra copilot --locked python -m copilot download-runtime`、既存の CLI バイナリを使う場合は `COPILOT_CLI_PATH` で指定する。
+
+### 旧 `claude-wrapper` の設定を移行する
+
+1. [`config.example.toml`](config.example.toml) を `wrapper/config.toml` にコピーする。既に作成済みの場合はそのファイルを編集する。
+2. 旧 `config.toml` の `[models]` の `default` と、各エイリアスの `id`・`note`・`role` を移し、各エイリアスに `core = "claude"` を追加する。既存の `todo.json` で使うエイリアス名を維持する。
+3. Claude CLI のログインを使う場合は、エイリアスの `provider` と対応する空の `[providers.<name>]` を省略する。API キーや独自エンドポイントを指定する場合は、見本のプロバイダ設定に従い、キーの値を `wrapper/.env` または環境変数に置く。
+4. 旧 `[limits.<workflow>]` の `timeout_seconds` をコンポーネントの `limits.timeout_seconds` に、`max_turns` と `max_budget_usd` を `limits.claude` に移す。コンポーネントは `minimal_agent` の `agent`、`todo_runner` の `worker`、`todo_detail_runner` の `plan`・`execute`・`split`。`max_iterations` と `max_stagnant` は `[workflows.<workflow>]` に置く。
+5. 各ワークフローの手順に沿って `wrapper/workflows/<workflow>/` のスクリプトを実行する。新しい実行ログは `wrapper/logs/agent.jsonl` に書かれる。
+
+## テスト
+
+アンブレラのルートで:
+
+```sh
+uv run pytest workflow/wrapper
+```
+
+単体テストは実 API を呼ばない。設定のテストは一時ディレクトリの TOML と、`Registry(cores={...})` に渡した `FakeCore` で行う。

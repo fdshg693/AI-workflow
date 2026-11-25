@@ -13,7 +13,7 @@ Claude Code の仕様は、`skills/plugins/cc-knowledge/skills/CATALOG.md` か�
 - **ただし要注意**: Claude Code 自体が `api.anthropic.com` へ接続するため、完全な
   「no internet access」にはできない。「許可確認の省略 ≠ 安全境界」であり、真の境界は
   **Docker コンテナ + GitHub App の最小権限** にある。この位置づけを設計に反映する必要がある。
-- 既存の `workflow/claude-wrapper/todo_runner/todo_runner.py`（TODO 駆動・新規セッション反復ループ）の知見が
+- 既存の `workflow/wrapper/workflows/todo_runner/todo_runner.py`（TODO 駆動・新規セッション反復ループ）の知見が
   ISSUE 駆動のステートレス実行にそのまま活きる。
 
 ## 要素別検討
@@ -39,7 +39,7 @@ Claude Code の仕様は、`skills/plugins/cc-knowledge/skills/CATALOG.md` か�
   コンテナは非対話なので OAuth ではなく API キーが適している。
 - **起動方式の選択肢**（要決定）
   - (a) `claude` CLI を `-p`/`--print` で直接起動（最も単純）。
-  - (b) Claude Agent SDK（Python）でラップして起動。`workflow/claude-wrapper/todo_runner/todo_runner.py`
+  - (b) Claude Agent SDK（Python）でラップして起動。`workflow/wrapper/workflows/todo_runner/todo_runner.py`
     の新規セッション反復ループの知見を再利用できる。ポーリング〜Claude起動〜PR作成までの
     オーケストレーションを組むならこちらが自然。
 - `--bare` モードを使えば keychain/OAuth を読まず `ANTHROPIC_API_KEY`（or apiKeyHelper）
@@ -95,7 +95,7 @@ Claude Code の仕様は、`skills/plugins/cc-knowledge/skills/CATALOG.md` か�
 ### 6. セッション管理（ステートレス設計）
 
 - README「終わったらセッション停止。次の ISSUE が来たらまた作業」は、1 ISSUE = 1 セッションの
-  ステートレス設計。`workflow/claude-wrapper/todo_runner/todo_runner.py` の「新規セッション反復
+  ステートレス設計。`workflow/wrapper/workflows/todo_runner/todo_runner.py` の「新規セッション反復
   （resume/continue_conversation を使わない）」と思想が一致し、知見が再利用できる。
 - SDK なら `query()`（毎回新規セッション）を使い、プロンプトに ISSUE 本文・作業ディレクトリの
   絶対パス・目標を注入する。`todo_runner.py` で得た「cwd を絶対パスで明示する」知見が

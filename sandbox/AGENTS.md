@@ -10,7 +10,7 @@ GitHub ISSUEの `@sandbox` メンションをポーリングで検知し、使�
 ## 前提となる設計方針
 
 - 対象リポジトリはこのAIリポジトリ専用に固定（`GITHUB_OWNER`/`GITHUB_REPO`環境変数で上書き可能）。
-- 実行単位は常駐ポーリングワーカー1プロセス + ISSUEごとに`docker run`で使い捨てコンテナ。1 ISSUE = 1セッション（ステートレス、`workflow/claude-wrapper/todo_runner/todo_runner.py`と同じく新規セッションで完全リセットする設計）。
+- 実行単位は常駐ポーリングワーカー1プロセス + ISSUEごとに`docker run`で使い捨てコンテナ。1 ISSUE = 1セッション（ステートレス、`workflow/wrapper/workflows/todo_runner/todo_runner.py`と同じく新規セッションで完全リセットする設計）。
 - 完了時のフィードバックは、成功時はPR作成のみ／失敗時のみISSUEにエラーコメント。
 - 安全境界はDockerコンテナ＋GitHub App最小権限＋Claude Code組み込みネットワークサンドボックスの三重防御。Bypass Permission自体は安全境界ではないため、これらの多層防御が実効性を持つように各設定（下記「運用上の注意点」参照）を維持すること。
 - クラウド移行そのものはスコープ外だが、将来Cloud Run Job / ECS Fargate等へ移行しやすいよう設定は環境変数駆動・Docker Compose構成に閉じ、ホスト固有パスやWindows依存処理は持ち込まない。

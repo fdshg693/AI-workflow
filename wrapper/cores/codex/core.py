@@ -1,0 +1,328 @@
+"""Codex SDK（openai-codex）をラップするコア。
+
+- SDK は run() の中で遅延 import する（extra `codex` が無くても設定の読み込みやテストはできる）
+- 1 回の run() は常に新しいスレッド（thread_start。ephemeral で履歴を残さない）
+- 上限（limits.codex）は item/completed の数とトークン累計を監視し、超えたら interrupt() で止める
+- 保護ファイルは事前に拒否できない（セッション設定で入れたフックは「未信頼」として実行されない）。
+  共通層（common.run）の事後検査だけに頼る（post-check）
+- タイムアウトは共通層が thread_start からターン完了までをまとめて強制する。
+  キャンセルされたら、遮蔽したスコープでターンの interrupt と app-server の終了をする
+
+実 API で確かめた挙動（2026-11-25、0.172.0）は plans/multi-agent-wrapper/progress/05-codex-verification.md。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+
+from common.interface import AgentRequest, AgentResult, CoreCapabilities
+from common.validate import Checker
+
+INSTALL_HINT = (
+    "openai-codex がありません。アンブレラのルートで "
+    "`uv sync --package workflow-wrapper --extra codex` を実行してください"
+)
+
+# thread.turn(effort=) に渡せる値（openai_codex.generated.v2_all.ReasoningEffort）。
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+
+# ユーザーの ~/.codex/config.toml から入ってくる機能のうち、ワークフローの再現性を崩すものを切る
+# （ユーザーのフック・アプリ（MCP コネクタ）・プラグイン・画像生成・ブラウザ・goal など）。
+# Claude コアの setting_sources = [] に当たる。shell_tool は切らない（切ると読み取りの手段が無くなる）。
+DISABLED_FEATURES = (
+    "hooks",
+    "apps",
+    "plugins",
+    "goals",
+    "image_generation",
+    "multi_agent",
+    "browser_use",
+    "computer_use",
+)
+# interrupt と app-server の終了に使う上限秒数（キャンセル後も遮蔽して実行する）。
+CLEANUP_SECONDS = 10
+
+
+@dataclass(frozen=True)
+class CodexLimits:
+    """max_items: 完了した item（メッセージ・コマンド・パッチなど）の数。max_total_tokens: トークン累計。"""
+
+    max_items: int
+    max_total_tokens: int
+
+
+@dataclass(frozen=True)
+class CodexOptions:
+    effort: str | None = None
+
+
+def thread_config(access: str) -> dict[str, Any]:
+    """thread_start(config=) に渡す上書き。書き込みは作業ディレクトリだけ（/tmp・$TMPDIR を外す）。"""
+    config: dict[str, Any] = {
+        "features": {name: False for name in DISABLED_FEATURES},
+        "web_search": "disabled",
+        "notify": [],
+    }
+    if access == "workspace-write":
+        config["sandbox_workspace_write"] = {
+            "exclude_slash_tmp": True,
+            "exclude_tmpdir_env_var": True,
+            "network_access": False,
+        }
+    return config
+
+
+# ---------------------------------------------------------------------------
+# ターンの監視
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TurnState:
+    """monitor() が集めるターンの状態。"""
+
+    items: int = 0
+    usage: dict[str, int] = field(default_factory=dict)
+    rerouted_model: str | None = None
+    final_text: str = ""
+    texts: list[str] = field(default_factory=list)
+    limit_reason: str | None = None
+    turn_status: str | None = None
+    turn_error: str | None = None
+    errors: list[str] = field(default_factory=list)
+    interrupt_error: str | None = None
+    completed: bool = False
+
+
+def _value(obj: Any) -> Any:
+    return getattr(obj, "value", obj)
+
+
+def _summarize(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    text = text.replace("\n", " ")
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
+def normalize_usage(total: Any) -> dict[str, int]:
+    """TokenUsageBreakdown（pydantic）か dict から、int の値だけを取る。"""
+    data = total.model_dump(mode="json") if hasattr(total, "model_dump") else dict(total or {})
+    return {
+        k: v for k, v in data.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    }
+
+
+def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
+    kind = getattr(item, "type", None)
+    if kind == "agentMessage":
+        text = getattr(item, "text", "") or ""
+        if text:
+            state.texts.append(text)
+            if _value(getattr(item, "phase", None)) in (None, "final_answer"):
+                state.final_text = text
+            request.emit("text", text)
+    elif kind == "commandExecution":
+        request.emit("tool", "exec", input=_summarize(getattr(item, "command", "")))
+    elif kind == "fileChange":
+        paths = [getattr(c, "path", str(c)) for c in getattr(item, "changes", None) or []]
+        request.emit("tool", "apply_patch", input=_summarize(paths))
+    elif kind in ("mcpToolCall", "dynamicToolCall", "collabAgentToolCall"):
+        name = getattr(item, "tool", None) or getattr(item, "name", None) or kind
+        request.emit("tool", str(name))
+
+
+async def monitor(handle: Any, limits: CodexLimits, request: AgentRequest) -> TurnState:
+    """ターンのイベントを最後まで読む。上限を超えたら interrupt() し、turn/completed まで待つ。"""
+    state = TurnState()
+
+    async def interrupt(reason: str) -> None:
+        state.limit_reason = reason
+        try:
+            with anyio.fail_after(CLEANUP_SECONDS):
+                await handle.interrupt()
+        except Exception as exc:  # 中断は best effort。失敗しても turn/completed を待つ
+            state.interrupt_error = f"{type(exc).__name__}: {exc}"
+
+    async for event in handle.stream():
+        method, p = event.method, event.payload
+        if method == "item/completed" and getattr(p, "turn_id", None) == handle.id:
+            state.items += 1
+            _emit_item(getattr(p.item, "root", p.item), request, state)
+            if state.items >= limits.max_items and not state.limit_reason:
+                await interrupt("max_items")
+        elif method == "thread/tokenUsage/updated" and getattr(p, "turn_id", None) == handle.id:
+            state.usage = normalize_usage(p.token_usage.total)
+            if (
+                state.usage.get("total_tokens", 0) >= limits.max_total_tokens
+                and not state.limit_reason
+            ):
+                await interrupt("max_total_tokens")
+        elif method == "model/rerouted" and getattr(p, "turn_id", None) == handle.id:
+            state.rerouted_model = p.to_model
+        elif method == "error" and getattr(p, "turn_id", None) == handle.id:
+            message = getattr(getattr(p, "error", None), "message", None) or str(p.error)
+            state.errors.append(message)
+        elif method == "turn/completed" and p.turn.id == handle.id:
+            state.completed = True
+            state.turn_status = str(_value(p.turn.status))
+            error = getattr(p.turn, "error", None)
+            if error is not None:
+                state.turn_error = getattr(error, "message", None) or str(error)
+            break
+    return state
+
+
+def to_result(
+    state: TurnState | None,
+    *,
+    thread_id: str | None,
+    turn_id: str | None,
+    model: str | None,
+    request: AgentRequest,
+) -> AgentResult:
+    """TurnState を AgentResult にする。
+
+    - 上限で interrupt した → limit_exceeded（terminal_reason は max_items / max_total_tokens）
+    - turn.status が completed → success、それ以外（failed / interrupted）→ failed
+    - turn/completed が来なかった → failed（no_result）
+    """
+    state = state or TurnState()
+    if state.limit_reason:
+        status, reason = "limit_exceeded", state.limit_reason
+    elif not state.completed:
+        status, reason = "failed", "no_result"
+    elif state.turn_status == "completed":
+        status, reason = "success", "completed"
+    else:
+        status, reason = "failed", state.turn_status or "failed"
+    resolved_model = state.rerouted_model or model
+    request.emit(
+        "result",
+        f"status={state.turn_status} items={state.items} "
+        f"tokens={state.usage.get('total_tokens')} reason={reason}",
+        status=status,
+    )
+    return AgentResult(
+        status=status,  # type: ignore[arg-type]
+        terminal_reason=reason,
+        session_id=thread_id,
+        model=resolved_model,
+        usage=dict(state.usage),
+        text=state.final_text or "\n".join(state.texts),
+        extra={
+            "turn_id": turn_id,
+            "turn_status": state.turn_status,
+            "items": state.items,
+            "thread_model": model,
+            "rerouted_model": state.rerouted_model,
+            "turn_error": state.turn_error,
+            "errors": state.errors,
+            "interrupt_error": state.interrupt_error,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# コア本体
+# ---------------------------------------------------------------------------
+
+
+class CodexCore:
+    name = "codex"
+    capabilities = CoreCapabilities(
+        can_disable_shell=False,
+        protection="post-check",
+        system_prompt="native",
+        tool_guidance=(
+            "ただしこの環境ではファイルを読む・探す手段がシェルしかないので、読み取り専用のコマンド"
+            "（cat / sed -n / ls / rg など）に限って使ってよい。ファイルの作成・編集は apply_patch だけで行う。"
+        ),
+    )
+
+    # --- 設定の検証 ---
+    def parse_config(self, raw: dict, checker: Checker, key: str) -> dict:
+        # 今はキーを持たない（ユーザー設定から入る機能は DISABLED_FEATURES で常に切る）。
+        checker.table(raw, key, set())
+        return {}
+
+    def parse_provider(self, raw: dict, checker: Checker, key: str) -> Any:
+        del raw
+        checker.fail(
+            key,
+            "codex コアはプロバイダに対応していません（認証は `codex login` を使う）。"
+            "このエイリアスの provider を外してください",
+        )
+
+    def parse_limits(self, raw: dict, checker: Checker, key: str) -> CodexLimits:
+        checker.table(raw, key, {"max_items", "max_total_tokens"})
+        return CodexLimits(
+            max_items=int(checker.positive(raw.get("max_items"), f"{key}.max_items", True)),
+            max_total_tokens=int(
+                checker.positive(raw.get("max_total_tokens"), f"{key}.max_total_tokens", True)
+            ),
+        )
+
+    def parse_options(self, raw: dict, checker: Checker, key: str) -> CodexOptions:
+        checker.table(raw, key, {"effort"})
+        effort = raw.get("effort")
+        if effort is not None and effort not in EFFORTS:
+            checker.fail(f"{key}.effort", f"{' / '.join(EFFORTS)} のいずれかが必要です")
+        return CodexOptions(effort=effort)
+
+    # --- 実行 ---
+    def thread_kwargs(self, request: AgentRequest, sdk: Any) -> dict[str, Any]:
+        sandbox = (
+            sdk.Sandbox.read_only if request.access == "read-only" else sdk.Sandbox.workspace_write
+        )
+        return dict(
+            model=request.model_id,
+            cwd=str(request.workdir),
+            sandbox=sandbox,
+            # 既定の auto_review はサンドボックス外への昇格（/tmp への書き込みなど）を自動承認してしまう
+            approval_mode=sdk.ApprovalMode.deny_all,
+            developer_instructions=request.system_prompt,
+            ephemeral=True,
+            config=thread_config(request.access),
+        )
+
+    async def run(self, request: AgentRequest) -> AgentResult:
+        try:
+            import openai_codex as sdk
+        except ImportError as exc:
+            raise RuntimeError(INSTALL_HINT) from exc
+
+        limits: CodexLimits = request.limits
+        options: CodexOptions = request.options or CodexOptions()
+        codex = sdk.AsyncCodex()
+        thread_id = turn_id = model = None
+        handle = None
+        state: TurnState | None = None
+        try:
+            thread = await codex.thread_start(**self.thread_kwargs(request, sdk))
+            thread_id = thread.id
+            model = (await thread.read()).thread.model
+            turn_kwargs: dict[str, Any] = {}
+            if options.effort:
+                from openai_codex.generated.v2_all import ReasoningEffort
+
+                turn_kwargs["effort"] = ReasoningEffort(options.effort)
+            handle = await thread.turn(request.prompt, **turn_kwargs)
+            turn_id = handle.id
+            state = await monitor(handle, limits, request)
+        finally:
+            # タイムアウト・Ctrl+C でキャンセルされても、ターンを止めて app-server を閉じる
+            with anyio.CancelScope(shield=True), anyio.move_on_after(CLEANUP_SECONDS):
+                if handle is not None and (state is None or not state.completed):
+                    try:
+                        await handle.interrupt()
+                    except Exception:
+                        pass
+                await codex.close()
+        return to_result(state, thread_id=thread_id, turn_id=turn_id, model=model, request=request)
+
+
+CORE = CodexCore()

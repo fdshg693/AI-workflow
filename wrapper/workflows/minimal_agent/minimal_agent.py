@@ -1,0 +1,76 @@
+"""一回限りのクエリを送る最小動作確認（読み取り専用）。コンポーネントは `agent`。
+
+使い方:
+    python workflows/minimal_agent/minimal_agent.py ["プロンプト"] [--model <エイリアス>]
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from pathlib import Path
+
+import anyio
+
+import _paths  # noqa: F401
+from common.cli import add_model_arg, check_args, load_config_or_exit
+from common.config import Config
+from common.interface import AgentEvent
+from common.run import print_event, run_agent
+
+WORKFLOW = "minimal_agent"
+COMPONENT = "agent"
+DEFAULT_PROMPT = "自己紹介を1文でお願いします。"
+
+
+async def run(
+    config: Config,
+    *,
+    prompt: str = DEFAULT_PROMPT,
+    cli_model: str | None = None,
+    workdir: Path | None = None,
+    on_event: Callable[[AgentEvent], None] | None = print_event,
+    log_file: Path | None = None,
+) -> int:
+    try:
+        resolved = config.resolve_component(WORKFLOW, COMPONENT, cli_model=cli_model)
+    except ValueError as exc:
+        print(f"モデルを決められません: {exc}", flush=True)
+        return 1
+    result = await run_agent(
+        resolved,
+        prompt=prompt,
+        system_prompt=None,
+        workdir=workdir or Path.cwd(),
+        access="read-only",
+        on_event=on_event,
+        log_file=log_file,
+    )
+    if result.status != "success":
+        print(
+            f"エージェントが異常終了しました（status={result.status} reason={result.terminal_reason}）",
+            flush=True,
+        )
+        return 1
+    return 0
+
+
+def main() -> None:
+    config = load_config_or_exit()
+    parser = argparse.ArgumentParser(
+        description="一回限りのクエリを送る最小動作確認（読み取り専用）"
+    )
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        default=DEFAULT_PROMPT,
+        help=f"送るプロンプト（既定: {DEFAULT_PROMPT}）",
+    )
+    add_model_arg(parser, config, "使うモデル")
+    args = parser.parse_args()
+    check_args(parser, args, config)
+    raise SystemExit(anyio.run(lambda: run(config, prompt=args.prompt, cli_model=args.model)))
+
+
+if __name__ == "__main__":
+    main()

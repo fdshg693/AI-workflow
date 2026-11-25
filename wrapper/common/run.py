@@ -1,0 +1,100 @@
+"""コアの 1 回実行を共通の手順で包む: システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログ。
+
+ワークフローはコアの run() を直接呼ばず、ここの run_agent() を使う。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import anyio
+
+from common import protect, run_log
+from common.config import Resolved
+from common.interface import Access, AgentEvent, AgentRequest, AgentResult
+from common.paths import LOG_FILE
+
+
+def prepend_system_prompt(system_prompt: str, prompt: str) -> str:
+    """システムプロンプトを渡せないコア向けに、区切りを付けてユーザープロンプトの先頭に入れる。"""
+    return f"<system_instructions>\n{system_prompt.strip()}\n</system_instructions>\n\n{prompt}"
+
+
+def print_event(event: AgentEvent) -> None:
+    """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示と同じ形）。"""
+    label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
+    print(f"{label}{event.text}", flush=True)
+
+
+async def run_agent(
+    resolved: Resolved,
+    *,
+    prompt: str,
+    system_prompt: str | None,
+    workdir: Path,
+    access: Access,
+    protected_paths: tuple[Path, ...] = (),
+    on_event: Callable[[AgentEvent], None] | None = print_event,
+    log_file: Path | None = None,
+) -> AgentResult:
+    """resolved（Config.resolve_component の戻り値）のコアで 1 回実行する。
+
+    - タイムアウト（resolved.timeout_seconds）は status="timeout" の結果にする
+    - 保護ファイルが変わっていたら元に戻し、AgentResult.violations にパスを入れる（status はコアの値のまま）
+    - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
+    """
+    core = resolved.core
+    if system_prompt and core.capabilities.system_prompt == "prepend":
+        prompt, system_prompt = prepend_system_prompt(system_prompt, prompt), None
+    request = AgentRequest(
+        prompt=prompt,
+        system_prompt=system_prompt,
+        workdir=Path(workdir).resolve(),
+        access=access,
+        alias=resolved.alias,
+        model_id=resolved.model.id,
+        limits=resolved.limits,
+        options=resolved.options,
+        core_config=resolved.core_config,
+        provider=resolved.provider,
+        protected_paths=tuple(Path(p).resolve() for p in protected_paths),
+        timeout_seconds=resolved.timeout_seconds,
+        on_event=on_event,
+    )
+    record = run_log.build_record(
+        workflow=resolved.workflow,
+        component=resolved.component,
+        core=core.name,
+        alias=resolved.alias,
+        catalog_id=resolved.model.id,
+        provider=resolved.model.provider,
+    )
+    snap = protect.snapshot(request.protected_paths)
+    started = time.monotonic()
+    result: AgentResult | None = None
+    try:
+        scope = None
+        try:
+            with anyio.fail_after(resolved.timeout_seconds) as scope:
+                result = await core.run(request)
+        except TimeoutError:
+            if scope is None or not scope.cancel_called:
+                raise  # コア内部の TimeoutError（HTTP など）は失敗として扱う
+            result = AgentResult(status="timeout", terminal_reason="timeout")
+    except BaseException as exc:
+        cancelled = isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt))
+        record["outcome"] = record["terminal_reason"] = "cancelled" if cancelled else "failed"
+        record["error"] = None if cancelled else f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        violations = [str(p) for p in protect.restore_changes(snap)]
+        if result is not None:
+            result = dataclasses.replace(result, violations=tuple(violations))
+            run_log.apply_result(record, result)
+        record["violations"] = violations
+        record["duration_ms"] = int((time.monotonic() - started) * 1000)
+        run_log.write_record(log_file or LOG_FILE, record)
+    return result

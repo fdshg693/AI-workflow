@@ -1,6 +1,6 @@
 """cores/codex の単体テスト。AsyncCodex はスタブに差し替え、実 API は呼ばない。
 
-イベントのスタブは codex-wrapper/test_monitor.py と同じ作り（SimpleNamespace）。
+イベントのスタブには SimpleNamespace を使う。
 openai-codex（extra `codex`）が無い環境では、SDK を使うテストだけスキップする。
 """
 

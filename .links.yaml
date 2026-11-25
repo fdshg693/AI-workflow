@@ -19,13 +19,13 @@ links:
     why: cline-wrapper is built on @cline/sdk
   - path: .claude/skills/codex-sdk-use
     target: skills/plugins/ai-tools-knowledge/skills/codex-sdk-use
-    why: codex-wrapper is built on the Codex Python SDK (openai_codex)
+    why: wrapper/cores/codex uses the Codex Python SDK (openai_codex)
   - path: .claude/skills/github-copilot-sdk-docs
     target: skills/plugins/ai-tools-knowledge/skills/github-copilot-sdk-docs
-    why: copilot-wrapper is built on @github/copilot-sdk
+    why: wrapper/cores/copilot uses the Copilot Python SDK (github-copilot-sdk)
   - path: .claude/skills/cursor-sdk-use
     target: skills/plugins/ai-tools-knowledge/skills/cursor-sdk-use
-    why: cursor-wrapper is built on cursor-sdk
+    why: wrapper/cores/cursor uses the Cursor Python SDK (cursor-sdk)
   - path: _umbrella/maintenance-docs
     target: maintenance/docs
     why: repository conventions (repo-layout.md decides what belongs in workflow/)

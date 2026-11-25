@@ -62,7 +62,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 - シェルは外せない（`can_disable_shell = false`）。`features.shell_tool = false` で `exec_command` は消えるが、読み取りツールが無くなりファイルを読めなくなる。`tool_guidance` で「読み取り専用のコマンドに限り可、作成・編集は apply_patch」と補う。書き込みはサンドボックスで作業ディレクトリに限られる
 - 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
 - `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
-- タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する（旧 codex-wrapper の「作成時間を含まない」問題は解消）。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
+- タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
 - `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
 - 認証は `codex login` のログイン状態だけ。`provider` を付けたエイリアスは起動時にエラー
 

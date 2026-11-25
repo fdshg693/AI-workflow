@@ -16,9 +16,6 @@
 
 - [wrapper](wrapper/AGENTS.md) — Claude / Codex / Cursor / Copilot を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー
 - [cline-wrapper](cline-wrapper/AGENTS.md)
-- [codex-wrapper](codex-wrapper/AGENTS.md)
-- [copilot-wrapper](copilot-wrapper/AGENTS.md)
-- [cursor-wrapper](cursor-wrapper/AGENTS.md)
 
 ### エージェントの自動実行
 

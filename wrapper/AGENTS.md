@@ -10,7 +10,7 @@
 workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 ```
 
-- `common/` — SDK に依存しない共通層。workflows と cores から import される。common は両者を import しない（コアは `common/registry.py` の登録表から名前で引き、遅延 import する）
+- [`common/`](common/AGENTS.md) — SDK に依存しない共通層。workflows と cores から import される。common は両者を import しない（コアは `common/registry.py` の登録表から名前で引き、遅延 import する）
   - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（Protocol）
   - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES`
   - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`（モデル・上限の確定）、`allowed_catalog()`（planner への提示とタスクの `model` の検証）
@@ -18,8 +18,8 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant`）
-- `cores/<name>/` — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
-- `workflows/<workflow>/` — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
+- [`cores/<name>/`](cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
+- [`workflows/<workflow>/`](workflows/AGENTS.md) — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
   - [minimal_agent](workflows/minimal_agent/AGENTS.md) — 1 回だけ問い合わせる動作確認。コンポーネント `agent`
   - [todo_runner](workflows/todo_runner/AGENTS.md) — todo.json / NEXT.md 駆動の反復。コンポーネント `worker`
   - [todo_detail_runner](workflows/todo_detail_runner/AGENTS.md) — detail・タスクごとの model 付きの反復。コンポーネント `plan` / `execute` / `split`

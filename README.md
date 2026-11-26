@@ -19,6 +19,8 @@
 
 ### エージェントの自動実行
 
+スケジュール実行まわりの全体は [schedule](schedule/AGENTS.md)。
+
 - [sandbox](sandbox/README.md) — GitHub ISSUE のラベルを検知し、Docker の使い捨てコンテナでエージェントを動かす
 - [schedule/ai-schedule](schedule/ai-schedule/README.md) — Windows タスクスケジューラにジョブを登録する
 - [schedule/issue-agent](schedule/issue-agent/README.md) — `ai-schedule` から定期実行し、git worktree 上でエージェントに ISSUE を処理させる

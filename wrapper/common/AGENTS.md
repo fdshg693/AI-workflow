@@ -1,0 +1,25 @@
+# common/ — SDK に依存しない共通層
+
+workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`../AGENTS.md`](../AGENTS.md)。
+
+## ファイル
+
+- `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（Protocol）
+- `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
+- `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`、`allowed_catalog()`
+- `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
+- `cli.py` — エントリスクリプト共通の設定読み込みとオプション
+- `env.py` — `wrapper/.env` の最小ローダ（既存の環境変数を優先）
+- `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
+- `fake_core.py` — テスト用のコア
+- `test_*.py` — 単体テスト
+
+## 変更するとき
+
+- SDK を import しない。SDK 固有の処理は `cores/<name>/` に置く
+- 設定キーを足したら `../config.example.toml` のコメントも更新する（キーの説明はそちらが正）
+- `interface.py` を変えたら全コア（`../cores/*/core.py`）と `fake_core.py` を合わせる
+
+## テスト
+
+アンブレラのルートで `uv run pytest workflow/wrapper/common`。

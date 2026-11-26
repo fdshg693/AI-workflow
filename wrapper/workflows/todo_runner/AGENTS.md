@@ -12,7 +12,7 @@
 
 ## ファイル
 
-- `todo_runner.py` — エントリ。プロンプト、エージェント呼び出し、停滞検出。TODO の読み込み・完了判定と引継ぎの読み取り・消去は `common/todo.py` と `common/handoff.py` を使う
+- `todo_runner.py` — エントリ。プロンプト、各回の準備、完了数による前進判定を担当する。反復実行と中断は `common/loop.py`、TODO の読み込み・完了判定と引継ぎの読み取り・消去は `common/todo.py` と `common/handoff.py` を使う
 - `test_todo_runner.py` — FakeCore で完了・停滞・異常終了・反復上限・`--max-turns` を確かめる
 - `todo.json.example` — `{"tasks": [{"id", "title", "status"}]}` の見本。実行時の実体は `--workdir` 側
 - `_paths.py` / `conftest.py` — `wrapper/` とこのフォルダを `sys.path` に入れる

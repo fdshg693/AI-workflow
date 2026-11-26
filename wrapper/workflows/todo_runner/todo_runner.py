@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import anyio
 
@@ -37,8 +38,9 @@ from common.cli import (
 )
 from common.config import Config
 from common.handoff import NEXT_FILE, read_and_clear_handoff
-from common.interface import AgentEvent
-from common.run import print_event, run_agent
+from common.interface import AgentEvent, AgentResult
+from common.loop import IterationCall, resolve_loop_limits, run_loop
+from common.run import print_event
 from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 
 WORKFLOW = "todo_runner"
@@ -152,9 +154,9 @@ async def run(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
 ) -> int:
-    settings = config.workflow(WORKFLOW).settings
-    max_iterations = max_iterations or settings["max_iterations"]
-    max_stagnant = max_stagnant or settings["max_stagnant"]
+    max_iterations, max_stagnant = resolve_loop_limits(
+        config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
+    )
     try:
         resolved = config.resolve_component(WORKFLOW, COMPONENT, cli_model=cli_model)
     except ValueError as exc:
@@ -167,10 +169,7 @@ async def run(
     print(f"作業ディレクトリ: {workdir}", flush=True)
     print(f"モデル: {resolved.alias}（コア {resolved.core.name}）", flush=True)
 
-    stagnant = 0
-    prev_done = 0
-
-    for iteration in range(1, max_iterations + 1):
+    def prepare(iteration: int) -> IterationCall | Literal[0]:
         state = load_todo_state(workdir)
         if is_all_done(state):
             print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
@@ -185,40 +184,42 @@ async def run(
         print(
             f"\n=== イテレーション {iteration} (done={count_done(state)}/{total}) ===", flush=True
         )
-        result = await run_agent(
+        return IterationCall(
             resolved,
             prompt=prompt,
             system_prompt=system_prompt,
-            workdir=workdir,
             access="workspace-write",
-            on_event=on_event,
-            log_file=log_file,
         )
-        if result.status != "success":
-            print(
-                f"\nエージェントが異常終了しました（status={result.status} "
-                f"reason={result.terminal_reason}）。中断します。",
-                flush=True,
-            )
-            return 1
 
-        # 停滞検出: done 数が増えないまま一定回数続いたら中断する。
-        done = count_done(load_todo_state(workdir))
-        if done > prev_done:
-            stagnant = 0
-            prev_done = done
-        else:
-            stagnant += 1
-            if stagnant >= max_stagnant:
-                print(
-                    f"\n{stagnant} 回連続でタスクが完了しませんでした。中断します。"
-                    f"（{workdir / TODO_FILE} を確認してください）",
-                    flush=True,
-                )
-                return 1
+    def after_run(_result: AgentResult) -> int:
+        return count_done(load_todo_state(workdir))
 
-    print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
-    return 1
+    most_done = 0
+
+    def made_progress(done: int) -> bool:
+        nonlocal most_done
+        if done <= most_done:
+            return False
+        most_done = done
+        return True
+
+    def stagnant_message(stagnant: int) -> str:
+        return (
+            f"\n{stagnant} 回連続でタスクが完了しませんでした。中断します。"
+            f"（{workdir / TODO_FILE} を確認してください）"
+        )
+
+    return await run_loop(
+        workdir,
+        max_iterations=max_iterations,
+        max_stagnant=max_stagnant,
+        prepare=prepare,
+        after_run=after_run,
+        made_progress=made_progress,
+        stagnant_message=stagnant_message,
+        on_event=on_event,
+        log_file=log_file,
+    )
 
 
 def main() -> None:

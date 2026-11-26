@@ -1,24 +1,49 @@
-"""設定ファイル(YAML)をもとにWindowsタスクスケジューラを同期するCLI(Typer)。"""
+"""設定 YAML のジョブを実行し、OS のスケジューラへ同期する CLI。"""
 
 from __future__ import annotations
 
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from platform import system
 
 import typer
 import yaml
 
-from .config import load_config
+from .config import Job, load_config
+from .macos_launch_agent import LAUNCH_AGENT_OPTION, LaunchAgents
 from .runner import resolve_argv, run_command
 from .windows_task import create_or_update_task, delete_task, list_registered_names
 
 app = typer.Typer(
     name="ai-schedule",
-    help="設定YAMLのジョブを実行し、定期ジョブをWindowsタスクスケジューラへ同期するCLI",
+    help="設定YAMLのジョブを実行し、WindowsタスクスケジューラまたはmacOS LaunchAgentへ同期するCLI",
     no_args_is_help=True,
     add_completion=False,
 )
+
+
+def _scheduler_platform() -> str:
+    platform = system()
+    if platform not in ("Windows", "Darwin"):
+        raise ValueError(f"sync と list の対応 OS は Windows と macOS です (現在: {platform})")
+    return platform
+
+
+def _sync_launch_agents(jobs: list[Job], config: Path, dry_run: bool) -> None:
+    legacy_names = [repr(job.name) for job in jobs if job.enabled and job.command is None]
+    if legacy_names:
+        raise ValueError(
+            f"{', '.join(legacy_names)}: macOS では script / args を command に移行してください "
+            "(PowerShell を使う場合は pwsh の絶対パス、-File、スクリプトと引数を配列で指定)"
+        )
+    changes = LaunchAgents().sync(jobs, config, dry_run=dry_run)
+    if not changes:
+        typer.echo("変更はありません")
+    prefix = "[dry-run] " if dry_run else ""
+    actions = {"create": "作成", "update": "更新", "repair": "修復", "delete": "削除"}
+    for change in changes:
+        typer.echo(f"{prefix}{actions[change.action]}: {change.name}")
 
 
 @app.command()
@@ -28,10 +53,14 @@ def sync(
         False, "--dry-run", help="実際には変更せず、実行予定の操作のみ表示する"
     ),
 ) -> None:
-    """設定ファイルの内容にWindowsタスクスケジューラを同期する(有効なジョブを作成/更新し、それ以外を削除)。"""
+    """設定ファイルの内容を Windows タスクスケジューラまたは macOS LaunchAgent に同期する。"""
     try:
+        platform = _scheduler_platform()
         config = config.resolve()
         schedule_config = load_config(config)
+        if platform == "Darwin":
+            _sync_launch_agents(schedule_config.jobs, config, dry_run)
+            return
         existing = set(list_registered_names())
     except Exception as exc:  # noqa: BLE001 - CLIとしてエラー内容をそのまま伝える
         typer.secho(f"エラー: {exc}", fg=typer.colors.RED, err=True)
@@ -69,6 +98,7 @@ def sync(
 def run(
     config: Path = typer.Argument(..., help="スケジュール設定YAMLのパス"),
     job_name: str = typer.Argument(..., help="実行するジョブ名"),
+    launch_agent: bool = typer.Option(False, LAUNCH_AGENT_OPTION, hidden=True),
 ) -> None:
     """有効なジョブを設定ファイルから読み込んで1回実行する。"""
     started_at = datetime.now(timezone.utc).isoformat()
@@ -88,7 +118,12 @@ def run(
             executable = Path(argv[0])
             if executable.name != argv[0]:
                 argv[0] = str(cwd / executable)
-        result = run_command(argv, cwd=cwd, timeout_seconds=job.timeout_seconds)
+        result = run_command(
+            argv,
+            cwd=cwd,
+            timeout_seconds=job.timeout_seconds,
+            handle_sigterm=launch_agent and system() == "Darwin",
+        )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         typer.echo(f"エラー ({config}): {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -114,10 +149,17 @@ def run(
 def list_jobs(
     config: Path = typer.Argument(..., help="スケジュール設定YAMLのパス"),
 ) -> None:
-    """設定ファイルのジョブ一覧と、タスクスケジューラへの現在の登録状況を表示する。"""
+    """設定ファイルのジョブ一覧と、Windows または macOS での登録状況を表示する。"""
     try:
+        platform = _scheduler_platform()
         schedule_config = load_config(config)
-        existing = set(list_registered_names())
+        if platform == "Darwin":
+            states = {"loaded": "ロード済み", "unloaded": "未ロード"}
+            existing = {
+                name: states[state] for name, state in LaunchAgents().registrations().items()
+            }
+        else:
+            existing = dict.fromkeys(list_registered_names(), "登録済み")
     except Exception as exc:  # noqa: BLE001
         typer.secho(f"エラー: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from exc
@@ -127,12 +169,15 @@ def list_jobs(
 
     for job in schedule_config.jobs:
         state = "有効" if job.enabled else "無効"
-        registered = "登録済み" if job.name in existing else "未登録"
-        typer.echo(f"{job.name}: {state} / {registered} / schedule={job.schedule.type}")
+        registered = existing.get(job.name, "未登録")
+        migration = ""
+        if platform == "Darwin" and job.enabled and job.command is None:
+            migration = " / command への移行が必要"
+        typer.echo(f"{job.name}: {state} / {registered} / schedule={job.schedule.type}{migration}")
 
-    orphans = sorted(existing - {job.name for job in schedule_config.jobs})
+    orphans = sorted(existing.keys() - {job.name for job in schedule_config.jobs})
     for name in orphans:
-        typer.echo(f"{name}: 設定なし / 登録済み (sync実行で削除されます)")
+        typer.echo(f"{name}: 設定なし / {existing[name]} (sync実行で削除されます)")
 
 
 @app.command()

@@ -18,11 +18,12 @@
 
 ### エージェントの自動実行
 
-Windows タスクスケジューラは `command` 形式のジョブで `ai-schedule run` を起動する。時刻ジョブと、`issue-agent` が認可した ISSUE のコマンドは共通ランナーで実行する。
+Windows タスクスケジューラと macOS のログインユーザーの LaunchAgent は、`command` 形式のジョブで `ai-schedule run` を起動する。時刻ジョブと、`issue-agent` が認可した ISSUE のコマンドは共通ランナーで実行する。
 
 ```mermaid
 flowchart LR
     Windows["Windows タスク"] --> Schedule["ai-schedule run"]
+    Mac["macOS LaunchAgent"] --> Schedule
     Schedule --> Runner["共通コマンドランナー"]
     Runner --> Command["時刻ジョブのコマンド"]
     Runner -->|監視ジョブ| Monitor["issue-agent の監視・認可"]
@@ -35,7 +36,7 @@ flowchart LR
 
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 - [sandbox](sandbox/README.md) — GitHub ISSUE のラベルを検知し、Docker の使い捨てコンテナでエージェントを動かす
-- [schedule/ai-schedule](schedule/ai-schedule/README.md) — Windows タスクの同期、時刻ジョブの実行、旧 PowerShell ジョブの移行
+- [schedule/ai-schedule](schedule/ai-schedule/README.md) — Windows タスクと macOS LaunchAgent の同期、時刻ジョブの実行、旧 PowerShell ジョブの移行
 - [schedule/issue-agent](schedule/issue-agent/README.md) — ISSUE コマンドの設定、Docker worker、試行履歴を保持した切替と復旧
 
 ### ブラウザテストの生成

@@ -3,11 +3,11 @@
 ローカルの定期実行に使う独立した uv パッケージの置き場。アンブレラでは `issue-agent` が workspace member として
 `ai-schedule` と [claude-docker](../claude-docker/AGENTS.md) をパス依存で取り込む。
 
-| フォルダ                                    | 内容                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [ai-schedule](ai-schedule/README.md)        | 時刻ジョブの Windows タスク同期・単体実行・移行。設定済みの引数列を同期実行する共通ランナーを持つ |
-| [issue-agent](issue-agent/README.md)        | ISSUE の検知・認可・試行履歴、コマンドまたは既定 worker の実行、切替と復旧                        |
-| [claude-docker](../claude-docker/README.md) | Claude の Docker 実行とパッチ生成。手動 CLI と既定の ISSUE worker から利用する                    |
+| フォルダ                                    | 内容                                                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [ai-schedule](ai-schedule/README.md)        | 時刻ジョブの Windows タスク・macOS LaunchAgent への同期、単体実行、移行。共通ランナーを持つ |
+| [issue-agent](issue-agent/README.md)        | ISSUE の検知・認可・試行履歴、コマンドまたは既定 worker の実行、切替と復旧                  |
+| [claude-docker](../claude-docker/README.md) | Claude の Docker 実行とパッチ生成。手動 CLI と既定の ISSUE worker から利用する              |
 
 ## 関係
 
@@ -21,11 +21,11 @@ ISSUE は `issue-agent` がラベル付与者の認可と SQLite の試行記録
 
 ## 約束
 
-- 新しい定期実行のジョブは、`ai-schedule` を通して登録する（タスクスケジューラを直接いじらない）
+- 新しい定期実行のジョブは、`ai-schedule sync` で Windows のタスクスケジューラまたは macOS のログインユーザーの LaunchAgent に登録する。
 - 設定・秘密はパッケージごとのフォルダに置く（`config.toml` / `.env` / `config/jobs.yaml` は gitignore 済み。Git には `*.example.*` だけ）
 - 新しいフォルダを足したら `AGENTS.md`・`CLAUDE.md`（`@./AGENTS.md`）を置き、この表と [`../README.md`](../README.md) に追記する
 
 ## テスト
 
 アンブレラのルートで `uv run --locked pytest --import-mode=importlib workflow/schedule/ai-schedule/tests workflow/schedule/issue-agent/tests workflow/claude-docker/tests`。
-Windows の登録・起動と GitHub 上での確認は、上の各 README の運用手順を参照する。
+Windows タスクと macOS LaunchAgent の登録・発火、および GitHub 上での確認は、上の各 README の運用手順を参照する。

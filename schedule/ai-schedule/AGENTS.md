@@ -1,61 +1,19 @@
-# schedule — 設定ファイル駆動のWindowsタスクスケジューラ同期CLI
+# ai-schedule — YAML で定期ジョブを同期する CLI
 
-設定ファイル(YAML)にPowerShellスクリプトや固定コマンドの定期実行内容を宣言し、`ai-schedule sync` を実行すると
-Windowsタスクスケジューラの状態がその内容に一致するよう同期される(作成・更新・削除)。
+`ai-schedule sync` は YAML の有効ジョブを登録し、`enabled: false` にしたジョブや YAML から削除したジョブを登録解除する。同期には、その環境で管理する全ジョブを含む YAML を使う。インストール・起動・復旧のコマンドは [README](README.md) を参照する。
 
-- ジョブの有効/無効・スケジュール変更は設定ファイル(`config/jobs.yaml`)の編集のみで行う。
-- 実際にタスクスケジューラへ反映するには、編集後に `ai-schedule sync` を実行する。
-- 設定ファイルが唯一の正(source of truth): `enabled: false` にしたジョブ、または設定ファイルから
-  削除したジョブは、次回 `sync` 実行時にタスクスケジューラからも削除される。
-- タスクは Windows タスクスケジューラの `\AI-Schedule\<job名>` フォルダ配下にまとめて登録される
-  (このフォルダ配下だけを対象に同期するため、他のツールが登録したタスクには影響しない)。
-- 内部実装は `schtasks.exe` を `subprocess` 経由で呼び出すだけで、pywin32等の追加依存は使わない。
-
-## セットアップ
-
-リポジトリルートで `uv sync` 済みであること。アンブレラでは `issue-agent` のパス依存として本パッケージが入る。
-
-```bash
-cp workflow/schedule/ai-schedule/config/jobs.example.yaml workflow/schedule/ai-schedule/config/jobs.yaml
-# config/jobs.yaml を編集して実行内容とスケジュールを指定する
-```
-
-## 使い方
-
-CLIは[Typer](https://typer.tiangolo.com/)製。
-
-```bash
-# コマンド一覧・ヘルプを表示
-uv run ai-schedule --help
-uv run ai-schedule help
-
-# 設定ファイルの内容にタスクスケジューラを同期する(作成/更新/削除)
-uv run ai-schedule sync workflow/schedule/ai-schedule/config/jobs.yaml
-
-# 実際には変更せず、実行予定の操作だけ確認する
-uv run ai-schedule sync workflow/schedule/ai-schedule/config/jobs.yaml --dry-run
-
-# 設定ファイルのジョブ一覧と、タスクスケジューラへの現在の登録状況を表示する
-uv run ai-schedule list workflow/schedule/ai-schedule/config/jobs.yaml
-
-# 設定を読み直して有効なジョブを一度だけ実行する
-uv run ai-schedule run workflow/schedule/ai-schedule/config/jobs.yaml example-fixed-command
-```
-
-グローバルCLIとして使う場合は `uv tool install --editable workflow/schedule/ai-schedule` でエディタブルインストールする。
-
-`sync` はWindows標準の `schtasks.exe` を呼び出すため、対象スクリプトを実行できる権限を持つユーザーで
-実行すること(管理者権限のスクリプトを登録する場合は管理者権限のシェルから `sync` を実行する)。
-
-新形式のタスクは `sync` を実行した環境の Python と設定 YAML を絶対パスで参照する。タスクの実行ユーザーには
-Python 環境・設定・実行ファイル・作業ディレクトリへのアクセスが必要。Python 環境や設定 YAML の場所を変更した場合は再度 `sync` する。
+- Windows は `schtasks.exe` で `\AI-Schedule\<name>` 配下を管理する。旧 `script` / `args` 形式は PowerShell を直接登録し、`command` 形式は `ai-schedule run` を登録する。
+- macOS はログインユーザーの `gui/<uid>` に `command` 形式を登録する。永続 plist は `~/Library/LaunchAgents/com.fdshg693.ai-schedule.<hash>.plist`、出力は `~/Library/Logs/ai-schedule/` に保存する。ジョブ名に基づくラベル、plist の管理形式、ロード済みサービスの登録元を検証して操作対象を決める。旧形式の有効ジョブは同期前に `command` へ移行する。
+- 両 OS とも、`command` 形式は同期時の Python と YAML を絶対パスで参照する。移動後は再同期する。アンブレラでは `issue-agent` のパス依存として本パッケージが入る。
 
 ## 設定ファイル(`config/jobs.yaml`)のフォーマット
 
+次は Windows 専用の旧形式で周期ごとの設定項目を示す。`command` 形式でも同じ `schedule` を使う。
+
 ```yaml
 jobs:
-  - name: example-daily-job # タスク名(パス区切り文字不可、jobs内で一意)
-    enabled: true # false にすると sync 実行時にタスクスケジューラから削除される
+  - name: example-daily-job # ジョブ名（パス区切り文字不可、jobs 内で一意）
+    enabled: true # false にすると sync 実行時に OS のスケジューラーから登録解除される
     script: C:\path\to\script.ps1 # 実行するPowerShellスクリプトの絶対パス
     args: ["-Foo", "bar"] # スクリプトへの引数(省略可)
     schedule:
@@ -96,7 +54,7 @@ jobs:
 [README の移行手順](README.md#既存の-powershell-ジョブを移行する)に、旧タスクの停止、同名での登録、復旧の手順を記載する。
 
 新形式のコマンド・引数・作業ディレクトリ・タイムアウトの編集は次回起動から反映される。
-時刻・周期の変更やタスクの登録・削除は `sync` で反映する。新形式のタスクが登録に残っていても、
+時刻・周期の変更やジョブの登録・削除は `sync` で反映する。新形式のジョブが登録に残っていても、
 対象ジョブが無効または削除済みなら次回起動時にスキップする。旧形式は PowerShell を直接登録するため、設定の変更は `sync` で反映する。
 
 ## ファイル構成
@@ -114,11 +72,13 @@ workflow/schedule/ai-schedule/
 │   ├── config.py                       # 設定YAMLの読み込み・バリデーション(pydantic)
 │   ├── runner.py                       # 引数解決、コマンド実行と結果
 │   ├── _windows_process.py             # Windows のプロセスツリー管理
+│   ├── macos_launch_agent.py            # macOS の plist 管理と launchctl 操作
 │   ├── windows_task.py                  # schtasks.exe とのやり取り(作成/更新/削除/一覧取得)
 │   └── cli.py                            # CLIエントリポイント(Typer製。sync/run/list/help)
 └── tests/
     ├── test_config.py
     ├── test_runner.py
     ├── test_cli.py
+    ├── test_macos_launch_agent.py
     └── test_windows_task.py               # subprocess.run をmonkeypatchしてschtasks呼び出しを検証
 ```

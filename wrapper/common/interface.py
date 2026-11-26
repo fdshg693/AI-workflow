@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 if TYPE_CHECKING:
     from common.validate import Checker
@@ -15,6 +17,12 @@ Status = Literal["success", "failed", "timeout", "limit_exceeded"]
 EventKind = Literal["text", "tool", "result"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
 ACCESSES: frozenset[str] = frozenset({"read-only", "workspace-write"})
+
+
+ConfigT = TypeVar("ConfigT")
+ProviderT = TypeVar("ProviderT")
+LimitsT = TypeVar("LimitsT")
+OptionsT = TypeVar("OptionsT")
 
 
 @dataclass(frozen=True)
@@ -27,11 +35,12 @@ class AgentEvent:
 
 
 @dataclass(frozen=True)
-class AgentRequest:
+class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     """1 回の実行。run() は常に新しいセッション・スレッドで実行する（resume しない）。
 
     - system_prompt: capabilities.system_prompt が "prepend" のコアには、共通層が prompt の先頭に入れたうえで None を渡す
-    - limits / options / core_config / provider: 各コアの parse_* が返した値をそのまま渡す
+    - limits / options / core_config / provider: 各コアの parse_limits / parse_options / parse_config / parse_provider
+      が返した値をそのまま渡す（型は Core の型引数）
     - protected_paths: 書き換え・読み取りをさせないファイル。pre-deny のコアは事前に拒否する。どのコアでも共通層が事後検査する
     - timeout_seconds は共通層が強制するので、コアは見なくてよい
     """
@@ -42,10 +51,10 @@ class AgentRequest:
     access: Access
     alias: str
     model_id: str
-    limits: Any
-    options: Any = None
-    core_config: Any = None
-    provider: Any = None
+    limits: LimitsT
+    options: OptionsT | None = None
+    core_config: ConfigT | None = None
+    provider: ProviderT | None = None
     protected_paths: tuple[Path, ...] = ()
     timeout_seconds: float | None = None
     on_event: Callable[[AgentEvent], None] | None = None
@@ -96,27 +105,96 @@ class CoreCapabilities:
     tool_guidance: str = ""
 
 
-@runtime_checkable
-class Core(Protocol):
-    """コア（`cores/<name>/` の `CORE`）が満たす形。
+# 契約のメソッド。サブクラスが上書きするとき、引数の名前・種類はここと同じでなければならない。
+_CONTRACT_METHODS = ("parse_config", "parse_provider", "parse_limits", "parse_options", "run")
 
-    parse_* は設定ファイルのうちコア固有の部分を検証して、コアが run() で使う値に変える。
-    未知のキーは checker.fail で止める（coding-conventions §2）。テーブルが無いときは空の dict が渡る。
+
+class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
+    """コア（`cores/<name>/` の `CORE`）の契約。全コアと `FakeCore` はこれを継承する。
+
+    型引数は parse_* の戻り値で、同じ値が AgentRequest の同名フィールドに入って run() に渡る:
+    `class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions])`。
+
+    属性（`check_core()` が登録時に検査する）
+    - name: 空でない識別子。`common/registry.py` の登録名・`cores/<name>/` のフォルダ名と同じ
+    - capabilities: `CoreCapabilities`。共通層とワークフローはこれを見て振る舞いを変えるので、実装と食い違わせない
+
+    parse_*（設定ファイルのうちコア固有の部分を検証し、run() で使う値に変える）
+    - 渡る raw はテーブル（dict）。テーブルが無いときは空の dict
+    - 未知のキーは checker.fail で止める（coding-conventions §2）。エラーは必ず checker.fail で出す
+    - 戻り値は不変にする（frozen dataclass か、キーを持たないなら空の dict / None）。
+      parse_limits の戻り値は dict か dataclass（CLI の上書き `Resolved.with_limit` が差し替えるため）
     - parse_config: `[cores.<name>]`
-    - parse_provider: `[providers.<p>]`（このコアのエイリアスが provider = "<p>" で参照しているもの）
-    - parse_limits: コンポーネントの `limits.<name>`（必須。キー名と単位はコアが決める）
+    - parse_provider: `[providers.<p>]`（このコアのエイリアスが provider = "<p>" で参照しているもの）。
+      プロバイダに対応しないコアは、理由と代わりの認証方法を添えて checker.fail する
+    - parse_limits: コンポーネントの `limits.<name>`。暴走を止める上限なので必須（空なら checker.fail）。
+      キー名と単位はコアが決め、`config.example.toml` のコメントに書く
     - parse_options: コンポーネントの `options.<name>`
+
+    run()
+    - SDK は run() の中で遅延 import し、無ければ extra 名を添えた RuntimeError にする（モジュールの import で SDK を要求しない）
+    - 1 回の呼び出しは常に新しいセッション・スレッドで実行する（resume しない）
+    - request.access を守る（read-only なら書き込みツールを渡さない・拒否する）。シェルを外せないなら capabilities に出す
+    - capabilities.protection == "pre-deny" なら request.protected_paths へのアクセスを事前に拒否する
+    - capabilities.system_prompt == "native" なら request.system_prompt を SDK に渡す（"prepend" なら常に None が来る）
+    - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
+    - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う
+    - 進捗は request.emit で流す（発話は "text"、ツール呼び出しは "tool" でツール名、終了の要約を流すなら "result"）
+    - AgentResult.violations は設定しない（共通層が事後検査で入れる）。SDK 固有の情報は terminal_reason / extra に入れる
+    - SDK の異常（結果が来ないなど）は status="failed" で返す。設定・認証の不備は例外でよい
     """
 
     name: str
     capabilities: CoreCapabilities
 
-    def parse_config(self, raw: dict, checker: Checker, key: str) -> Any: ...
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for method in _CONTRACT_METHODS:
+            impl = cls.__dict__.get(method)
+            if impl is None:
+                continue
+            base = getattr(Core, method)
+            if _params(impl) != _params(base):
+                raise TypeError(
+                    f"{cls.__qualname__}.{method} の引数が契約と違います: "
+                    f"{_params(impl)}（契約: {_params(base)}）"
+                )
+            if inspect.iscoroutinefunction(impl) != inspect.iscoroutinefunction(base):
+                kind = "async def" if inspect.iscoroutinefunction(base) else "def"
+                raise TypeError(f"{cls.__qualname__}.{method} は {kind} で定義してください")
 
-    def parse_provider(self, raw: dict, checker: Checker, key: str) -> Any: ...
+    @abstractmethod
+    def parse_config(self, raw: dict, checker: Checker, key: str) -> ConfigT: ...
 
-    def parse_limits(self, raw: dict, checker: Checker, key: str) -> Any: ...
+    @abstractmethod
+    def parse_provider(self, raw: dict, checker: Checker, key: str) -> ProviderT: ...
 
-    def parse_options(self, raw: dict, checker: Checker, key: str) -> Any: ...
+    @abstractmethod
+    def parse_limits(self, raw: dict, checker: Checker, key: str) -> LimitsT: ...
 
-    async def run(self, request: AgentRequest) -> AgentResult: ...
+    @abstractmethod
+    def parse_options(self, raw: dict, checker: Checker, key: str) -> OptionsT: ...
+
+    @abstractmethod
+    async def run(
+        self, request: AgentRequest[ConfigT, ProviderT, LimitsT, OptionsT]
+    ) -> AgentResult: ...
+
+
+def _params(func: Callable[..., Any]) -> tuple[tuple[str, Any], ...]:
+    return tuple((p.name, p.kind) for p in inspect.signature(func).parameters.values())
+
+
+def check_core(core: object, expected_name: str | None = None) -> Core:
+    """登録時の検査。Core の継承と属性（name / capabilities）を確かめて、そのまま返す。"""
+    where = f"{type(core).__module__}.{type(core).__qualname__}"
+    if not isinstance(core, Core):
+        raise TypeError(f"{where} は common.interface.Core を継承していません")
+    name = getattr(core, "name", None)
+    if not isinstance(name, str) or not name.isidentifier():
+        raise TypeError(f"{where}.name は空でない識別子が必要です: {name!r}")
+    if expected_name is not None and name != expected_name:
+        raise TypeError(f"{where}.name が登録名と違います: {name!r}（登録名: {expected_name!r}）")
+    if not isinstance(getattr(core, "capabilities", None), CoreCapabilities):
+        raise TypeError(f"{where}.capabilities は CoreCapabilities が必要です")
+    return core

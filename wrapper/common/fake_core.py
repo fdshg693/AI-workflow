@@ -12,7 +12,7 @@ from typing import Any
 
 import anyio
 
-from common.interface import AgentRequest, AgentResult, CoreCapabilities
+from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
 from common.validate import Checker
 
 _LIMIT_KINDS = {"int": True, "float": False}
@@ -39,7 +39,7 @@ class FakeStep:
     action: Callable[[AgentRequest], None] | None = None
 
 
-class FakeCore:
+class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]):
     """limit_keys は `limits.<name>` に許すキーと型（"int" / "float"）。全部必須として検証する。"""
 
     def __init__(

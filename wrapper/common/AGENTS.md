@@ -4,7 +4,7 @@ workflows と cores の両方から import される。common から workflows�
 
 ## ファイル
 
-- `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（Protocol）
+- `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（全コアが継承する ABC。契約は docstring）、`check_core()`（登録時の検査）
 - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
 - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む

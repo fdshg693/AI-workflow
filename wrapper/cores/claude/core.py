@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common.interface import AgentRequest, AgentResult, CoreCapabilities
+from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
 from common.validate import Checker
 
 INSTALL_HINT = (
@@ -177,7 +177,7 @@ def status_of(subtype: str | None, is_error: bool | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-class ClaudeCore:
+class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
     name = "claude"
     capabilities = CoreCapabilities(
         can_disable_shell=True,

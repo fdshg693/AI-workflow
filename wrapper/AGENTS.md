@@ -11,7 +11,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 ```
 
 - [`common/`](common/AGENTS.md) — SDK に依存しない共通層。workflows と cores から import される。common は両者を import しない（コアは `common/registry.py` の登録表から名前で引き、遅延 import する）
-  - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（Protocol）
+  - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（全コアが継承する ABC。契約は docstring）
   - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES`
   - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`（モデル・上限の確定）、`allowed_catalog()`（planner への提示とタスクの `model` の検証）
   - `run.py` — `run_agent()`。コアの 1 回実行を、システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。ワークフローはコアの `run()` を直接呼ばずにこれを使う
@@ -33,8 +33,8 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 
 ## コアを足す手順
 
-1. `cores/<name>/__init__.py` に `CORE` を置く（`common.interface.Core` を満たす）。`capabilities` は SDK の能力に合わせる
-2. `common/registry.py` の `CORE_MODULES` に `"<name>": "cores.<name>"` を足す
+1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
+2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES` に足す。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
 

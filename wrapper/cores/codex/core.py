@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NoReturn
 
 import anyio
 
-from common.interface import AgentRequest, AgentResult, CoreCapabilities
+from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
 from common.validate import Checker
 
 INSTALL_HINT = (
@@ -231,7 +231,7 @@ def to_result(
 # ---------------------------------------------------------------------------
 
 
-class CodexCore:
+class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
     name = "codex"
     capabilities = CoreCapabilities(
         can_disable_shell=False,
@@ -249,7 +249,7 @@ class CodexCore:
         checker.table(raw, key, set())
         return {}
 
-    def parse_provider(self, raw: dict, checker: Checker, key: str) -> Any:
+    def parse_provider(self, raw: dict, checker: Checker, key: str) -> NoReturn:
         del raw
         checker.fail(
             key,

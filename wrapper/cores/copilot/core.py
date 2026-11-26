@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import anyio
 
-from common.interface import AgentRequest, AgentResult, CoreCapabilities, Status
+from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from common.paths import ENV_FILE
 from common.validate import Checker
 
@@ -304,7 +304,7 @@ async def _stop_client(client: Any) -> None:
             await client.force_stop()
 
 
-class CopilotCore:
+class CopilotCore(Core[CopilotConfig, CopilotProvider, CopilotLimits, None]):
     name = "copilot"
     capabilities = CoreCapabilities(
         can_disable_shell=True,

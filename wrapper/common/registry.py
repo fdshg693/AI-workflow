@@ -1,6 +1,7 @@
 """コア名 → コアモジュールの対応表。ワークフローはコアを直接 import せず、ここから名前で引く。
 
-コアモジュールは `CORE`（common.interface.Core を満たすオブジェクト）を公開する。
+コアモジュールは `CORE`（common.interface.Core を継承したクラスのインスタンス）を公開する。
+登録時に common.interface.check_core で継承・name・capabilities を検査する。
 SDK はコアの run() の中で遅延 import するので、ここでモジュールを import しても SDK は要らない。
 """
 
@@ -9,7 +10,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Mapping
 
-from common.interface import Core
+from common.interface import Core, check_core
 
 CORE_MODULES: dict[str, str] = {
     "claude": "cores.claude",
@@ -24,7 +25,7 @@ class Registry:
         self, modules: Mapping[str, str] | None = None, cores: Mapping[str, Core] | None = None
     ):
         self._modules = dict(CORE_MODULES if modules is None else modules)
-        self._cores: dict[str, Core] = dict(cores or {})
+        self._cores: dict[str, Core] = {k: check_core(v, k) for k, v in (cores or {}).items()}
 
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self._modules.keys() | self._cores.keys()))
@@ -39,11 +40,9 @@ class Registry:
             known = ", ".join(self.names()) or "なし"
             raise KeyError(f"未登録のコアです: {name!r}（登録済み: {known}）")
         module = importlib.import_module(self._modules[name])
-        core = getattr(module, "CORE", None)
-        if not isinstance(core, Core):
-            raise TypeError(
-                f"{self._modules[name]}.CORE が common.interface.Core を満たしていません"
-            )
+        if not hasattr(module, "CORE"):
+            raise TypeError(f"{self._modules[name]} が CORE を公開していません")
+        core = check_core(module.CORE, name)
         self._cores[name] = core
         return core
 

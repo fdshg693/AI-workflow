@@ -5,11 +5,11 @@ from __future__ import annotations
 import os
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import anyio
 
-from common.interface import AgentRequest, AgentResult, CoreCapabilities, Status
+from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from common.paths import ENV_FILE
 from common.validate import Checker
 
@@ -63,7 +63,7 @@ async def billed_cost(agent: AsyncAgent) -> float | None:
     return None
 
 
-class CursorCore:
+class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
     name = "cursor"
     capabilities = CoreCapabilities(
         can_disable_shell=True,
@@ -75,7 +75,7 @@ class CursorCore:
         checker.table(raw, key, set())
         return {}
 
-    def parse_provider(self, raw: dict, checker: Checker, key: str) -> None:
+    def parse_provider(self, raw: dict, checker: Checker, key: str) -> NoReturn:
         checker.fail(key, "cursor コアは provider に対応していません（認証は CURSOR_API_KEY）")
 
     def parse_limits(self, raw: dict, checker: Checker, key: str) -> CursorLimits:

@@ -1,15 +1,23 @@
 # schedule/ — スケジュール実行
 
-ローカルの定期実行に使うものの置き場。それぞれ独立した uv パッケージ（アンブレラの workspace member）。
+ローカルの定期実行に使う独立した uv パッケージの置き場。アンブレラでは `issue-agent` が workspace member として
+`ai-schedule` と [claude-docker](../claude-docker/AGENTS.md) をパス依存で取り込む。
 
-| フォルダ                             | 内容                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| [ai-schedule](ai-schedule/AGENTS.md) | `config/jobs.yaml` の内容に Windows タスクスケジューラを同期する CLI（`ai-schedule sync`） |
-| [issue-agent](issue-agent/AGENTS.md) | `ai-schedule` から定期実行され、git worktree 上でエージェントに ISSUE を処理させる         |
+| フォルダ                                    | 内容                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| [ai-schedule](ai-schedule/README.md)        | 時刻ジョブの Windows タスク同期・単体実行・移行。設定済みの引数列を同期実行する共通ランナーを持つ |
+| [issue-agent](issue-agent/README.md)        | ISSUE の検知・認可・試行履歴、コマンドまたは既定 worker の実行、切替と復旧                        |
+| [claude-docker](../claude-docker/README.md) | Claude の Docker 実行とパッチ生成。手動 CLI と既定の ISSUE worker から利用する                    |
 
 ## 関係
 
 `ai-schedule` が `issue-agent/scripts/check.ps1` を interval ジョブとして呼ぶ。`issue-agent` 自身はループせず、1 回の実行で 1 周期を処理する。
+
+新形式の時刻ジョブは `ai-schedule run` が起動時に設定とトリガー値を解決する。共通ランナーは受け取った引数列を実行し、終了状態と出力を返す。
+
+ISSUE は `issue-agent` がラベル付与者の認可と SQLite の試行記録を管理する。認可済みの ISSUE は
+`config.toml` で選んだコマンドに渡し、リポジトリ識別子と ISSUE 番号を個別の引数として参照できる。
+共通ランナーの終了状態と出力は `issue-agent` が試行結果とログに保存する。既定 worker が Claude Docker に差分の作成を依頼し、検証・push・PR 作成と確認・ISSUE 返信をホストで行う。
 
 ## 約束
 
@@ -19,4 +27,5 @@
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/schedule/<フォルダ>`。
+アンブレラのルートで `uv run --locked pytest --import-mode=importlib workflow/schedule/ai-schedule/tests workflow/schedule/issue-agent/tests workflow/claude-docker/tests`。
+Windows の登録・起動と GitHub 上での確認は、上の各 README の運用手順を参照する。

@@ -27,3 +27,42 @@ jobs:
     schedule:
       type: interval
       minutes: 30
+
+  - name: example-fixed-command
+    enabled: false
+    # 固定の実行ファイルと引数を1要素ずつ指定。実行ファイルの絶対パスを推奨。
+    command: ['C:\path with spaces\python.exe', '-c', 'print("定期ジョブ")']
+    schedule:
+      type: daily
+      time: "09:30"
+
+  - name: example-trigger-arguments
+    enabled: false
+    command:
+      - 'C:\path with spaces\python.exe'
+      - '-c'
+      - 'import sys; print(sys.argv[1:])'
+      - {trigger: job_name}
+      - {trigger: started_at}
+    # cwd を省略すると設定 YAML のディレクトリ。相対パスもそこを基準に解決。
+    cwd: 'C:\作業 フォルダ'
+    # 省略時はランナーによる時間制限なし。
+    timeout_seconds: 60
+    schedule:
+      type: interval
+      minutes: 30
+
+  # 既存の監視を移す場合は、そのジョブの name と schedule を引き継ぐ。
+  - name: issue-agent-check
+    enabled: false
+    command:
+      - 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+      - '-NoProfile'
+      - '-ExecutionPolicy'
+      - 'Bypass'
+      - '-File'
+      - 'C:\path with spaces\repo\workflow\schedule\issue-agent\scripts\check.ps1'
+    cwd: '../../issue-agent'
+    schedule:
+      type: interval
+      minutes: 15

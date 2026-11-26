@@ -1,6 +1,6 @@
 # schedule — 設定ファイル駆動のWindowsタスクスケジューラ同期CLI
 
-設定ファイル(YAML)に登録済みPowerShellスクリプトの定期実行内容を宣言し、`ai-schedule sync` を実行すると
+設定ファイル(YAML)にPowerShellスクリプトや固定コマンドの定期実行内容を宣言し、`ai-schedule sync` を実行すると
 Windowsタスクスケジューラの状態がその内容に一致するよう同期される(作成・更新・削除)。
 
 - ジョブの有効/無効・スケジュール変更は設定ファイル(`config/jobs.yaml`)の編集のみで行う。
@@ -13,11 +13,11 @@ Windowsタスクスケジューラの状態がその内容に一致するよう�
 
 ## セットアップ
 
-リポジトリルートで `uv sync` 済みであること(ルートの `pyproject.toml` のworkspace memberとして本パッケージが含まれる)。
+リポジトリルートで `uv sync` 済みであること。アンブレラでは `issue-agent` のパス依存として本パッケージが入る。
 
 ```bash
 cp workflow/schedule/ai-schedule/config/jobs.example.yaml workflow/schedule/ai-schedule/config/jobs.yaml
-# config/jobs.yaml を編集(登録したいPowerShellスクリプトとスケジュールを記述)
+# config/jobs.yaml を編集して実行内容とスケジュールを指定する
 ```
 
 ## 使い方
@@ -37,12 +37,18 @@ uv run ai-schedule sync workflow/schedule/ai-schedule/config/jobs.yaml --dry-run
 
 # 設定ファイルのジョブ一覧と、タスクスケジューラへの現在の登録状況を表示する
 uv run ai-schedule list workflow/schedule/ai-schedule/config/jobs.yaml
+
+# 設定を読み直して有効なジョブを一度だけ実行する
+uv run ai-schedule run workflow/schedule/ai-schedule/config/jobs.yaml example-fixed-command
 ```
 
 グローバルCLIとして使う場合は `uv tool install --editable workflow/schedule/ai-schedule` でエディタブルインストールする。
 
 `sync` はWindows標準の `schtasks.exe` を呼び出すため、対象スクリプトを実行できる権限を持つユーザーで
 実行すること(管理者権限のスクリプトを登録する場合は管理者権限のシェルから `sync` を実行する)。
+
+新形式のタスクは `sync` を実行した環境の Python と設定 YAML を絶対パスで参照する。タスクの実行ユーザーには
+Python 環境・設定・実行ファイル・作業ディレクトリへのアクセスが必要。Python 環境や設定 YAML の場所を変更した場合は再度 `sync` する。
 
 ## 設定ファイル(`config/jobs.yaml`)のフォーマット
 
@@ -73,6 +79,26 @@ jobs:
 `schedule.type` ごとの必須/禁止フィールドは `ai_schedule/config.py` の `JobSchedule` でバリデーションされる
 (例: `daily` に `minutes` を指定するとエラー)。
 
+新形式は `script` / `args` を `command` に置き換える。配列の先頭は固定の実行ファイル。後続の各要素は固定文字列か、
+`{trigger: job_name}` または `{trigger: started_at}` で指定する。参照は引数全体に適用される。
+`started_at` は `run` の起動時刻（UTC の ISO 8601）として渡す。
+設定例は [jobs.example.yaml](config/jobs.example.yaml) を参照。
+
+- 新形式の作業ディレクトリは既定で YAML と同じディレクトリ。相対 `cwd` はそこを基準とする。
+  実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準。ファイル名だけを指定すると実行環境が検索する。
+- `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。
+  `run` は子プロセスの終了コードを返す。起動・設定エラーは 1、タイムアウトは 124、無効・削除済みジョブのスキップは 0。
+- 共通ランナーの `resolve_argv` には呼び出し側が公開するトリガー項目を渡す。`run_command` は解決済みの引数列を
+  シェルなしで同期実行し、標準出力と標準エラーをバイト列で返す。出力の保存や結果の解釈は呼び出し側が扱う。
+
+### 新形式への切り替え
+
+[README の移行手順](README.md#既存の-powershell-ジョブを移行する)に、旧タスクの停止、同名での登録、復旧の手順を記載する。
+
+新形式のコマンド・引数・作業ディレクトリ・タイムアウトの編集は次回起動から反映される。
+時刻・周期の変更やタスクの登録・削除は `sync` で反映する。新形式のタスクが登録に残っていても、
+対象ジョブが無効または削除済みなら次回起動時にスキップする。旧形式は PowerShell を直接登録するため、設定の変更は `sync` で反映する。
+
 ## ファイル構成
 
 ```
@@ -86,9 +112,13 @@ workflow/schedule/ai-schedule/
 ├── ai_schedule/
 │   ├── __init__.py
 │   ├── config.py                       # 設定YAMLの読み込み・バリデーション(pydantic)
+│   ├── runner.py                       # 引数解決、コマンド実行と結果
+│   ├── _windows_process.py             # Windows のプロセスツリー管理
 │   ├── windows_task.py                  # schtasks.exe とのやり取り(作成/更新/削除/一覧取得)
-│   └── cli.py                            # CLIエントリポイント(Typer製。sync/list/help)
+│   └── cli.py                            # CLIエントリポイント(Typer製。sync/run/list/help)
 └── tests/
     ├── test_config.py
+    ├── test_runner.py
+    ├── test_cli.py
     └── test_windows_task.py               # subprocess.run をmonkeypatchしてschtasks呼び出しを検証
 ```

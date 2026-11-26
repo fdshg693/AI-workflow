@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from ai_schedule.config import Job, JobSchedule
 from ai_schedule.windows_task import (
@@ -97,3 +100,68 @@ def test_list_registered_names_raises_on_failure(monkeypatch: pytest.MonkeyPatch
     )
     with pytest.raises(RuntimeError, match="denied"):
         list_registered_names()
+
+
+@pytest.mark.parametrize(
+    ("schedule", "expected"),
+    [
+        (JobSchedule(type="daily", time="08:20"), ["/SC", "DAILY", "/ST", "08:20"]),
+        (
+            JobSchedule(type="weekly", days=["mon", "fri"], time="18:45"),
+            ["/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "18:45"],
+        ),
+        (JobSchedule(type="interval", minutes=15), ["/SC", "MINUTE", "/MO", "15"]),
+    ],
+)
+def test_command_task_registers_absolute_entry_and_config_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schedule: JobSchedule, expected: list[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = Path("設定 フォルダ/jobs.yaml")
+    executable = tmp_path / "仮想 環境" / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(executable))
+    job = Job(name="日本語 ジョブ", command=["child.exe", 'arg "引用符"'], schedule=schedule)
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return FakeCompletedProcess()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    create_or_update_task(job, config)
+
+    assert calls == [
+        [
+            "schtasks",
+            "/Create",
+            "/TN",
+            "\\AI-Schedule\\日本語 ジョブ",
+            "/TR",
+            f'"{executable}" -I -m ai_schedule.cli run -- "{config.resolve()}" "日本語 ジョブ"',
+            *expected,
+            "/F",
+        ]
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows のコマンドラインを CreateProcess に渡す")
+def test_registered_action_starts_cli_with_windows_quoting(tmp_path: Path) -> None:
+    name = "日本語 ジョブ"
+    config = tmp_path / "設定 ファイル.yaml"
+    job = Job(
+        name=name,
+        command=[sys.executable, "-c", "import sys; print(repr(sys.argv[1]))", 'arg "引用符"'],
+        schedule=JobSchedule(type="daily", time="08:20"),
+    )
+    config.write_text(
+        yaml.safe_dump({"jobs": [job.model_dump(mode="json", exclude_unset=True)]}),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        build_run_command(job, config),
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    assert result.stdout.decode().strip() == repr('arg "引用符"')

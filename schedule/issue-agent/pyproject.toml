@@ -1,14 +1,18 @@
 [project]
 name = "issue-agent"
 version = "0.1.0"
-description = "GitHub ISSUEのラベルを検知し、worktree上でClaude Code等を起動する自動対応エージェント"
+description = "GitHub ISSUEのラベルを検知し、Docker 内で Claude Code を起動する自動対応エージェント"
 requires-python = ">=3.11"
 dependencies = [
+    "ai-schedule",
     "pydantic>=2",
-    "anyio>=4",
-    "claude-agent-sdk",
+    "claude-docker",
     "python-dotenv",
 ]
+
+[tool.uv.sources]
+ai-schedule = { path = "../ai-schedule", editable = true }
+claude-docker = { path = "../../claude-docker", editable = true }
 
 [build-system]
 requires = ["setuptools>=61.0"]

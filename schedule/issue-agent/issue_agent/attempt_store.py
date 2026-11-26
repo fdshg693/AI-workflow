@@ -21,8 +21,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .config import MonitorConfig
 from .environment import load_environment
-from .config import Config
 
 ISSUE_AGENT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -121,7 +121,7 @@ def main() -> None:
     if args.reset is None and args.show is None:
         parser.error("--reset または --show のいずれかを指定してください")
 
-    store = AttemptStore(resolve_db_path(args.db_path or Config.from_env().state_db_path))
+    store = AttemptStore(resolve_db_path(args.db_path or MonitorConfig.from_env().state_db_path))
 
     if args.show is not None:
         attempt = store.get_attempt(args.show)

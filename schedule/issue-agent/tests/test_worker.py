@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
+import pytest
+
+from claude_docker.runner import Result
 from issue_agent import dispatch, github_ops, worker, worktree
 from issue_agent.config import Config
 
@@ -11,122 +15,98 @@ ISSUE = {
     "body": "本文",
     "labels": [{"name": "tool:claude-code"}],
 }
-SUCCESS_INVOCATION = dispatch.AgentInvocation(
-    subtype="success", session_id="sess-1", last_text="done"
+PR = {"url": "https://github.com/o/r/pull/9", "number": 9}
+WORKDIR = Path("/tmp/issue-7")
+
+
+def setup_worker(monkeypatch):
+    config = Config.from_env(Path(__file__).resolve().parents[1] / "config.example.toml")
+    target = Mock(base_sha="base-sha")
+    target.remote_head.return_value = None
+    target.pending.return_value = ""
+    target.recover.return_value = None
+    functions = {
+        (github_ops, "get_issue"): Mock(return_value=ISSUE),
+        (github_ops, "get_default_branch"): Mock(return_value="main"),
+        (github_ops, "get_pr_for_branch"): Mock(side_effect=[None, PR]),
+        (github_ops, "create_pr"): Mock(),
+        (github_ops, "create_issue_comment"): Mock(),
+        (worktree, "resolve_target"): Mock(return_value=target),
+        (worktree, "create"): Mock(return_value=WORKDIR),
+        (worktree, "commit_patch"): Mock(return_value="validated-commit"),
+        (worktree, "cleanup"): Mock(),
+        (dispatch, "run"): Mock(return_value=Result(0, "success", "sess-1", "done", b"patch", "")),
+    }
+    for (module, name), implementation in functions.items():
+        monkeypatch.setattr(module, name, implementation)
+    return config, target
+
+
+def test_verified_docker_artifact_is_published_by_the_host(monkeypatch):
+    config, target = setup_worker(monkeypatch)
+    result = worker.run_worker(config, 7)
+    assert result["success"] and result["pr_url"] == PR["url"] and result["commit_count"] == 1
+    worktree.commit_patch.assert_called_once_with(WORKDIR, "base-sha", b"patch", 7)
+    target.remember.assert_called_once_with("validated-commit", "")
+    target.push.assert_called_once_with("validated-commit")
+    github_ops.create_pr.assert_called_once_with(
+        config.owner, config.repo, "issue-agent/issue-7", "main", 7
+    )
+    assert PR["url"] in github_ops.create_issue_comment.call_args.args[3]
+    worktree.cleanup.assert_called_once_with(WORKDIR, keep=False)
+
+
+@pytest.mark.parametrize(
+    "invocation",
+    [
+        Result(0, "success", "sess-1", "", b"", ""),
+        Result(1, "success", "sess-1", "", b"patch", ""),
+        Result(124, "timeout", "sess-1", "", b"", ""),
+    ],
 )
+def test_empty_or_failed_result_never_creates_pr(monkeypatch, invocation):
+    config, target = setup_worker(monkeypatch)
+    dispatch.run.return_value = invocation
+    assert not worker.run_worker(config, 7)["success"]
+    worktree.commit_patch.assert_not_called()
+    target.push.assert_not_called()
+    github_ops.create_pr.assert_not_called()
+    worktree.cleanup.assert_called_once_with(WORKDIR, keep=True)
 
 
-def _config() -> Config:
-    return Config.from_env(Path(__file__).resolve().parents[1] / "config.example.toml")
+def test_invalid_patch_never_creates_pr(monkeypatch):
+    config, target = setup_worker(monkeypatch)
+    worktree.commit_patch.side_effect = worktree.WorktreeError("invalid patch")
+    result = worker.run_worker(config, 7)
+    assert not result["success"] and "invalid patch" in result["detail"]
+    target.push.assert_not_called()
+    github_ops.create_pr.assert_not_called()
 
 
-def _patch_common(monkeypatch, *, invocation=SUCCESS_INVOCATION, workdir=Path("/tmp/issue-7")):
-    monkeypatch.setattr(github_ops, "get_issue", lambda owner, repo, number: ISSUE)
-    monkeypatch.setattr(dispatch, "resolve_tool_label", lambda labels: "tool:claude-code")
-    monkeypatch.setattr(dispatch, "resolve_model_label", lambda labels, config: "sonnet")
-    monkeypatch.setattr(dispatch, "resolve_handler", lambda tool_label: lambda **kwargs: invocation)
-    monkeypatch.setattr(worktree, "create", lambda issue_number, root: workdir)
-    monkeypatch.setattr(worker, "_rev_parse_head", lambda workdir: "base-sha")
-    comments: list[str] = []
-    monkeypatch.setattr(
-        github_ops,
-        "create_issue_comment",
-        lambda owner, repo, number, body: comments.append(body),
-    )
-    cleanups: list[tuple[Path, bool]] = []
-    monkeypatch.setattr(worktree, "cleanup", lambda path, *, keep: cleanups.append((path, keep)))
-    return comments, cleanups
+def test_existing_verified_pr_is_reused(monkeypatch):
+    config, target = setup_worker(monkeypatch)
+    github_ops.get_pr_for_branch.side_effect = [PR]
+    assert worker.run_worker(config, 7)["success"]
+    target.remote_head.assert_not_called()
+    dispatch.run.assert_not_called()
+    github_ops.create_pr.assert_not_called()
 
 
-def test_run_worker_succeeds_when_pr_exists(monkeypatch) -> None:
-    comments, cleanups = _patch_common(monkeypatch)
-    monkeypatch.setattr(worker, "_commit_count", lambda workdir, base_sha: 2)
-    monkeypatch.setattr(
-        github_ops,
-        "get_pr_for_branch",
-        lambda owner, repo, branch: {"url": "https://github.com/o/r/pull/9", "number": 9},
-    )
-
-    result = worker.run_worker(_config(), 7)
-
-    assert result["success"] is True
-    assert result["pr_url"] == "https://github.com/o/r/pull/9"
-    assert result["commit_count"] == 2
-    assert "https://github.com/o/r/pull/9" in comments[0]
-    assert cleanups == [(Path("/tmp/issue-7"), False)]
+def test_recovers_pushed_commit_without_rerunning_docker(monkeypatch):
+    config, target = setup_worker(monkeypatch)
+    target.remote_head.return_value = "previous"
+    target.pending.return_value = "previous"
+    target.recover.return_value = "previous"
+    assert worker.run_worker(config, 7)["success"]
+    target.recover.assert_called_once_with("previous", "previous")
+    dispatch.run.assert_not_called()
+    target.push.assert_not_called()
+    github_ops.create_pr.assert_called_once()
 
 
-def test_run_worker_fails_when_commits_but_no_pr(monkeypatch) -> None:
-    comments, cleanups = _patch_common(monkeypatch)
-    monkeypatch.setattr(worker, "_commit_count", lambda workdir, base_sha: 3)
-    monkeypatch.setattr(github_ops, "get_pr_for_branch", lambda owner, repo, branch: None)
-
-    result = worker.run_worker(_config(), 7)
-
-    assert result["success"] is False
-    assert "PRが作成されませんでした" in result["detail"]
-    assert cleanups == [(Path("/tmp/issue-7"), True)]
-    assert len(comments) == 1
-
-
-def test_run_worker_fails_when_no_commits(monkeypatch) -> None:
-    _patch_common(monkeypatch)
-    monkeypatch.setattr(worker, "_commit_count", lambda workdir, base_sha: 0)
-    monkeypatch.setattr(github_ops, "get_pr_for_branch", lambda owner, repo, branch: None)
-
-    result = worker.run_worker(_config(), 7)
-
-    assert result["success"] is False
-    assert "変更がコミットされませんでした" in result["detail"]
-
-
-def test_run_worker_fails_when_agent_subtype_not_success(monkeypatch) -> None:
-    invocation = dispatch.AgentInvocation(
-        subtype="error_max_turns", session_id="sess-2", last_text=""
-    )
-    comments, cleanups = _patch_common(monkeypatch, invocation=invocation)
-    called = []
-    monkeypatch.setattr(
-        github_ops, "get_pr_for_branch", lambda owner, repo, branch: called.append(1)
-    )
-
-    result = worker.run_worker(_config(), 7)
-
-    assert result["success"] is False
-    assert "異常終了" in result["detail"]
-    assert called == []  # PR確認まで進まない
-    assert cleanups == [(Path("/tmp/issue-7"), True)]
-
-
-def test_run_worker_reports_and_skips_cleanup_when_dispatch_fails_before_worktree(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(github_ops, "get_issue", lambda owner, repo, number: ISSUE)
-    monkeypatch.setattr(
-        dispatch,
-        "resolve_tool_label",
-        lambda labels: (_ for _ in ()).throw(dispatch.DispatchError("no tool label")),
-    )
-    comments: list[str] = []
-    monkeypatch.setattr(
-        github_ops,
-        "create_issue_comment",
-        lambda owner, repo, number, body: comments.append(body),
-    )
-    cleanups: list[tuple[Path, bool]] = []
-    monkeypatch.setattr(worktree, "cleanup", lambda path, *, keep: cleanups.append((path, keep)))
-
-    result = worker.run_worker(_config(), 7)
-
-    assert result["success"] is False
-    assert result["detail"] == "no tool label"
-    assert cleanups == []  # workdirが作られていないので後片付けは呼ばれない
-    assert "作業ブランチ" not in comments[0]
-
-
-def test_success_subtype_with_error_is_failure(monkeypatch):
-    invocation = dispatch.AgentInvocation(subtype="success", session_id="sess", last_text="", is_error=True)
-    _, cleanups = _patch_common(monkeypatch, invocation=invocation)
-    result = worker.run_worker(_config(), 7)
-    assert result["success"] is False
-    assert cleanups == [(Path("/tmp/issue-7"), True)]
+def test_unverified_pr_reports_failure(monkeypatch):
+    config, _ = setup_worker(monkeypatch)
+    github_ops.get_pr_for_branch.side_effect = [None, None]
+    result = worker.run_worker(config, 7)
+    assert not result["success"] and "対象 PR を確認できません" in result["detail"]
+    worktree.cleanup.assert_called_once_with(WORKDIR, keep=True)

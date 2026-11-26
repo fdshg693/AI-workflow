@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import subprocess
+import sys
+from pathlib import Path
 
 from .config import Job
 
@@ -15,18 +17,15 @@ def task_path(name: str) -> str:
     return f"\\{TASK_FOLDER}\\{name}"
 
 
-def build_run_command(job: Job) -> str:
+def build_run_command(job: Job, config: Path | None = None) -> str:
     """タスクに登録する実行コマンド文字列(schtasks の /TR に渡す値)を組み立てる。"""
-    parts = [
-        "powershell.exe",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        str(job.script),
-        *job.args,
-    ]
-    return subprocess.list2cmdline(parts)
+    if job.command is None:
+        return subprocess.list2cmdline(job.powershell_argv())
+    if config is None:
+        raise ValueError("command ジョブの登録には設定ファイルのパスが必要です")
+    executable = str(Path(sys.executable).absolute())
+    args = ["-I", "-m", "ai_schedule.cli", "run", "--", str(config.resolve()), job.name]
+    return subprocess.list2cmdline([executable, *args])
 
 
 def _schedule_args(job: Job) -> list[str]:
@@ -45,7 +44,7 @@ def _schedule_args(job: Job) -> list[str]:
     return ["/SC", "MINUTE", "/MO", str(schedule.minutes)]
 
 
-def create_or_update_task(job: Job) -> None:
+def create_or_update_task(job: Job, config: Path | None = None) -> None:
     """タスクを作成する。既に存在する場合は ``/F`` により上書きする。"""
     cmd = [
         "schtasks",
@@ -53,7 +52,7 @@ def create_or_update_task(job: Job) -> None:
         "/TN",
         task_path(job.name),
         "/TR",
-        build_run_command(job),
+        build_run_command(job, config),
         *_schedule_args(job),
         "/F",
     ]

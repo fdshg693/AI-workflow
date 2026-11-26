@@ -140,3 +140,33 @@ def test_load_config_rejects_duplicate_names(tmp_path: Path) -> None:
                 """,
             )
         )
+
+
+def test_load_config_parses_example() -> None:
+    config = load_config(Path(__file__).resolve().parents[1] / "config/jobs.example.yaml")
+    assert any(job.script is not None for job in config.jobs)
+    assert any(job.command is not None for job in config.jobs)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"command": []},
+        {"command": [""]},
+        {"command": [{"trigger": "job_name"}]},
+        {"command": ["python", {"trigger": "scheduled_at"}]},
+        {"command": ["python", {"trigger": "job_name", "typo": True}]},
+        {"command": ["python", "with\x00nul"]},
+        {"command": ["python"], "args": []},
+        {"command": ["python"], "script": "legacy.ps1"},
+        {"command": ["python"], "timeout_seconds": 0},
+        {"command": ["python"], "timeout_seconds": float("inf")},
+        {"script": "legacy.ps1", "cwd": "."},
+        {},
+    ],
+)
+def test_load_config_rejects_invalid_command(tmp_path: Path, overrides: dict) -> None:
+    job = {"name": "job", "schedule": {"type": "daily", "time": "09:00"}, **overrides}
+    path = write(tmp_path / "jobs.yaml", yaml.safe_dump({"jobs": [job]}))
+    with pytest.raises(ValidationError):
+        load_config(path)

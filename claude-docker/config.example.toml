@@ -1,0 +1,16 @@
+# config.toml にコピーして編集。秘密情報は環境変数または .env に置く。
+[models]
+default = "sonnet"
+[models.haiku]
+id = "haiku"
+[models.sonnet]
+id = "sonnet"
+[models.opus]
+id = "opus"
+[models.fable]
+id = "fable"
+
+[limits]
+max_turns = 40
+agent_timeout_seconds = 1100
+max_budget_usd = 5.0

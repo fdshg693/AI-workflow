@@ -1,15 +1,10 @@
-"""`gh` CLIをsubprocess経由で呼ぶ薄いラッパー。
-
-ホスト上で直接動く前提（Docker越しではない）のため、`workflow/sandbox`のようにGitHub App
-tokenをurllibで扱う必要はなく、ホストに既にログイン済みの`gh` CLIをそのまま使う
-（00-overview.mdの決定事項）。PRの実在確認関数は04で追加する。`gh pr create`はClaude
-自身がBashツール経由で叩くためこのラッパーには含めない。
-"""
+"""Host-side GitHub CLI wrappers."""
 
 from __future__ import annotations
 
 import json
 import subprocess
+from urllib.parse import urlencode
 
 
 class GitHubOpsError(RuntimeError):
@@ -17,9 +12,12 @@ class GitHubOpsError(RuntimeError):
 
 
 def _run_gh(args: list[str], input: str | None = None) -> str:
-    result = subprocess.run(
-        ["gh", *args], input=input, capture_output=True, text=True, encoding="utf-8"
-    )
+    try:
+        result = subprocess.run(
+            ["gh", *args], input=input, capture_output=True, text=True, encoding="utf-8", timeout=35
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise GitHubOpsError(f"gh {args[0]} failed: {exc}") from exc
     if result.returncode != 0:
         raise GitHubOpsError(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -38,7 +36,7 @@ def list_issues_with_label(owner: str, repo: str, label: str) -> list[dict]:
             "--state",
             "open",
             "--json",
-            "number,title,body,labels",
+            "number",
         ]
     )
     return json.loads(out) if out.strip() else []
@@ -67,38 +65,62 @@ def get_issue(owner: str, repo: str, issue_number: int) -> dict:
 
 def get_last_label_actor(owner: str, repo: str, issue_number: int, label: str) -> str | None:
     """`label`を最後に付与したユーザーのログインを返す（複数回付け外しされた場合は最後のもの）。"""
-    jq_filter = f'[.[] | select(.event=="labeled" and .label.name=="{label}")][-1].actor.login'
-    out = _run_gh(["api", f"repos/{owner}/{repo}/issues/{issue_number}/events", "--jq", jq_filter])
-    login = out.strip()
-    return login or None
+    out = _run_gh(
+        ["api", f"repos/{owner}/{repo}/issues/{issue_number}/events", "--paginate", "--slurp"]
+    )
+    for page in reversed(json.loads(out)):
+        for event in reversed(page):
+            if event["event"] == "labeled" and event["label"]["name"] == label:
+                return (event.get("actor") or {}).get("login")
+    return None
 
 
 def get_collaborator_logins(owner: str, repo: str) -> frozenset[str]:
-    out = _run_gh(["api", f"repos/{owner}/{repo}/collaborators", "--jq", ".[].login"])
+    out = _run_gh(["api", f"repos/{owner}/{repo}/collaborators", "--paginate", "--jq", ".[].login"])
     return frozenset(line.strip() for line in out.splitlines() if line.strip())
 
 
-def get_pr_for_branch(owner: str, repo: str, branch: str) -> dict | None:
-    """`branch`をheadとするPRが存在すれば返す（無ければNone）。
+def get_default_branch(owner: str, repo: str) -> str:
+    value = _run_gh(["repo", "view", f"{owner}/{repo}", "--json", "defaultBranchRef"])
+    ref = json.loads(value).get("defaultBranchRef")
+    if not ref or not ref.get("name"):
+        raise GitHubOpsError("The configured repository has no default branch")
+    return ref["name"]
 
-    `state`は指定せず`gh pr list`の既定（open）のみを見る。Claudeが今回の実行で
-    作成したPRの有無を確認する用途のため、過去に閉じられたPRまで拾う必要はない
-    （04-pr-creation-issue-reply-and-cleanup.mdの決定事項: 成否判定はこの結果で行う）。
-    """
-    out = _run_gh(
+
+def get_pr_for_branch(owner: str, repo: str, branch: str, base: str) -> dict | None:
+    repository = f"{owner}/{repo}"
+    query = urlencode({"state": "open", "head": f"{owner}:{branch}", "base": base})
+    for pr in json.loads(_run_gh(["api", f"repos/{repository}/pulls?{query}"])):
+        head = pr["head"]
+        target = pr["base"]
+        if (
+            head["ref"] == branch
+            and target["ref"] == base
+            and (head.get("repo") or {}).get("full_name", "").lower() == repository.lower()
+            and target["repo"]["full_name"].lower() == repository.lower()
+        ):
+            return {"url": pr["html_url"], "number": pr["number"]}
+    return None
+
+
+def create_pr(owner: str, repo: str, branch: str, base: str, issue_number: int) -> None:
+    _run_gh(
         [
             "pr",
-            "list",
+            "create",
             "--repo",
             f"{owner}/{repo}",
             "--head",
             branch,
-            "--json",
-            "url,number,state",
+            "--base",
+            base,
+            "--title",
+            f"ISSUE #{issue_number} の自動対応",
+            "--body",
+            f"Closes #{issue_number}",
         ]
     )
-    prs = json.loads(out) if out.strip() else []
-    return prs[0] if prs else None
 
 
 def create_issue_comment(owner: str, repo: str, issue_number: int, body: str) -> None:

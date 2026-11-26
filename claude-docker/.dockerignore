@@ -1,0 +1,5 @@
+**
+!claude_docker/
+!claude_docker/*.py
+!managed-settings.json
+!Dockerfile

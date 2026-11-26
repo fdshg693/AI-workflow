@@ -1,13 +1,4 @@
-"""CLIエントリポイント。`check.py`から`python -m issue_agent.worker --issue-number N`
-として呼ばれる。ISSUE取得 → dispatch解決 → worktree作成 → Claude起動 → commit確認
-→ PR実在確認 → ISSUEコメント返信 → worktree後片付け → 結果をJSON1行で標準出力に出す、
-までを一貫して行う（worker本体）。
-
-PRが実際に作られたかどうかは、Claudeの最終応答テキストではなく`gh pr list --head
-<branch>`（`github_ops.get_pr_for_branch()`）の実行結果で判定する。commitがあっても
-PRが見つからなければ失敗扱いにする（00-overview.mdの決定事項: Claudeの自己申告を
-鵜呑みにしない）。ISSUEへのコメント投稿もこのモジュール自身が行い、Claudeにはやらせない。
-"""
+"""Run one authorized ISSUE and report the verified host-side PR result."""
 
 from __future__ import annotations
 
@@ -17,34 +8,15 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
+from time import monotonic
+
+from claude_docker.runner import DockerRunError
 
 from . import dispatch, github_ops, worktree
 from .config import Config
 from .environment import load_environment
 
 logger = logging.getLogger(__name__)
-
-
-def _rev_parse_head(workdir: Path) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(workdir), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return result.stdout.strip()
-
-
-def _commit_count(workdir: Path, base_sha: str) -> int:
-    result = subprocess.run(
-        ["git", "-C", str(workdir), "rev-list", "--count", f"{base_sha}..HEAD"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return int(result.stdout.strip())
 
 
 def _build_issue_comment(result: dict, branch: str | None) -> str:
@@ -88,7 +60,7 @@ def _report_and_cleanup(
         return
     try:
         worktree.cleanup(workdir, keep=not result["success"])
-    except worktree.WorktreeError as exc:
+    except (worktree.WorktreeError, OSError, subprocess.SubprocessError) as exc:
         logger.error(f"issue #{issue_number}: worktree後片付けに失敗しました: {exc}")
 
 
@@ -101,48 +73,78 @@ def run_worker(config: Config, issue_number: int) -> dict:
         "pr_url": None,
         "detail": "",
     }
+    deadline = monotonic() + config.worker_timeout_seconds
     branch = worktree.branch_name(issue_number)
     workdir: Path | None = None
 
     try:
         issue = github_ops.get_issue(config.owner, config.repo, issue_number)
         labels = [label["name"] for label in issue.get("labels", [])]
-
         tool_label = dispatch.resolve_tool_label(labels)
         model = dispatch.resolve_model_label(labels, config)
         handler = dispatch.resolve_handler(tool_label)
 
-        workdir = worktree.create(issue_number, config.worktree_root)
-        base_sha = _rev_parse_head(workdir)
-
-        logger.info(f"issue #{issue_number}: starting agent (model={model}, workdir={workdir})")
-        invocation = handler(issue=issue, workdir=workdir, model=model, config=config)
-        result["session_id"] = invocation.session_id
-
-        if invocation.subtype != "success" or invocation.is_error:
-            result["detail"] = f"エージェントが異常終了しました（subtype={invocation.subtype}）"
-        else:
-            commit_count = _commit_count(workdir, base_sha)
-            result["commit_count"] = commit_count
-            pr = github_ops.get_pr_for_branch(config.owner, config.repo, branch)
-            if pr is not None:
-                result["success"] = True
-                result["pr_url"] = pr["url"]
-                result["detail"] = f"PRを作成しました: {pr['url']}"
-            elif commit_count == 0:
-                result["detail"] = (
-                    f"変更がコミットされませんでした。エージェントの最終応答: {invocation.last_text}"
+        base = github_ops.get_default_branch(config.owner, config.repo)
+        target = worktree.resolve_target(config.owner, config.repo, base, issue_number)
+        pr = github_ops.get_pr_for_branch(config.owner, config.repo, branch, base)
+        if pr is None:
+            remote_head = target.remote_head()
+            pending = target.pending()
+            commit = target.recover(remote_head, pending)
+            if commit is None:
+                workdir = worktree.create(target, config.worktree_root)
+                logger.info("issue #%s: starting Docker (model=%s)", issue_number, model)
+                invocation = handler(
+                    issue=issue,
+                    workdir=workdir,
+                    model=model,
+                    config=config,
+                    deadline=deadline,
                 )
+                result["session_id"] = invocation.session_id
+                if invocation.is_error:
+                    raise worktree.WorktreeError(
+                        f"エージェントが異常終了しました（subtype={invocation.subtype}）"
+                    )
+                if not invocation.patch:
+                    raise worktree.WorktreeError("Docker 実行から変更差分が返りませんでした")
+                commit = worktree.commit_patch(
+                    workdir, target.base_sha, invocation.patch, issue_number
+                )
+                target.remember(commit, pending)
+                logger.info("issue #%s: validated commit %s", issue_number, commit)
+
+            result["commit_count"] = 1
+            if not remote_head:
+                try:
+                    target.push(commit)
+                except worktree.WorktreeError:
+                    if target.remote_head() != commit:
+                        raise
+            try:
+                github_ops.create_pr(config.owner, config.repo, branch, base, issue_number)
+            except github_ops.GitHubOpsError:
+                # A retry or a concurrent worker can already have created this PR.
+                pr = github_ops.get_pr_for_branch(config.owner, config.repo, branch, base)
+                if pr is None:
+                    raise
             else:
-                result["detail"] = (
-                    f"{commit_count}件のコミットはありましたが、PRが作成されませんでした"
-                    "（エージェントがPR作成の指示に従わなかった可能性があります）"
-                )
+                pr = github_ops.get_pr_for_branch(config.owner, config.repo, branch, base)
+            if pr is None:
+                raise github_ops.GitHubOpsError("GitHub 上で対象 PR を確認できませんでした")
+
+        result.update(success=True, pr_url=pr["url"], detail=f"PR を確認しました: {pr['url']}")
     except dispatch.DispatchError as exc:
         result["detail"] = str(exc)
-    except (github_ops.GitHubOpsError, worktree.WorktreeError) as exc:
+    except (
+        DockerRunError,
+        github_ops.GitHubOpsError,
+        worktree.WorktreeError,
+        subprocess.SubprocessError,
+        ValueError,
+    ) as exc:
         result["detail"] = f"実行時エラー: {exc}"
-    except Exception as exc:  # 失敗理由を確実にJSON化して結果として残すための最終防御
+    except Exception as exc:
         result["detail"] = f"想定外のエラー: {exc}"
 
     _report_and_cleanup(config, issue_number, branch, workdir, result)
@@ -155,7 +157,7 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr
     )
     parser = argparse.ArgumentParser(
-        description="ISSUE1件についてworktree作成〜Claude起動〜commit確認までを行うworker"
+        description="ISSUE 1 件を Docker で処理し、GitHub 上の PR を確認する worker"
     )
     parser.add_argument("--issue-number", type=int, required=True)
     args = parser.parse_args()

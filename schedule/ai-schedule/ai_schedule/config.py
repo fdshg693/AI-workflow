@@ -7,14 +7,19 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .runner import CommandArgument, resolve_argv
 
 VALID_DAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+SCHEDULE_TRIGGER_FIELDS = ("job_name", "started_at")
 
 
 class JobSchedule(BaseModel):
     """1ジョブ分の実行周期。``type`` によって必須フィールドが変わる。"""
+
+    model_config = ConfigDict(extra="forbid")
 
     type: Literal["daily", "weekly", "interval"]
     time: str | None = None
@@ -41,35 +46,64 @@ class JobSchedule(BaseModel):
         return self
 
     def _require_time(self) -> None:
-        if not self.time or not TIME_PATTERN.match(self.time):
+        if not self.time or not TIME_PATTERN.fullmatch(self.time):
             raise ValueError(f"schedule.type={self.type} には time (HH:MM, 24時間制) が必要です")
 
     def _forbid(self, *fields: str) -> None:
         for field in fields:
-            if getattr(self, field):
+            if getattr(self, field) is not None:
                 raise ValueError(f"schedule.type={self.type} では {field} は指定できません")
 
 
 class Job(BaseModel):
     """1件のスケジュールジョブ定義。"""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     enabled: bool = True
-    script: Path
+    script: Path | None = None
     args: list[str] = Field(default_factory=list)
+    command: list[CommandArgument] | None = None
+    cwd: Path | None = None
+    timeout_seconds: float | None = Field(default=None, strict=True, gt=0, allow_inf_nan=False)
     schedule: JobSchedule
 
     @model_validator(mode="after")
-    def _check_name(self) -> Job:
+    def _check_job(self) -> Job:
         if not self.name.strip() or "\\" in self.name or "/" in self.name:
             raise ValueError(
                 f"name は空文字・パス区切り文字を含めない値にしてください: {self.name!r}"
             )
+        if (self.script is None) == (self.command is None):
+            raise ValueError("script または command のどちらか一方を指定してください")
+        if self.command is not None:
+            if self.model_fields_set & {"script", "args"}:
+                raise ValueError("command と script / args は併用できません")
+            # 設定読み込み時に、起動時に公開するキーだけを参照しているか検証する。
+            resolve_argv(self.command, dict.fromkeys(SCHEDULE_TRIGGER_FIELDS, ""))
+        elif self.model_fields_set & {"command", "cwd", "timeout_seconds"}:
+            raise ValueError("command / cwd / timeout_seconds は新形式専用です")
         return self
+
+    def powershell_argv(self) -> list[str]:
+        if self.script is None:
+            raise ValueError("PowerShell ジョブには script が必要です")
+        return [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(self.script),
+            *self.args,
+        ]
 
 
 class ScheduleConfig(BaseModel):
     """設定YAML全体(ジョブのリスト)。"""
+
+    model_config = ConfigDict(extra="forbid")
 
     jobs: list[Job] = Field(default_factory=list)
 
@@ -85,5 +119,5 @@ class ScheduleConfig(BaseModel):
 def load_config(path: Path) -> ScheduleConfig:
     if not path.exists():
         raise FileNotFoundError(f"設定ファイルが見つかりません: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return ScheduleConfig.model_validate(data)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return ScheduleConfig.model_validate({} if data is None else data)

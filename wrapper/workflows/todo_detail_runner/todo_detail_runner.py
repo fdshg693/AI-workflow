@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import anyio
 
@@ -39,8 +40,9 @@ from common.cli import (
 )
 from common.config import Config, invalid_tasks_model_error, normalize_model, resolve_task_model
 from common.handoff import read_and_clear_handoff
-from common.interface import AgentEvent
-from common.run import print_event, run_agent
+from common.interface import AgentEvent, AgentResult
+from common.loop import IterationCall, resolve_loop_limits, run_loop
+from common.run import print_event
 from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 from prompts import build_prompt, build_system_prompt
 from result import (
@@ -85,12 +87,6 @@ def component_for(state: dict | None, target: dict | None) -> str:
     return "execute"
 
 
-def _progress_happened(prev_done: int, done: int, outcome: str | None) -> bool:
-    if done > prev_done:
-        return True
-    return outcome in ("split", "plan")
-
-
 async def run(
     goal: str,
     workdir: Path,
@@ -103,9 +99,9 @@ async def run(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
 ) -> int:
-    settings = config.workflow(WORKFLOW).settings
-    max_iterations = max_iterations or settings["max_iterations"]
-    max_stagnant = max_stagnant or settings["max_stagnant"]
+    max_iterations, max_stagnant = resolve_loop_limits(
+        config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
+    )
     catalog = config.allowed_catalog(WORKFLOW)
 
     workdir.mkdir(parents=True, exist_ok=True)
@@ -115,10 +111,10 @@ async def run(
         flush=True,
     )
 
-    stagnant = 0
-    prev_done = 0
+    iteration_state: tuple[dict | None, dict | None, str]
 
-    for iteration in range(1, max_iterations + 1):
+    def prepare(iteration: int) -> IterationCall | Literal[0, 1]:
+        nonlocal iteration_state
         state = load_todo_state(workdir)
         if is_all_done(state):
             print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
@@ -178,24 +174,17 @@ async def run(
             print(f"対象: 初回 plan（{where}）", flush=True)
 
         clear_result_file(workdir)
-        result = await run_agent(
+        iteration_state = state, target, detail
+        return IterationCall(
             resolved,
             prompt=prompt,
             system_prompt=build_system_prompt(workdir, resolved.core.capabilities.tool_guidance),
-            workdir=workdir,
             access="workspace-write",
             protected_paths=(workdir / TODO_FILE,),
-            on_event=on_event,
-            log_file=log_file,
         )
-        if result.status != "success":
-            print(
-                f"\nエージェントが異常終了しました（status={result.status} "
-                f"reason={result.terminal_reason}）。中断します。",
-                flush=True,
-            )
-            return 1
 
+    def after_run(result: AgentResult) -> tuple[int, str | None]:
+        state, target, detail = iteration_state
         raw = load_result_file(workdir)
         clear_result_file(workdir)
         if result.violations:
@@ -223,22 +212,35 @@ async def run(
         if outcome:
             print(f"outcome={outcome} (detail={detail}, applied_by_app=True)", flush=True)
 
-        done = count_done(after_state)
-        if _progress_happened(prev_done, done, outcome):
-            stagnant = 0
-            prev_done = max(prev_done, done)
-        else:
-            stagnant += 1
-            if stagnant >= max_stagnant:
-                print(
-                    f"\n{stagnant} 回連続で前進しませんでした。中断します。"
-                    f"（{workdir / TODO_FILE} を確認してください）",
-                    flush=True,
-                )
-                return 1
+        return count_done(after_state), outcome
 
-    print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
-    return 1
+    most_done = 0
+
+    def made_progress(update: tuple[int, str | None]) -> bool:
+        nonlocal most_done
+        done, outcome = update
+        if done <= most_done and outcome not in ("split", "plan"):
+            return False
+        most_done = max(most_done, done)
+        return True
+
+    def stagnant_message(stagnant: int) -> str:
+        return (
+            f"\n{stagnant} 回連続で前進しませんでした。中断します。"
+            f"（{workdir / TODO_FILE} を確認してください）"
+        )
+
+    return await run_loop(
+        workdir,
+        max_iterations=max_iterations,
+        max_stagnant=max_stagnant,
+        prepare=prepare,
+        after_run=after_run,
+        made_progress=made_progress,
+        stagnant_message=stagnant_message,
+        on_event=on_event,
+        log_file=log_file,
+    )
 
 
 def main() -> None:

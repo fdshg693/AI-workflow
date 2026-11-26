@@ -20,11 +20,11 @@
 
 ## ファイル
 
-- `todo_detail_runner.py` — ループと CLI。`component_for()` でコンポーネントを選ぶ。テスト公開面もここから re-export
-- `todo_state.py` — todo.json の読み書きと complete / split / plan の差し替え
-- `result.py` — RESULT.json の契約解釈と NEXT.md / RESULT.json の読み書き
+- `todo_detail_runner.py` — ループと CLI。`component_for()` でコンポーネントを選ぶ。テスト公開面もここから re-export。TODO の読み込み・完了判定と引継ぎの読み取り・消去は `common/todo.py` と `common/handoff.py` を使う
+- `todo_state.py` — `todo.json` の保存・表示と complete / split / plan の差し替え
+- `result.py` — `RESULT.json` の契約解釈・読み込み・消去と TODO への適用
 - `prompts.py` — システムプロンプトと 1 件（または初回 plan）向けプロンプト。ツール名は書かない
-- `constants.py` — `todo.json` / `NEXT.md` / `RESULT.json` のファイル名
+- `constants.py` — `RESULT.json` のファイル名と、共通層から読み込んだ `todo.json` / `NEXT.md` のファイル名
 - `todo.json.example` — `detail` / `model` 付きスキーマ見本。実行時の実体は `--workdir` 側
 - `test_todo_detail_runner.py` — 旧版から移した差し替え・RESULT 契約のテストと、FakeCore でのループのテスト
 - `_paths.py` / `conftest.py` — `wrapper/` とこのフォルダを `sys.path` に入れる。同じフォルダのモジュールは `import todo_state` のように読む

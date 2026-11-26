@@ -38,25 +38,22 @@ from common.cli import (
     load_config_or_exit,
 )
 from common.config import Config, invalid_tasks_model_error, normalize_model, resolve_task_model
+from common.handoff import read_and_clear_handoff
 from common.interface import AgentEvent
 from common.run import print_event, run_agent
-from constants import TODO_FILE
+from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 from prompts import build_prompt, build_system_prompt
 from result import (
     apply_result_to_todo,
     clear_result_file,
     load_result_file,
     parse_result,
-    read_and_clear_handoff,
 )
 from todo_state import (
     apply_complete,
     apply_plan,
     apply_split,
-    count_done,
     format_tasks,
-    is_all_done,
-    load_todo_state,
     next_open_task,
     normalize_detail,
     outcome_allowed,

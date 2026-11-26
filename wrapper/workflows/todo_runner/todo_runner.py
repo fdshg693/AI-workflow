@@ -22,7 +22,6 @@ todo_detail_runner と違い、todo.json はエージェントが直接編集す
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,13 +36,13 @@ from common.cli import (
     load_config_or_exit,
 )
 from common.config import Config
+from common.handoff import NEXT_FILE, read_and_clear_handoff
 from common.interface import AgentEvent
 from common.run import print_event, run_agent
+from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 
 WORKFLOW = "todo_runner"
 COMPONENT = "worker"
-TODO_FILE = "todo.json"
-NEXT_FILE = "NEXT.md"
 
 # 毎イテレーション共通で注入するシステムプロンプトのテンプレート。
 # エージェントに課す役割:
@@ -113,43 +112,6 @@ def build_system_prompt(workdir: Path, tool_guidance: str = "") -> str:
         .replace("{NEXT_FILE}", NEXT_FILE)
         .replace("{tool_guidance}", guidance)
     )
-
-
-def load_todo_state(workdir: Path) -> dict | None:
-    """todo.json を読み込む。未作成なら None、壊れていれば parse_error を返す。"""
-    path = workdir / TODO_FILE
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {"tasks": [], "parse_error": str(exc)}
-    tasks = data.get("tasks") if isinstance(data, dict) else None
-    if not isinstance(tasks, list):
-        return {"tasks": [], "parse_error": "todo.json に tasks リストがありません"}
-    return {"tasks": tasks, "parse_error": None}
-
-
-def count_done(state: dict | None) -> int:
-    if not state:
-        return 0
-    return sum(1 for t in state["tasks"] if isinstance(t, dict) and t.get("status") == "done")
-
-
-def is_all_done(state: dict | None) -> bool:
-    if not state or state["parse_error"] or not state["tasks"]:
-        return False
-    return all(isinstance(t, dict) and t.get("status") == "done" for t in state["tasks"])
-
-
-def read_and_clear_handoff(workdir: Path) -> str:
-    """NEXT.md を読み込み、内容を返した上で空にする。"""
-    path = workdir / NEXT_FILE
-    if not path.exists():
-        return ""
-    content = path.read_text(encoding="utf-8").strip()
-    path.write_text("", encoding="utf-8")
-    return content
 
 
 def build_prompt(goal: str, workdir: Path, state: dict | None, handoff: str) -> str:

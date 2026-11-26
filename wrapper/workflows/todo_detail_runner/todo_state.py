@@ -1,4 +1,4 @@
-"""todo.json の読み書きと、complete / split / plan の差し替え。"""
+"""todo.json の保存・表示と、complete / split / plan の差し替え。"""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import _paths  # noqa: F401
-from constants import TODO_FILE
 from common.config import ModelCatalog, normalize_model
+from common.todo import TODO_FILE
+from common.todo import load_todo_state as load_todo_state
 
 
 def normalize_detail(value: Any) -> str:
@@ -150,33 +151,6 @@ def save_todo(workdir: Path, tasks: list) -> None:
         json.dumps({"tasks": tasks}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-
-
-def load_todo_state(workdir: Path) -> dict | None:
-    """todo.json を読み込む。未作成なら None、壊れていれば parse_error を返す。"""
-    path = workdir / TODO_FILE
-    if not path.exists():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        return {"tasks": [], "parse_error": str(exc)}
-    tasks = data.get("tasks") if isinstance(data, dict) else None
-    if not isinstance(tasks, list):
-        return {"tasks": [], "parse_error": "todo.json に tasks リストがありません"}
-    return {"tasks": tasks, "parse_error": None}
-
-
-def count_done(state: dict | None) -> int:
-    if not state:
-        return 0
-    return sum(1 for t in state["tasks"] if isinstance(t, dict) and t.get("status") == "done")
-
-
-def is_all_done(state: dict | None) -> bool:
-    if not state or state["parse_error"] or not state["tasks"]:
-        return False
-    return all(isinstance(t, dict) and t.get("status") == "done" for t in state["tasks"])
 
 
 def format_tasks(state: dict | None) -> str:

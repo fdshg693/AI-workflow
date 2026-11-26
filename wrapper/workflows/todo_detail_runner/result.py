@@ -1,4 +1,4 @@
-"""RESULT.json の契約解釈と、NEXT.md / RESULT.json の読み書き。"""
+"""RESULT.json の読み込み・消去と契約解釈。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import _paths  # noqa: F401
-from constants import NEXT_FILE, RESULT_FILE
+from constants import RESULT_FILE
 from todo_state import (
     apply_complete,
     apply_plan,
@@ -62,16 +62,6 @@ def parse_result(data: Any) -> tuple[str | None, list[dict], str | None]:
     if action == "split" and len(children) < 2:
         return action, [], "split は 2 件以上必要です"
     return action, children, None
-
-
-def read_and_clear_handoff(workdir: Path) -> str:
-    """NEXT.md を読み込み、内容を返した上で空にする。"""
-    path = workdir / NEXT_FILE
-    if not path.exists():
-        return ""
-    content = path.read_text(encoding="utf-8").strip()
-    path.write_text("", encoding="utf-8")
-    return content
 
 
 def clear_result_file(workdir: Path) -> None:

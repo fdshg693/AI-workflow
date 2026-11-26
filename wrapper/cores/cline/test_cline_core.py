@@ -199,6 +199,12 @@ def test_alias_without_provider_rejected_at_load(tmp_path):
 # --- run() ---
 
 
+def test_missing_system_prompt_has_a_direct_answer_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLINE_TEST_KEY", "sk-test")
+    request = make_request(tmp_path, system_prompt=None, access="read-only")
+    assert "Answer directly" in core_module.run_message(request, "run")["systemPrompt"]
+
+
 def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     received = bridge("completed")
     events = []

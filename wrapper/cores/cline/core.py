@@ -87,7 +87,11 @@ def run_message(request: AgentRequest, run_id: str) -> dict[str, Any]:
         "type": "run",
         "id": run_id,
         "prompt": request.prompt,
-        "systemPrompt": request.system_prompt,
+        "systemPrompt": request.system_prompt
+        or (
+            "Answer directly when the request does not require inspecting files. "
+            "Use file tools only when needed to answer or carry out the request."
+        ),
         "workdir": str(request.workdir),
         "access": request.access,
         "providerId": provider.provider_id,

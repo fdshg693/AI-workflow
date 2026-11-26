@@ -92,6 +92,7 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 ### cores/cline
 
 - SDK（`@cline/agents@0.2.0`）が Node 専用なので、`run()` のたびに Node のブリッジ（`cores/cline/bridge/bridge.mjs`）を子プロセスとして起動し、stdin/stdout の JSON Lines で 1 回分の要求を送る。プロトコルは [cores/cline/AGENTS.md](cores/cline/AGENTS.md)。Node は `[cores.cline] node`（既定 `node`、22 以上）
+- システムプロンプトの指定がない場合、簡単な質問には直接答えるよう指示する。読み取り専用の `minimal_agent` には書き込みツールを渡さない
 - ツールはブリッジ内の自前ツールだけを `Agent` に渡す（read-only: `read_file` / `list_files` / `grep_search`、workspace-write: ＋`write_file` / `replace_in_file`）。シェルは無い。`toolPolicies` は渡さない（全ツール有効・自動承認で、承認待ちで止まらない）
 - 作業ディレクトリの外（絶対パス・`..`・シンボリックリンク経由も `realpath` で判定）と `protected_paths` へのアクセスは、ツールのエラー結果で事前に拒否する（`protection = pre-deny`）。`list_files` / `grep_search` の結果からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - ツールの失敗は `[tool]` の進捗に表示し、実行結果の `extra.tool_errors` にツール名とエラーメッセージを残す。事前に拒否した操作では `violations` は空のまま

@@ -115,8 +115,6 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に 
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
 
-旧 `../cline-wrapper` は削除まで引き続き使える（`repo-search.mjs` は移植していない）。
-
 ## セットアップ
 
 ```sh
@@ -138,6 +136,14 @@ Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得�
 3. Claude CLI のログインを使う場合は、エイリアスの `provider` と対応する空の `[providers.<name>]` を省略する。API キーや独自エンドポイントを指定する場合は、見本のプロバイダ設定に従い、キーの値を `wrapper/.env` または環境変数に置く。
 4. 旧 `[limits.<workflow>]` の `timeout_seconds` をコンポーネントの `limits.timeout_seconds` に、`max_turns` と `max_budget_usd` を `limits.claude` に移す。コンポーネントは `minimal_agent` の `agent`、`todo_runner` の `worker`、`todo_detail_runner` の `plan`・`execute`・`split`。`max_iterations` と `max_stagnant` は `[workflows.<workflow>]` に置く。
 5. 各ワークフローの手順に沿って `wrapper/workflows/<workflow>/` のスクリプトを実行する。新しい実行ログは `wrapper/logs/agent.jsonl` に書かれる。
+
+### 旧 Cline CLI の設定を移行する
+
+1. [`config.example.toml`](config.example.toml) を `wrapper/config.toml` にコピーする。既に作成済みの場合はそのファイルを編集する。他の作業ツリー（Windows を含む）にある旧 CLI のローカル `config.toml` と `.env` は Git の管理外なので、必要な値をその作業ツリーで移す。
+2. 旧 `[models.<alias>]` の `id`・`provider`・任意の `note` を移し、各エイリアスに `core = "cline"` を追加する。単発問い合わせだけの既定モデルにする場合は `[workflows.minimal_agent.components.agent]` の `model` に旧 `[models]` の `default` を指定する。
+3. 対応する `[providers.<name>]` に旧設定の `api_key_env` と、旧 `provider` と同じ値の `provider_id` を指定する。API キーは `wrapper/.env` または環境変数に置く。
+4. 旧 `[limits]` の `timeout_seconds` を使うコンポーネントの `limits.timeout_seconds` に移す。単発問い合わせでは `[workflows.minimal_agent.components.agent]` の `limits.cline` に、旧 `main_max_iterations` を `max_iterations` として、`max_total_tokens` と任意の `max_cost_usd` を同名で移す。旧検索の `explorer_max_iterations` と `answerer_max_iterations` に対応する設定はない。
+5. アンブレラのルートで `pnpm install` を実行し、`wrapper/` から `uv run python workflows/minimal_agent/minimal_agent.py --model <alias>` で確認する。
 
 ## テスト
 

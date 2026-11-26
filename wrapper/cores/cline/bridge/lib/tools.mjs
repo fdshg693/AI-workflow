@@ -1,5 +1,4 @@
 // エージェントに渡すファイルツール。作業ディレクトリの外と保護パスは、ツールのエラー（throw）で拒否する。
-// cline-wrapper/lib/repo-tools.mjs（read_file / list_files / grep_search）の移植に、書き込みツールを足したもの。
 // 純 Node（createTool と zod 以外の依存なし）なので、SDK を呼ばずに単体テストできる。
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"

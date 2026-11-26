@@ -1,4 +1,4 @@
-// Agent を 1 回実行する。cline-wrapper/lib/agent-runner.mjs の移植で、console 出力をやめ、
+// Agent を 1 回実行する。
 // 進捗はコールバック（onEvent）、結果は戻り値で返す。AgentClass を差し替えれば SDK を呼ばずにテストできる。
 
 import { randomUUID } from "node:crypto"

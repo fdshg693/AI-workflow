@@ -8,8 +8,8 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 - `bridge_client.py` — 子プロセスの起動・JSON Lines の送受信・回収。単発起動でも常駐でもこれを使う
 - `bridge/` — Node のパッケージ `wrapper-cline-bridge`（アンブレラの `pnpm-workspace.yaml` に登録）。`@cline/agents@0.2.0` と `zod` を固定
   - `bridge.mjs` — プロトコルの読み書きと要求の振り分け
-  - `lib/runner.mjs` — `Agent` を 1 回実行する（購読・上限での abort・終了理由の判別）。`cline-wrapper/lib/agent-runner.mjs` の移植
-  - `lib/tools.mjs` — ファイルツール（`read_file` / `list_files` / `grep_search`、書き込み可なら `write_file` / `replace_in_file`）。`cline-wrapper/lib/repo-tools.mjs` の移植に書き込みを足したもの
+  - `lib/runner.mjs` — `Agent` を 1 回実行する（購読・上限での abort・終了理由の判別）。
+  - `lib/tools.mjs` — ファイルツール（`read_file` / `list_files` / `grep_search`、書き込み可なら `write_file` / `replace_in_file`）。
   - `test-*.mjs` — Node の単体テスト（`node --test`）
 - `test_cline_core.py` — Python で書いた偽ブリッジを起動する単体テスト（Node も SDK も使わない）
 

@@ -1,10 +1,10 @@
 # cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
 # 秘密情報（API キー・トークン）はここに書かず .env へ（*_key / *_token / *_secret のキーは読み込み時にエラー）。
-# このままコピーすれば Claude を使う。Codex / Cursor / Copilot の例はコメントで併記している。
+# このままコピーすれば Claude を使う。Codex / Cursor / Copilot / Cline の例はコメントで併記している。
 
 # ---------------------------------------------------------------------------
 # モデルカタログ。ワークフロー・todo.json・CLI の --model はエイリアス（[models.<alias>] の名前）で指す。
-#   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot
+#   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot / cline
 #   id       : SDK に渡す実 ID
 #   note     : 用途の説明（todo_detail_runner の planner に見せる）
 #   role     : 省略可。planner に見せる区分（simple / daily / complex など）
@@ -59,6 +59,14 @@ note = "長いコンテキスト"
 # id = "cursor-grok-4.5-medium"
 # note = "通常の作業（Cursor）"
 
+# Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
+# 単体テストのみで、実 API は未確認。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
+# [models.cline-pass]
+# core = "cline"
+# id = "cline-pass/minimax-m3" # cline-pass のモデル ID は接頭辞付き
+# note = "通常の作業（Cline）"
+# provider = "cline-pass"
+
 # [models.copilot-byok]
 # core = "copilot"
 # id = "gpt-4.1"
@@ -78,6 +86,9 @@ note = "長いコンテキスト"
 # copilot: use_logged_in_user を省略すると、トークン未設定の GitHub Copilot では true、BYOK では false。
 # [cores.copilot]
 # use_logged_in_user = false # Copilot CLI のログインを使う場合は true
+# cline: node（ブリッジを起動する Node のコマンドかパス。既定 "node"）
+# [cores.cline]
+# node = "node"
 
 # ---------------------------------------------------------------------------
 # プロバイダ。provider = "<name>" で参照しているエイリアスのコアが検証する。参照されていないプロバイダはエラー。
@@ -91,6 +102,11 @@ note = "長いコンテキスト"
 # copilot の BYOK 例。GitHub Copilot を直接使うモデルでは provider を省略する。
 # type = "azure" の場合は base_url にリソースのホスト（パスなし）を指定する。
 # azure_api_version も指定できる（例: "2024-10-21"）。
+# cline のプロバイダのキー: provider_id（SDK の providerId。cline-pass / openai-compatible / anthropic / openrouter など）/
+#   api_key_env（API キーを読む環境変数名。必須）/ base_url（省略時はプロバイダの既定）
+# [providers.cline-pass]
+# provider_id = "cline-pass"
+# api_key_env = "CLINE_API_KEY"
 # [providers.copilot-openai]
 # type = "openai" # openai / azure / anthropic
 # base_url = "https://api.openai.com/v1"
@@ -109,6 +125,9 @@ note = "長いコンテキスト"
 #               4〜8 倍が目安（例: max_turns = 15 なら max_items = 60〜120）。どちらも通知単位の判定なので少し超えうる
 #       cursor : max_turns（usage 通知数）/ max_total_tokens（run のトークン累計）
 #       copilot: max_turns（ターン開始数）/ max_total_tokens（usage 通知のトークン累計）
+#       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
+#                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
+#                費用だけでは止まらない。トークンの上限は usage 通知ごとの判定なので少し超えうる
 #     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
 #   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）
 #       claude: effort（low / medium / high / xhigh / max）
@@ -124,6 +143,7 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 1, max_total_tokens = 200000 }
 # options.cursor.variant = { effort = "medium" }
 # limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 1, max_total_tokens = 200000 }
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
 # worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。
@@ -135,6 +155,7 @@ limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 
 # タスクごとに detail と model を持つ反復ランナー。todo.json はアプリだけが書く。
 #   plan    : todo.json が無いときの初回のタスク分割
@@ -151,6 +172,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.codex = { max_items = 60, max_total_tokens = 200000 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.execute]
 # Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする
 # model = "luna"
@@ -159,8 +181,10 @@ limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.split]
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }

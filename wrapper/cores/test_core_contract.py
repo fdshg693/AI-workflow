@@ -1,6 +1,7 @@
 """全コア共通の契約テスト（common.interface.Core の docstring にある決まりのうち、SDK なしで確かめられるもの）。
 
-コアを足したら CORE_MODULES と SDK_MODULES に足すだけで、このテストが新しいコアにもかかる。
+コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）か NODE_BRIDGES（Node のブリッジ）に足すだけで、
+このテストが新しいコアにもかかる。
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ SDK_MODULES = {
     "cursor": "cursor_sdk",
     "copilot": "copilot",
 }
+# コア名 → SDK が Node 専用で、子プロセスのブリッジ経由で使うコア（値は依存の有無を判定する bridge_client のモジュール）。
+# extra の代わりに pnpm のパッケージで依存を入れるので、無いときのエラーには `pnpm install` が入る
+NODE_BRIDGES = {
+    "cline": "cores.cline.bridge_client",
+}
 NAMES = sorted(CORE_MODULES)
 checker = Checker(Path("config.toml"))
 
@@ -37,7 +43,10 @@ def core(request) -> Core:
 def test_registry_matches_folders():
     folders = {p.name for p in (WRAPPER / "cores").iterdir() if (p / "__init__.py").exists()}
     assert set(CORE_MODULES) == folders
-    assert set(SDK_MODULES) == folders, "SDK_MODULES に新しいコアの SDK を足してください"
+    assert set(SDK_MODULES) | set(NODE_BRIDGES) == folders, (
+        "SDK_MODULES か NODE_BRIDGES に新しいコアの SDK を足してください"
+    )
+    assert not set(SDK_MODULES) & set(NODE_BRIDGES)
     assert all(CORE_MODULES[n] == f"cores.{n}" for n in NAMES)
 
 
@@ -75,7 +84,7 @@ def test_limits_are_overridable(core):
     assert limits_type is dict or dataclasses.is_dataclass(limits_type)
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", sorted(SDK_MODULES))
 def test_import_without_sdk(name):
     """SDK が無くてもコアモジュールを import でき、run() は extra 名を添えた RuntimeError にする。"""
     code = f"""
@@ -92,6 +101,31 @@ try:
     asyncio.run(core.run(req))
 except RuntimeError as exc:
     assert "--extra {name}" in str(exc), exc
+else:
+    raise SystemExit("RuntimeError が出ませんでした")
+"""
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("name", sorted(NODE_BRIDGES))
+def test_node_core_without_dependencies(name):
+    """ブリッジの依存（node_modules）が無くても import でき、run() は `pnpm install` を添えた RuntimeError にする。"""
+    code = f"""
+import sys, asyncio
+from pathlib import Path
+sys.path.insert(0, {str(WRAPPER)!r})
+import importlib
+importlib.import_module({NODE_BRIDGES[name]!r}).SDK_MARKER = Path("/nonexistent/package.json")
+from common.interface import AgentRequest
+from common.registry import Registry
+core = Registry().get({name!r})
+req = AgentRequest(prompt="p", system_prompt=None, workdir=Path("."), access="read-only",
+                   alias="a", model_id="m", limits=None)
+try:
+    asyncio.run(core.run(req))
+except RuntimeError as exc:
+    assert "pnpm install" in str(exc), exc
 else:
     raise SystemExit("RuntimeError が出ませんでした")
 """

@@ -1,6 +1,6 @@
 # wrapper/ — AI エージェント非依存のワークフロー基盤
 
-`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot / Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
 
 各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
 
@@ -36,6 +36,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
 2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES` に足す。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
+   - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
 
 ## コア一覧
@@ -46,6 +47,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
 | [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
 | [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
+| [cline](cores/cline/core.py)     | （pnpm）  | 単体テストのみ（偽ブリッジ・偽モデル）。実 API は未確認                                |
 
 ### cores/claude
 
@@ -87,7 +89,19 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 - シェルを除外し、保護パスへのアクセスを PreToolUse フックで拒否する（`protection = pre-deny`）。権限コールバックは作業ディレクトリ内への書き込みのみ許可し、読み取り専用の場合は書き込みを拒否する。
 - ターン開始の通知数と usage 通知の累計トークンを監視し、セッションの中断 API で上限を適用する。
 
-Cline は対象外（SDK が Node 専用で、Python から包むにはブリッジが要るため）。既存の `../cline-wrapper` は引き続き使える。
+### cores/cline
+
+- SDK（`@cline/agents@0.2.0`）が Node 専用なので、`run()` のたびに Node のブリッジ（`cores/cline/bridge/bridge.mjs`）を子プロセスとして起動し、stdin/stdout の JSON Lines で 1 回分の要求を送る。プロトコルは [cores/cline/AGENTS.md](cores/cline/AGENTS.md)。Node は `[cores.cline] node`（既定 `node`、22 以上）
+- ツールはブリッジ内の自前ツールだけを `Agent` に渡す（read-only: `read_file` / `list_files` / `grep_search`、workspace-write: ＋`write_file` / `replace_in_file`）。シェルは無い。`toolPolicies` は渡さない（全ツール有効・自動承認で、承認待ちで止まらない）
+- 作業ディレクトリの外（絶対パス・`..`・シンボリックリンク経由も `realpath` で判定）と `protected_paths` へのアクセスは、ツールのエラー結果で事前に拒否する（`protection = pre-deny`）。`list_files` / `grep_search` の結果からも保護ファイルを外す。さらに共通層の事後検査が重なる
+- `limits.cline`: `max_iterations`（SDK の `maxIterations`）/ `max_total_tokens`（`usage-updated` の入力＋出力の累計）が必須、`max_cost_usd` は任意。トークン・費用の上限を超えたら abort して `limit_exceeded`。`maxIterations` の超過は SDK のエラーメッセージで判別して `limit_exceeded`
+- 費用: SDK は未報告のコストを 0 として集計する。`cline-pass` はカタログ単価が 0 なので `cost_usd` は常に 0 で、`max_cost_usd` は効かない。上限はトークンに頼る
+- `completed` → `success`、`failed`・結果が来ない・ブリッジの異常終了 → `failed`。キャンセル時は遮蔽したスコープで `abort` を送り、最大 5 秒 `result` を待ってから stdin を閉じ、終わらなければ kill する
+- SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
+- ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
+- 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
+
+旧 `../cline-wrapper` は削除まで引き続き使える（`repo-search.mjs` は移植していない）。
 
 ## セットアップ
 
@@ -96,6 +110,7 @@ cp config.example.toml config.toml   # 設定キーの説明は config.example.t
 cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）
 uv sync --package workflow-wrapper --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
 codex login                          # codex を使うとき
+pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
 ```
 
 Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
@@ -116,6 +131,7 @@ Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得�
 
 ```sh
 uv run pytest workflow/wrapper
+pnpm --filter wrapper-cline-bridge test   # cline のブリッジ（Node）
 ```
 
 単体テストは実 API を呼ばない。設定のテストは一時ディレクトリの TOML と、`Registry(cores={...})` に渡した `FakeCore` で行う。

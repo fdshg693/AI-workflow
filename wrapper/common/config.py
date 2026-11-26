@@ -252,6 +252,11 @@ def load_config(
         provider = c.optional_string(value.get("provider"), f"{key}.provider") or None
         if provider is not None and provider not in raw_providers:
             c.fail(f"{key}.provider", "存在しないプロバイダです")
+        if provider is None and cores[core_name].requires_provider:
+            c.fail(
+                f"{key}.provider",
+                f"コア {core_name} のモデルには provider が必要です（[providers.<p>] を付けてください）",
+            )
         note = c.string(value.get("note"), f"{key}.note")
         role = c.optional_string(value.get("role"), f"{key}.role")
         models.append(ModelInfo(alias, core_name, mid, note, provider, role))

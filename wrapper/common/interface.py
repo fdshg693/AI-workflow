@@ -118,6 +118,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     属性（`check_core()` が登録時に検査する）
     - name: 空でない識別子。`common/registry.py` の登録名・`cores/<name>/` のフォルダ名と同じ
     - capabilities: `CoreCapabilities`。共通層とワークフローはこれを見て振る舞いを変えるので、実装と食い違わせない
+    - requires_provider: True なら、このコアのエイリアスに provider が無いと設定の読み込みで止める（既定 False）
 
     parse_*（設定ファイルのうちコア固有の部分を検証し、run() で使う値に変える）
     - 渡る raw はテーブル（dict）。テーブルが無いときは空の dict
@@ -146,6 +147,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
 
     name: str
     capabilities: CoreCapabilities
+    requires_provider: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

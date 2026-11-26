@@ -1,6 +1,6 @@
 # workflow/
 
-単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、サンドボックス、スケジュール実行などを置く。
+単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、スケジュール実行などを置く。
 
 `tools/` の配布 CLI と違い、ここに置くものは `registry/repo-tools.yaml`・`ai-tools.yaml` に登録せず、付属スキル（`_plugin`）も持たない。
 
@@ -35,7 +35,6 @@ flowchart LR
 ```
 
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
-- [sandbox](sandbox/README.md) — GitHub ISSUE のラベルを検知し、Docker の使い捨てコンテナでエージェントを動かす
 - [schedule/ai-schedule](schedule/ai-schedule/README.md) — Windows タスクと macOS LaunchAgent の同期、時刻ジョブの実行、旧 PowerShell ジョブの移行
 - [schedule/issue-agent](schedule/issue-agent/README.md) — ISSUE コマンドの設定、Docker worker、試行履歴を保持した切替と復旧
 

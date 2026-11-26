@@ -10,10 +10,10 @@ links:
     why: commit procedure and lefthook wrapper (two-step submodule commit)
   - path: .claude/skills/claude-agent-sdk
     target: skills/plugins/cc-knowledge/skills/claude-agent-sdk
-    why: wrapper/cores/claude, sandbox/orchestrator and schedule/issue-agent run agents through the Claude Agent SDK
+    why: wrapper/cores/claude, claude-docker and schedule/issue-agent run agents through the Claude Agent SDK
   - path: .claude/skills/claude-settings
     target: skills/plugins/cc-knowledge/skills/claude-settings
-    why: settings.json the SDK runs load (sandbox/docker/claude-settings, permissions, sandboxing)
+    why: settings.json the SDK runs load (claude-docker/managed-settings.json, permissions)
   - path: .claude/skills/cline-sdk-docs
     target: skills/plugins/ai-tools-knowledge/skills/cline-sdk-docs
     why: cline-wrapper is built on @cline/sdk

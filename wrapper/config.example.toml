@@ -143,7 +143,7 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 1, max_total_tokens = 200000 }
 # options.cursor.variant = { effort = "medium" }
 # limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
-# limits.cline = { max_iterations = 1, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
 # worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。

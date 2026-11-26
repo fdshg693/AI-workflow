@@ -243,10 +243,10 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             sdk_status=result.get("sdkStatus"),
             error=result.get("error"),
         )
-        request.emit(
-            "result",
-            f"{status} iterations={result.get('iterations')} tokens={usage.get('total_tokens')} reason={reason}",
-        )
+        summary = f"{status} iterations={result.get('iterations')} tokens={usage.get('total_tokens')} reason={reason}"
+        if status != "success" and result.get("error"):
+            summary += f" error={result.get('error')}"  # model not found など。画面だけで原因が分かるように
+        request.emit("result", summary)
         return AgentResult(
             status=status,
             terminal_reason=reason,

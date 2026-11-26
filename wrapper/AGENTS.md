@@ -102,6 +102,7 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 - SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
 - ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
 - 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
+- 起動モードは単発起動だけ（常駐モードは作らない）。計測（2026-11-26、Apple M4 Pro・Node 26.12.1・`@cline/agents@0.2.0`、`cores/cline/bench_startup.py --with-mock`）: 起動→`ready` は p50 265 ms / p95 269 ms、新しいブリッジでの初回実行の上乗せは約 23 ms（ローカルのモック。実 API では TLS の接続確立が加わる）。1 回あたり約 0.3 秒で、基準（1.5 秒、または 1 回の実行時間の中央値 約 22 秒の 5%）を下回る。プロトコルの `id` は残してあるので、要るようになれば常駐に切り替えられる
 
 - 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
 

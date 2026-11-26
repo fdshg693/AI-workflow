@@ -5,13 +5,14 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 ## ファイル
 
 - `core.py` — `ClineCore`。設定の検証と `run()`（ブリッジの起動 → `run` 要求 → 結果の正規化 → 終了）
-- `bridge_client.py` — 子プロセスの起動・JSON Lines の送受信・回収。単発起動でも常駐でもこれを使う
+- `bridge_client.py` — 子プロセスの起動・JSON Lines の送受信・回収（今は単発起動だけ。常駐に切り替えるときもこれを使う）
 - `bridge/` — Node のパッケージ `wrapper-cline-bridge`（アンブレラの `pnpm-workspace.yaml` に登録）。`@cline/agents@0.2.0` と `zod` を固定
   - `bridge.mjs` — プロトコルの読み書きと要求の振り分け
   - `lib/runner.mjs` — `Agent` を 1 回実行する（購読・上限での abort・終了理由の判別）。
   - `lib/tools.mjs` — ファイルツール（`read_file` / `list_files` / `grep_search`、書き込み可なら `write_file` / `replace_in_file`）。
   - `test-*.mjs` — Node の単体テスト（`node --test`）
 - `test_cline_core.py` — Python で書いた偽ブリッジを起動する単体テスト（Node も SDK も使わない）
+- `bench_startup.py` — ブリッジの起動オーバーヘッドの計測（A: 起動→`ready`、B: 初回実行の上乗せ。`--with-mock` は API 不要、`--with-api --alias <a>` は課金あり）。SDK の版や Node を上げたときに回し、結果が `../../AGENTS.md` の値から大きく変わったら単発起動のままでよいか見直す
 
 ## プロトコル
 

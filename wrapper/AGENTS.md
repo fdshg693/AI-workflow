@@ -17,6 +17,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `run.py` — `run_agent()`。コアの 1 回実行を、システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。ワークフローはコアの `run()` を直接呼ばずにこれを使う
   - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
   - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定
+  - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant`）

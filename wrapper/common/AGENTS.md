@@ -9,6 +9,7 @@ workflows と cores の両方から import される。common から workflows�
 - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
 - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定
+- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
 - `handoff.py` — `NEXT.md` の読み取りと消去
 - `cli.py` — エントリスクリプト共通の設定読み込みとオプション
 - `env.py` — `wrapper/.env` の最小ローダ（既存の環境変数を優先）

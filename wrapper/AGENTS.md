@@ -47,7 +47,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
 | [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
 | [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
-| [cline](cores/cline/core.py)     | （pnpm）  | 単体テストのみ（偽ブリッジ・偽モデル）。実 API は未確認                                |
+| [cline](cores/cline/core.py)     | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
 
 ### cores/claude
 
@@ -102,6 +102,18 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 - SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
 - ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
 - 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
+
+- 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
+
+実 API の確認では `minimax` を ClinePass のエイリアスにし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `wrapper/` から実行する。
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py --model minimax
+uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model minimax
+uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に hello と書くタスクを1件作る。detail は false、model は minimax" --workdir "$(mktemp -d)"
+```
+
+読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
 
 旧 `../cline-wrapper` は削除まで引き続き使える（`repo-search.mjs` は移植していない）。
 

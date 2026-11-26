@@ -1,0 +1,81 @@
+"""todo_runner の標準出力を改行まで固定する。"""
+
+from common.fake_core import FakeStep
+from common.interface import AgentResult
+from todo_runner import run
+
+_HEADER = """作業ディレクトリ: <workdir>
+モデル: standard（コア claude）
+"""
+_FINISH_TASK = FakeStep(
+    writes={"todo.json": '{"tasks": [{"id": 1, "title": "t1", "status": "done"}]}'},
+    events=[("text", "t1 を完了しました")],
+)
+
+
+def test_completion_output(run_workflow, capture_stdout):
+    code, _ = run_workflow("todo_runner", run, [_FINISH_TASK], goal="goal")
+
+    assert code == 0
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+  agent: t1 を完了しました
+
+全タスクが完了しました（1 タスク）。
+"""
+    )
+
+
+def test_stagnation_output(run_workflow, capture_stdout):
+    pending = FakeStep(
+        writes={"todo.json": '{"tasks": [{"id": 1, "title": "t1", "status": "pending"}]}'},
+    )
+    code, _ = run_workflow("todo_runner", run, [pending, FakeStep()], goal="goal")
+
+    assert code == 1
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+
+=== イテレーション 2 (done=0/1) ===
+
+2 回連続でタスクが完了しませんでした。中断します。（<todo.json> を確認してください）
+"""
+    )
+
+
+def test_iteration_limit_output(run_workflow, capture_stdout):
+    code, _ = run_workflow("todo_runner", run, [_FINISH_TASK], goal="goal", max_iterations=1)
+
+    assert code == 1
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+  agent: t1 を完了しました
+
+イテレーション上限（1 回）に達しました。中断します。
+"""
+    )
+
+
+def test_failure_output(run_workflow, capture_stdout):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+    code, _ = run_workflow("todo_runner", run, [failed], goal="goal")
+
+    assert code == 1
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+
+エージェントが異常終了しました（status=failed reason=error）。中断します。
+"""
+    )

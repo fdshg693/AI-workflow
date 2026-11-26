@@ -12,6 +12,7 @@
 
 - フォルダに `_paths.py`（`wrapper/` を `sys.path` に入れる）と `conftest.py` を既存からコピーする
 - `common/config.py` の `WORKFLOW_SPECS` と `../config.example.toml` の `[workflows.<name>]` を足す
+- `test_contract.py` の共通テストに `run()` を登録する。反復するワークフローは `_LOOPS`、単発のワークフローは `_WORKFLOWS` に登録する
 - フォルダに `AGENTS.md` と `CLAUDE.md`（`@./AGENTS.md`）を置き、この表と `../AGENTS.md` の一覧に追記する
 
 ## テスト

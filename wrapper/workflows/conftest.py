@@ -1,0 +1,81 @@
+"""ワークフロー横断テストの import と FakeCore の実行環境。"""
+
+import sys
+from pathlib import Path
+
+import anyio
+import pytest
+
+from common.config import WORKFLOW_SPECS, load_config
+from common.fake_core import FakeCore
+from common.registry import Registry
+
+for workflow in WORKFLOW_SPECS:
+    _directory = str(Path(__file__).resolve().parent / workflow)
+    if _directory not in sys.path:
+        sys.path.insert(0, _directory)
+
+_MODELS = """
+[models]
+default = "standard"
+[models.standard]
+core = "claude"
+id = "fake-standard"
+note = "既定モデル"
+[models.override]
+core = "claude"
+id = "fake-override"
+note = "CLI 指定モデル"
+"""
+_LOOP_SETTINGS = {"max_iterations": 10, "max_stagnant": 2}
+
+
+@pytest.fixture
+def workdir(tmp_path):
+    path = tmp_path / "work"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture
+def log_file(tmp_path):
+    return tmp_path / "logs" / "agent.jsonl"
+
+
+@pytest.fixture
+def capture_stdout(capsys, workdir):
+    def read():
+        stdout = capsys.readouterr().out
+        return stdout.replace(str(workdir / "todo.json"), "<todo.json>").replace(
+            str(workdir), "<workdir>"
+        )
+
+    return read
+
+
+@pytest.fixture
+def run_workflow(tmp_path, workdir, log_file):
+    def invoke(workflow, run, steps, **options):
+        spec = WORKFLOW_SPECS[workflow]
+        config_lines = [_MODELS, f"[workflows.{workflow}]"]
+        config_lines.extend(f"{key} = {_LOOP_SETTINGS[key]}" for key in sorted(spec.settings))
+        for component in sorted(spec.components):
+            config_lines.extend(
+                [
+                    f"[workflows.{workflow}.components.{component}]",
+                    "limits.timeout_seconds = 5",
+                    "limits.claude.max_turns = 3",
+                ]
+            )
+        path = tmp_path / "config.toml"
+        path.write_text("\n".join(config_lines) + "\n", encoding="utf-8")
+        core = FakeCore(steps, name="claude")
+        config = load_config(
+            path,
+            registry=Registry(modules={}, cores={"claude": core}),
+            workflows={workflow: spec},
+        )
+        code = anyio.run(lambda: run(config=config, workdir=workdir, log_file=log_file, **options))
+        return code, core.requests
+
+    return invoke

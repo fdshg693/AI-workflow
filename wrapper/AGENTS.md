@@ -30,9 +30,20 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 ## ワークフローの書き方
 
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
+- 反復するワークフローは `common.loop.run_loop()` を使う。各回の準備と結果の処理をワークフロー側で定義し、`run_loop()` に渡す
 - プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す
 - アプリ専用のファイルは `protected_paths` で渡し、戻り値の `violations` で違反を判定する
 - テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う
+- 共通の振る舞いを追加したら、[`workflows/test_contract.py`](workflows/test_contract.py) にテストケースを足し、その振る舞いを共有する全ワークフローで `run()` を通して検証する
+
+| 機能                                                                        | 置き場所                                                                     |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| エージェントの 1 回の呼び出しに共通する処理（保護、タイムアウト、ログなど） | [`common/run.py`](common/run.py)                                             |
+| 反復の進行、上限、停滞、異常終了の処理                                      | [`common/loop.py`](common/loop.py)                                           |
+| `todo.json` の読み込み・完了判定、`NEXT.md` の読み取り・消去                | [`common/todo.py`](common/todo.py)、[`common/handoff.py`](common/handoff.py) |
+| プロンプト、TODO の更新方針、detail・split・`RESULT.json` などの固有処理    | `workflows/<workflow>/`                                                      |
+
+複数のワークフローで同じ振る舞いを共有するときは `common/` に実装し、各ワークフローから使う。
 
 ## コアを足す手順
 

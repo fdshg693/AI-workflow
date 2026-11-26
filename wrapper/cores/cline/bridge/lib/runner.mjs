@@ -73,6 +73,14 @@ export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
       case "tool-started":
         onEvent({ kind: "tool", text: event.toolCall?.toolName ?? "" })
         break
+      case "tool-finished": {
+        const failure = event.message?.content.find((part) => part.type === "tool-result" && part.isError)
+        if (failure) {
+          const message = failure.output?.error ?? "tool failed"
+          onEvent({ kind: "tool_error", text: `${failure.toolName}: ${message}` })
+        }
+        break
+      }
       case "status-notice":
         onEvent({ kind: "notice", text: event.message ?? "", noticeKind: event.metadata?.kind ?? null })
         break

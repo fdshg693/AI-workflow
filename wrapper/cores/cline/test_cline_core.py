@@ -49,6 +49,7 @@ FAKE_BRIDGE = textwrap.dedent(
     send({"type": "event", "id": rid, "kind": "tool", "text": "read_file"})
     send({"type": "event", "id": rid, "kind": "notice", "text": "retrying", "noticeKind": "provider_error_retry"})
     send({"type": "event", "id": rid, "kind": "text", "text": "hello"})
+    send({"type": "event", "id": rid, "kind": "tool_error", "text": "read_file: denied"})
     if scenario in ("completed", "max_total_tokens", "max_iterations", "failed"):
         send({"type": "result", "id": rid, "reason": scenario, "sdkStatus": "completed",
               "iterations": 2, "usage": {"inputTokens": 10, "outputTokens": 5, "cacheReadTokens": 3,
@@ -217,11 +218,13 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     assert result.model is None
     assert result.extra["bridge_startup_ms"] == 42
     assert result.extra["sdk_version"] == "0.2.0"
+    assert result.extra["tool_errors"] == ["read_file: denied"]
     assert result.extra["agentId"] == "ag" and result.extra["runId"] == "rn"
-    assert [(e.kind, e.text) for e in events][:3] == [
+    assert [(e.kind, e.text) for e in events][:-1] == [
         ("tool", "read_file"),
         ("text", "[cline] retrying"),
         ("text", "hello"),
+        ("tool", "read_file: denied"),
     ]
     assert events[-1].kind == "result"
 

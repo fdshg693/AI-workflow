@@ -189,6 +189,9 @@ test("本物の Agent: ツールで書き、保護ファイルの拒否はエラ
   assert.equal(toolResults[0].isError, true)
   assert.match(JSON.stringify(toolResults[0].output), /not allowed/)
   assert.deepEqual(events.filter((e) => e.kind === "tool").map((e) => e.text), ["write_file", "write_file"])
+  assert.deepEqual(events.filter((e) => e.kind === "tool_error"), [
+    { kind: "tool_error", text: "write_file: access to this file is not allowed: todo.json" },
+  ])
   assert.deepEqual(events.filter((e) => e.kind === "text").map((e) => e.text), ["all done"])
   assert.equal(result.usage.inputTokens + result.usage.outputTokens, 40)
 })

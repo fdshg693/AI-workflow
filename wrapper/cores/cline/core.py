@@ -173,6 +173,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         bridge: BridgeClient | None = None
         result: dict[str, Any] | None = None
         failure: str | None = None
+        tool_errors: list[str] = []
         try:
             # 起動中にキャンセルされても子プロセスの参照を失わないよう、起動だけは遮蔽する
             try:
@@ -192,6 +193,10 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
                 elif received.get("id") != run_id:
                     continue  # id の無い error（壊れた行への応答など）は無視する
                 elif received.get("type") == "event":
+                    if received.get("kind") == "tool_error" and isinstance(
+                        received.get("text"), str
+                    ):
+                        tool_errors.append(received["text"])
                     self._emit(request, received)
                 elif received.get("type") == "result":
                     result = received
@@ -211,6 +216,8 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             "sdk_version": ready.get("sdkVersion"),
             "provider_id": message["providerId"],
         }
+        if tool_errors:
+            extra["tool_errors"] = tool_errors
         if result is None:
             reason = failure or "no_result"
             request.emit("result", f"failed reason={reason}")
@@ -253,7 +260,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         kind, text = event.get("kind"), str(event.get("text") or "")
         if kind == "text":
             request.emit("text", text)
-        elif kind == "tool":
+        elif kind in ("tool", "tool_error"):
             request.emit("tool", text)
         elif kind == "notice":  # プロバイダの一時エラーでのリトライなど
             request.emit("text", f"[cline] {text}", notice=event.get("noticeKind"))

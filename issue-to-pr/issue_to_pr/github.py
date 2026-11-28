@@ -1,4 +1,4 @@
-"""Host-side GitHub CLI wrappers."""
+"""ホスト側の GitHub CLI（`gh`）呼び出し。worker が使う関数だけを持つ。"""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import subprocess
 from urllib.parse import urlencode
 
 
-class GitHubOpsError(RuntimeError):
-    """`gh`コマンドが非ゼロ終了した場合に送出する。"""
+class GitHubError(RuntimeError):
+    """`gh` の失敗や、期待した応答が得られなかった場合に送出する。"""
 
 
 def _run_gh(args: list[str], input: str | None = None) -> str:
@@ -17,17 +17,16 @@ def _run_gh(args: list[str], input: str | None = None) -> str:
             ["gh", *args], input=input, capture_output=True, text=True, encoding="utf-8", timeout=35
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GitHubOpsError(f"gh {args[0]} failed: {exc}") from exc
+        raise GitHubError(f"gh {args[0]} failed: {exc}") from exc
     if result.returncode != 0:
-        raise GitHubOpsError(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
+        raise GitHubError(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
 
 
 def get_issue(owner: str, repo: str, issue_number: int) -> dict:
-    """指定ISSUEのtitle/body/labelsを取得する。
+    """ISSUE の number・title・body・labels を取得する。
 
-    `worker.py`は`--issue-number`しか受け取らないため、自分でこの関数を呼んで
-    ISSUE本文を取得する（検索結果を引数で受け取らず、worker 自身が取得する）。
+    ラベルは `model:` の解決に必要なので、起動のたびに取り直す。
     """
     out = _run_gh(
         [
@@ -47,11 +46,12 @@ def get_default_branch(owner: str, repo: str) -> str:
     value = _run_gh(["repo", "view", f"{owner}/{repo}", "--json", "defaultBranchRef"])
     ref = json.loads(value).get("defaultBranchRef")
     if not ref or not ref.get("name"):
-        raise GitHubOpsError("The configured repository has no default branch")
+        raise GitHubError("The configured repository has no default branch")
     return ref["name"]
 
 
 def get_pr_for_branch(owner: str, repo: str, branch: str, base: str) -> dict | None:
+    """head・base・両方のリポジトリが一致する open な PR を返す。無ければ None。"""
     repository = f"{owner}/{repo}"
     query = urlencode({"state": "open", "head": f"{owner}:{branch}", "base": base})
     for pr in json.loads(_run_gh(["api", f"repos/{repository}/pulls?{query}"])):

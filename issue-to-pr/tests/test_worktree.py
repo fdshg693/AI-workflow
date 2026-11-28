@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
+import pytest
+
 from issue_to_pr import worktree
+from issue_to_pr.config import ISSUE_TO_PR_ROOT, Config
+from issue_to_pr.git_target import GitError, Target
+
+EXAMPLE = ISSUE_TO_PR_ROOT / "config.example.toml"
 
 
 def test_cleanup_removes_when_not_keeping(monkeypatch) -> None:
@@ -24,61 +31,80 @@ def test_cleanup_keeps_without_removing(monkeypatch) -> None:
     assert removed == []
 
 
-def test_git_patch_validated_without_host_checkout(tmp_path, monkeypatch):
-    import subprocess
+def test_default_worktree_root_is_a_sibling_of_the_umbrella() -> None:
+    # workflow/issue-to-pr から 3 つ上が C/ で、その下の ai-worktrees（アンブレラの外）に解決する。
+    umbrella = ISSUE_TO_PR_ROOT.parents[1]
+    default = Config.from_env(EXAMPLE).paths.worktree_root
 
+    resolved = worktree.resolve_worktree_root(default, umbrella)
+
+    assert resolved == umbrella.parent / "ai-worktrees"
+    assert not resolved.is_relative_to(umbrella)
+
+
+def test_default_worktree_root_is_outside_the_workflow_checkout() -> None:
+    default = Config.from_env(EXAMPLE).paths.worktree_root
+    resolved = worktree.resolve_worktree_root(default, ISSUE_TO_PR_ROOT.parent)
+    assert resolved == ISSUE_TO_PR_ROOT.parents[2] / "ai-worktrees"
+
+
+def test_worktree_root_inside_the_target_is_rejected() -> None:
+    umbrella = ISSUE_TO_PR_ROOT.parents[1]
+    with pytest.raises(GitError, match="outside the target"):
+        worktree.resolve_worktree_root("../../ai-worktrees", umbrella)
+
+
+def test_worktree_root_is_relative_to_the_package_not_the_cwd(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    resolved = worktree.resolve_worktree_root("custom", tmp_path / "target")
+    assert resolved == (ISSUE_TO_PR_ROOT / "custom").resolve()
+
+
+def test_docker_patch_is_committed_in_a_temporary_index(tmp_path):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(tmp_path), *args])
 
     git("init", "-q")
-    git("config", "user.email", "issue-agent@example.test")
-    git("config", "user.name", "Issue Agent")
+    git("config", "user.email", "issue-to-pr@example.test")
+    git("config", "user.name", "Issue To PR")
     (tmp_path / "doc.txt").write_text("base\n")
     git("add", ".")
     git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD").decode().strip()
-    target = worktree.Target(tmp_path, "o/r", "main", base, "issue-agent/issue-7")
+    target = Target(tmp_path, "o/r", "main", base, "issue-agent/issue-7")
     workdir = worktree.create(target, str(tmp_path.parent / "worktrees"))
+
     (tmp_path / "doc.txt").write_text("new\n")
     patch = git("diff", "--binary")
     commit = worktree.commit_patch(workdir, base, patch, 7)
+
     assert git("show", f"{commit}:doc.txt") == b"new\n"
     assert git("rev-parse", "HEAD").decode().strip() == base
     assert not (workdir / "doc.txt").exists()
-    target.remember(commit, "")
-    assert target.recover(None, target.pending()) == commit
-    import pytest
-
-    with pytest.raises(worktree.WorktreeError, match="matching pending"):
-        target.recover(base, target.pending())
-    symlink = b"diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+doc.txt\n"
-    with pytest.raises(worktree.WorktreeError, match="symlink"):
-        worktree.commit_patch(workdir, base, symlink, 7)
-    with pytest.raises(worktree.WorktreeError, match="apply"):
-        worktree.commit_patch(workdir, base, b"malformed", 7)
-    remote = tmp_path.parent / "remote.git"
-    git("init", "--bare", str(remote))
-    git("remote", "add", "origin", str(remote))
-    monkeypatch.setattr(worktree.Target, "check_remote", lambda self: None)
-    target.push(commit)
-    assert target.remote_head() == commit
-    assert target.recover(commit, target.pending()) == commit
-    newer = git("commit-tree", f"{commit}^{{tree}}", "-p", commit, "-m", "newer").decode().strip()
-    with pytest.raises(worktree.WorktreeError, match="push"):
-        target.push(newer)
-    assert target.remote_head() == commit
     worktree.cleanup(workdir, keep=False)
     assert not workdir.exists()
 
 
-def test_origin_checks_fetch_and_push_urls(tmp_path):
-    import subprocess
-
+def test_commit_patch_rejects_symlinks_and_malformed_patches(tmp_path):
     def git(*args):
-        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args])
 
     git("init", "-q")
-    git("remote", "add", "origin", "https://github.com/O/R.git")
-    assert worktree._remote_matches(tmp_path, "o/r")
-    git("remote", "set-url", "--push", "origin", "https://github.com/other/r.git")
-    assert not worktree._remote_matches(tmp_path, "o/r")
+    git("config", "user.email", "issue-to-pr@example.test")
+    git("config", "user.name", "Issue To PR")
+    (tmp_path / "doc.txt").write_text("base\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD").decode().strip()
+    target = Target(tmp_path, "o/r", "main", base, "issue-agent/issue-7")
+    workdir = worktree.create(target, str(tmp_path.parent / "worktrees"))
+
+    symlink = (
+        b"diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n"
+        b"+++ b/link\n@@ -0,0 +1 @@\n+doc.txt\n"
+    )
+    with pytest.raises(GitError, match="symlink"):
+        worktree.commit_patch(workdir, base, symlink, 7)
+    with pytest.raises(GitError, match="apply"):
+        worktree.commit_patch(workdir, base, b"malformed", 7)
+    worktree.cleanup(workdir, keep=False)

@@ -21,11 +21,12 @@ log_dir: ../data/logs
 # routes は先頭から順に検索する。1 つの ISSUE に複数のラベルがあれば、先頭に近い route だけが起動する。
 # command の後続要素は固定文字列か {trigger: <名前>}。公開される名前は repository・issue_number・label。
 # timeout_seconds は必須。route のコマンドが終わるまでの上限で、次の関係を満たすよう設定する。
-#   - issue-to-pr の全体のタイムアウトより長くする（超えると結果が記録されないまま打ち切られる）。
+#   - issue-to-pr の config.toml の limits.total_timeout_seconds より長くする（超えると結果が記録されないまま打ち切られる）。
 #   - この設定を使う timer ジョブの timeout_seconds は、最も長い route の timeout_seconds ×
 #     max_issues_per_cycle より長くする（gh の呼び出しの分も余裕として足す）。
 routes:
-  # ISSUE から PR を作る。python は issue-to-pr の環境の Python の絶対パスに置き換える。
+  # ISSUE から PR を作る（workflow/issue-to-pr の README を参照）。python は issue-to-pr の環境の Python の絶対パスに置き換える。
+  # cwd は issue-to-pr のディレクトリ（この設定ファイルから ../../issue-to-pr）。
   # 引数は ISSUE 番号とリポジトリを渡すだけ。モデルなどの解釈は issue-to-pr が行う。
   - label: tool:claude-code
     command:

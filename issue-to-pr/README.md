@@ -1,62 +1,84 @@
-# GitHub ISSUE の Docker worker
+# issue-to-pr
 
-認可された GitHub ISSUE 1 件を処理する worker。`tool:claude-code` と任意の `model:<alias>` を使い、Claude Agent SDK を使い捨て Docker コンテナで実行する。ホストが変更差分を検証し、作業ブランチへの push、PR 作成と確認、ISSUE 返信を行う。
+認可済みの GitHub ISSUE 1 件を処理するアクション。ISSUE 本文と `model:` ラベルを使い、Claude Agent SDK を使い捨ての Docker コンテナで実行する。ホストが変更差分を検証し、作業ブランチへ push して PR を作り、ISSUE に結果を返す。
 
-ISSUE の検知・ラベル付与者の認可・試行記録は [automation](../../automation/README.md) の ISSUE トリガーが行い、この worker を `python -m issue_agent.worker --issue-number <N>` として起動する。詳しい設計は [AGENTS.md](AGENTS.md) を参照する。
+ISSUE の検知・ラベル付与者の認可・試行記録は [automation](../automation/README.md) の ISSUE トリガーが行い、次のように起動する。
+
+```bash
+python -m issue_to_pr --repository <owner/repo> --issue-number <N>
+```
+
+詳しい設計と責務の分担は [AGENTS.md](AGENTS.md) を参照する。
 
 ## セットアップ
 
-### 前提条件（初回のみ）
-
 1. `gh` CLI でログイン済みであること（`gh auth status` で確認）。ログインアカウントは対象リポジトリの collaborator である必要がある。
-2. Docker を起動し、`docker build -t claude-docker:local workflow/claude-docker` を実行する。対象 checkout の `origin` の fetch・push URL はともに設定した GitHub リポジトリを指す必要がある。ホストの Git にそのブランチへ push できる資格情報とコミット用のユーザー名・メールを設定する。`ANTHROPIC_API_KEY` は環境変数、`issue-agent/.env`、`claude-docker/.env` の順で使用する。詳細は [Claude Docker](../../claude-docker/README.md) を参照。
-3. `cp workflow/schedule/issue-agent/config.example.toml workflow/schedule/issue-agent/config.toml` で設定を作成し、対象リポジトリ・モデル・上限を編集する。
-4. リポジトリルートで `uv sync` する（ルートの `pyproject.toml` の workspace member として本パッケージが含まれる）。
-5. ISSUE の監視は automation の ISSUE トリガーで設定する。手順は [automation の README](../../automation/README.md#issue-トリガー) を参照する。既存の監視からの切り替えは[切替手順](#既存の監視を切り替える)に従う。
+2. Docker を起動し、`docker build -t claude-docker:local workflow/claude-docker` を実行する。対象 checkout の `origin` の fetch・push URL はともに対象の GitHub リポジトリを指す必要がある。ホストの Git にその作業ブランチへ push できる資格情報と、コミット用のユーザー名・メールを設定する。
+3. `ANTHROPIC_API_KEY` を用意する。環境変数、`workflow/issue-to-pr/.env`、`workflow/claude-docker/.env` の順で探す。`.env` の見本は [.env.example](.env.example)。詳細は [Claude Docker](../claude-docker/README.md) を参照。
+4. `cp config.example.toml config.toml` で設定を作り、モデルと上限を編集する。`config.toml` は gitignore 対象。
+5. 依存を入れる。アンブレラの clone では `uv sync` を実行する。`workflow/` を単体で clone した場合は、`workflow/` で `uv sync --project issue-to-pr` を実行する。
 
 ## 手動で 1 件実行する
 
-worker は 1 件の ISSUE を処理して終了し、結果を JSON で標準出力に出す。成功なら終了コード 0。
+標準出力に結果を 1 行の JSON で出す。終了コードは 0（PR を確認）、1（処理に失敗）、2（引数または設定が不正）。
 
 ```bash
-uv run python -m issue_agent.worker --issue-number <issue_number>
+# アンブレラの clone（アンブレラのルートで実行する）
+uv run --locked python -m issue_to_pr --repository <owner/repo> --issue-number <N>
+
+# workflow/ を単体で clone した場合（workflow/ のルートで実行する）
+uv run --project issue-to-pr python -m issue_to_pr --repository <owner/repo> --issue-number <N>
 ```
 
-`workflow/` を単体 clone した場合は、そのルートから `uv run --project schedule/issue-agent python -m issue_agent.worker --issue-number <issue_number>` を使う。通常はこの worker を automation の route から起動する。
+`--repository` は `owner/repo` の形式だけを受け付ける。`--issue-number` は正の整数だけを受け付ける。どちらも外部入力として検証する。
 
-## 設定とモデル
+実際に ISSUE を処理する場合は、automation の ISSUE トリガーの route から起動する。route の見本は [github-issue.example.yaml](../automation/config/github-issue.example.yaml) の `tool:claude-code`。その route の `python` は、この環境の Python の絶対パスに置き換える。
 
-設定は [config.example.toml](config.example.toml) をコピーして作る `config.toml` にまとめる。`[github]` は対象リポジトリ、`[paths].worktree_root` は worktree の置き場。`model:opus` のようなラベルは `[models]` のエイリアスを選び、未指定なら `models.default` を使う。SDK にはそのエイリアスの `id` を渡す。未知のラベルや不正な設定は実行前に拒否する。
+## 設定
 
-秘密情報は `.env` または環境変数に置く。`ISSUE_AGENT_*` は一時上書きとして使用でき、空文字は無視する。名前は [AGENTS.md](AGENTS.md#設定) を参照。エージェントのタイムアウトは worker のタイムアウトより短く設定する。worker の残り時間から Docker の回収時間を差し引いて実行上限を決める。実行ログにはモデル・セッション・ターン数・費用と終了理由が JSON で記録される。
+設定は `config.toml` にまとめる。対象リポジトリは含めず、起動引数で渡す。
 
-## 既存の監視を切り替える
+| 節         | 内容                                                                                                                                                       |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[models]` | エイリアスと SDK に渡すモデル ID。`default` は `model:` ラベルが無いときのエイリアス                                                                       |
+| `[limits]` | `max_turns`・`max_budget_usd`・`agent_timeout_seconds`・`total_timeout_seconds`                                                                            |
+| `[paths]`  | `worktree_root`。相対パスは `workflow/issue-to-pr` 基準。既定値は `../../../ai-worktrees`（アンブレラの親の `ai-worktrees`、既定では `/…/C/ai-worktrees`） |
 
-旧版の監視（`scripts/check.ps1` と `issue_agent.check`）は削除した。ISSUE の監視は automation の ISSUE トリガーで行う。切り替えるときは次を確認する。
+- `model:<エイリアス>` の ISSUE ラベルで、そのエイリアスを使う。無指定なら `models.default`。未知のエイリアスや複数の `model:` ラベルは、Docker を起動する前に失敗にする。
+- `agent_timeout_seconds` は Docker の実行上限。`total_timeout_seconds` は ISSUE の取得から PR の確認までの全体の上限で、`agent_timeout_seconds` より長くする。Docker の回収時間を確保するため、実行上限は残り時間から差し引いた値と小さい方を使う。
+- route の `timeout_seconds`（automation 側）は `total_timeout_seconds` より長くする。超えると automation が結果を記録せずに打ち切る。パッケージをまたぐため、この処理は値を検証できない。timer ジョブの `timeout_seconds` は route の値より長くする（[automation の README](../automation/README.md#issue-トリガー) を参照）。
 
-1. 旧版の `jobs.yaml` の `issue-agent-check` を無効にして同期し、旧監視が起動しないことを確認する。
-2. 旧版の `state.db` を automation の設定の `state_db_path` に指定すると、試行記録を引き継げる。ISSUE 番号がキーなので、対象リポジトリごとに DB を分ける。
-3. automation の設定で `automation issue poll` を手動で 1 周期実行し、試行済みの ISSUE がスキップされることを確認してから、タイマーのジョブを有効にする。
+環境変数で一時的に上書きできる。空文字は無視する。
 
-## 試行記録と作業ツリー
+| 環境変数                            | 上書きする項目                 |
+| ----------------------------------- | ------------------------------ |
+| `ISSUE_TO_PR_MAX_TURNS`             | `limits.max_turns`             |
+| `ISSUE_TO_PR_AGENT_TIMEOUT_SECONDS` | `limits.agent_timeout_seconds` |
+| `ISSUE_TO_PR_TOTAL_TIMEOUT_SECONDS` | `limits.total_timeout_seconds` |
+| `ISSUE_TO_PR_MAX_BUDGET_USD`        | `limits.max_budget_usd`        |
+| `ISSUE_TO_PR_WORKTREE_ROOT`         | `paths.worktree_root`          |
 
-### 誤って打ち切った ISSUE を再試行させたい場合
+## GitHub に見える名前
 
-試行記録は automation の `attempts` コマンドで扱う。`--config` には ISSUE トリガーの設定 YAML を指定する。
+作業ブランチは `issue-agent/issue-<N>`、保留 ref は `refs/issue-agent/…` のまま変えない。既存の PR と中断した試行の再開に使われるため、パッケージ名を変えても旧名を使う。
 
-```bash
-uv run --locked automation issue attempts reset --config <yaml> <issue_number>
-uv run --locked automation issue attempts show --config <yaml> <issue_number>
-```
+## worktree の後片付け
 
-`show` は `log_file` を含む記録を表示する（読み取り専用）。ログは監視の `log_dir` に保存される（`issue-<issue_number>-<開始時刻>.log`、gitignore 対象）。
-
-### worktree の後片付け
-
-PR 確認に失敗すると調査用の worktree パスがログに残る。ホスト側でコミットまで進んだ場合、そのコミット ID も記録する。不要な worktree は対象リポジトリから削除できる。
+PR を確認できた実行は、使い捨ての worktree を自動で削除する。失敗した実行は調査用に worktree を残し、パスをログに出す。不要になった worktree は対象リポジトリから削除できる。
 
 ```bash
 git worktree remove --force <path>
 ```
 
-PR を確認できた場合は、今回の worktree を自動で削除する。試行記録をリセットして再実行すると、既に確認できる対象 PR を再利用する。push 後に中断した場合は、保留 ref とリモートの同名ブランチの一致を確認してから PR 作成を再開する。
+push 後に中断した場合は、保留 ref とリモートの作業ブランチが一致することを確認してから PR 作成を再開する。試行記録をリセットして再実行すると、既に確認できる対象 PR を再利用する。試行記録の扱いは [automation の README](../automation/README.md#issue-トリガー) を参照する。
+
+## GitHub テスト用リポジトリで確認する
+
+本番のリポジトリに触れる前に、テスト用の GitHub リポジトリで次を確認する。
+
+1. テスト用リポジトリを clone し、`origin` の fetch・push URL を両方とも `https://github.com/<owner>/<repo>` にする。
+2. テスト用の ISSUE を作り、`tool:claude-code` のラベルを付ける（認可された collaborator のアカウントで付ける）。
+3. 上の手動実行の手順で、そのリポジトリの ISSUE 番号を指定して 1 件実行する。
+4. 標準出力の JSON の `success` が `true` で、`pr_url` の PR が作られていることを確認する。ISSUE に結果のコメントが付くことも確認する。
+
+Docker を使うため、Claude の費用が発生する。ISSUE 本文は外部入力なので、テスト用のリポジトリでだけ試す。

@@ -33,7 +33,7 @@ uv run claude-docker --source /path/to/repo --revision HEAD \
 - `changes.patch` は成功時に変更があれば生成する。調査やレビューに使い、適用先のコミットと変更パスを確認してから適用する。
 - 終了コードは成功時に 0、タイムアウト時に 124、その他の失敗時に非ゼロ。変更を返す必要がある呼び出し側はパッチの有無も確認する。
 
-単体の動作確認では、テスト用 Git リポジトリにコミットしたファイルを 1 か所変更するよう、UTF-8 のプロンプトファイルに書く。実行後に `result.json` の `returncode` と `changes.patch` を確認する。ISSUE 経由の PR 作成・返信は [issue-agent の運用確認](../schedule/issue-agent/README.md#github-テスト用リポジトリで確認する)を参照。
+単体の動作確認では、テスト用 Git リポジトリにコミットしたファイルを 1 か所変更するよう、UTF-8 のプロンプトファイルに書く。実行後に `result.json` の `returncode` と `changes.patch` を確認する。ISSUE 経由の PR 作成・返信は [issue-to-pr の運用確認](../issue-to-pr/README.md#github-テスト用リポジトリで確認する)を参照。
 
 ## 実行境界
 

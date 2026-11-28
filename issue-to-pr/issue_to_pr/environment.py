@@ -1,20 +1,16 @@
-""".env読み込み。`workflow/schedule/issue-agent/.env`（gitignore対象、`*.env`パターン）を
-`ISSUE_AGENT_ROOT`基準の固定パスで解決する。
+""".env の読み込み。`workflow/issue-to-pr/.env`（gitignore 対象）を `ISSUE_TO_PR_ROOT` 基準の固定パスで解決する。
 
-カレントディレクトリ探索ではなく固定パスにしているのは、
-worker をリポジトリルート等どこから起動しても同じ`.env`を拾えるようにするため
-（`tools/llm/aim/aim_cli.py`と同じ方針）。既存の環境変数を`.env`の値で
-上書きしない（`override=False`）。
+カレントディレクトリ探索ではなく固定パスにしているのは、リポジトリルート等どこから起動しても
+同じ `.env` を拾えるようにするため。既存の環境変数を `.env` の値で上書きしない（`override=False`）。
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from dotenv import load_dotenv
 
-ISSUE_AGENT_ROOT = Path(__file__).resolve().parent.parent
-ENV_PATH = ISSUE_AGENT_ROOT / ".env"
+from .config import ISSUE_TO_PR_ROOT
+
+ENV_PATH = ISSUE_TO_PR_ROOT / ".env"
 
 
 def load_environment() -> None:

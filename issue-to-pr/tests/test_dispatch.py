@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from issue_agent import dispatch
-from issue_agent.config import Config
+from issue_to_pr import dispatch
+from issue_to_pr.config import Config
 from pathlib import Path
 
 CONFIG = Config.from_env(Path(__file__).resolve().parents[1] / "config.example.toml")

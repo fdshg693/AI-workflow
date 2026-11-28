@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from issue_agent import github_ops
+from issue_to_pr import github_ops
 
 
 class _FakeCompletedProcess:

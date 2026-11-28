@@ -1,5 +1,5 @@
 [project]
-name = "issue-agent"
+name = "issue-to-pr"
 version = "0.1.0"
 description = "GitHub ISSUEのラベルを検知し、Docker 内で Claude Code を起動する自動対応エージェント"
 requires-python = ">=3.11"
@@ -11,12 +11,12 @@ dependencies = [
 ]
 
 [tool.uv.sources]
-automation = { path = "../../automation", editable = true }
-claude-docker = { path = "../../claude-docker", editable = true }
+automation = { path = "../automation", editable = true }
+claude-docker = { path = "../claude-docker", editable = true }
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["issue_agent*"]
+include = ["issue_to_pr*"]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from issue_agent import worktree
+from issue_to_pr import worktree
 
 
 def test_cleanup_removes_when_not_keeping(monkeypatch) -> None:

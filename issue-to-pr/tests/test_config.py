@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from issue_agent.config import Config
+from issue_to_pr.config import Config
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 

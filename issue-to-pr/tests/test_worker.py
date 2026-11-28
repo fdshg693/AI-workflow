@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from claude_docker.runner import Result
-from issue_agent import dispatch, github_ops, worker, worktree
-from issue_agent.config import Config
+from issue_to_pr import dispatch, github_ops, worker, worktree
+from issue_to_pr.config import Config
 
 ISSUE = {
     "number": 7,

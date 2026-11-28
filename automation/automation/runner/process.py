@@ -1,48 +1,15 @@
-"""設定済みの引数列を同期実行し、出力をバイト列で返す。"""
+"""解決済みの引数列をシェルなしで同期実行し、出力をバイト列で返す。"""
 
 from __future__ import annotations
 
 import os
 import signal
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
 from tempfile import TemporaryFile
-
-from pydantic import BaseModel, ConfigDict
-
-
-class TriggerArgument(BaseModel):
-    """トリガー値を引数一つとして渡すための参照。"""
-
-    model_config = ConfigDict(extra="forbid")
-    trigger: str
-
-
-CommandArgument = str | TriggerArgument
-
-
-def resolve_argv(
-    command: Sequence[CommandArgument], trigger: Mapping[str, str | None]
-) -> list[str]:
-    if not command or not isinstance(command[0], str) or not command[0].strip():
-        raise ValueError("command の先頭には固定の実行ファイルを指定してください")
-    argv = []
-    for argument in command:
-        if isinstance(argument, TriggerArgument):
-            if argument.trigger not in trigger:
-                raise ValueError(f"未定義のトリガー項目です: {argument.trigger}")
-            value = trigger[argument.trigger]
-            if value is None:
-                raise ValueError(f"トリガー項目に値がありません: {argument.trigger}")
-        else:
-            value = argument
-        if "\x00" in value:
-            raise ValueError("command の引数に NUL は使用できません")
-        argv.append(value)
-    return argv
+from typing import BinaryIO
 
 
 @dataclass(frozen=True)
@@ -68,7 +35,7 @@ def run_command(
     with TemporaryFile() as stdout, TemporaryFile() as stderr:
         try:
             if os.name == "nt":
-                from ._windows_process import run_in_job
+                from .process_windows import run_in_job
 
                 returncode = run_in_job(argv, cwd, timeout_seconds, stdout, stderr)
             else:

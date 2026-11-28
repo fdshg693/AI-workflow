@@ -9,7 +9,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .runner import CommandArgument, resolve_argv
+from .runner import CommandArgument, CommandSpec
 
 VALID_DAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -80,11 +80,15 @@ class Job(BaseModel):
         if self.command is not None:
             if self.model_fields_set & {"script", "args"}:
                 raise ValueError("command と script / args は併用できません")
-            # 設定読み込み時に、起動時に公開するキーだけを参照しているか検証する。
-            resolve_argv(self.command, dict.fromkeys(SCHEDULE_TRIGGER_FIELDS, ""))
+            self.command_spec().check_triggers(SCHEDULE_TRIGGER_FIELDS)
         elif self.model_fields_set & {"command", "cwd", "timeout_seconds"}:
             raise ValueError("command / cwd / timeout_seconds は新形式専用です")
         return self
+
+    def command_spec(self) -> CommandSpec:
+        if self.command is None:
+            raise ValueError("command 形式のジョブではありません")
+        return CommandSpec(command=self.command, cwd=self.cwd, timeout_seconds=self.timeout_seconds)
 
     def powershell_argv(self) -> list[str]:
         if self.script is None:

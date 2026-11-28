@@ -34,7 +34,7 @@ jobs:
       minutes: 30 # interval で必須(N分ごとに実行)
 ```
 
-`schedule.type` ごとの必須/禁止フィールドは `ai_schedule/config.py` の `JobSchedule` でバリデーションされる
+`schedule.type` ごとの必須/禁止フィールドは `automation/config.py` の `JobSchedule` でバリデーションされる
 (例: `daily` に `minutes` を指定するとエラー)。
 
 新形式は `script` / `args` を `command` に置き換える。配列の先頭は固定の実行ファイル。後続の各要素は固定文字列か、
@@ -46,8 +46,11 @@ jobs:
   実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準。ファイル名だけを指定すると実行環境が検索する。
 - `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。
   `run` は子プロセスの終了コードを返す。起動・設定エラーは 1、タイムアウトは 124、無効・削除済みジョブのスキップは 0。
-- 共通ランナーの `resolve_argv` には呼び出し側が公開するトリガー項目を渡す。`run_command` は解決済みの引数列を
-  シェルなしで同期実行し、標準出力と標準エラーをバイト列で返す。出力の保存や結果の解釈は呼び出し側が扱う。
+- 共通ランナー（`automation/runner/`）はトリガーにもアクションにも依存しない（`tests/runner/test_imports.py` で検査）。
+  `CommandSpec` は `command`・`cwd`・`timeout_seconds` を持ち、呼び出し側が公開するトリガー項目と設定ファイルの
+  ディレクトリから引数列と作業ディレクトリを解決する。`run_command` は解決済みの引数列をシェルなしで同期実行し、
+  標準出力と標準エラーをバイト列で返す。`relay` は出力を親へ中継し、`save_log` は 1 ファイルに保存する。
+  結果の解釈（成否・試行記録）は呼び出し側が扱う。
 
 ### 新形式への切り替え
 
@@ -60,24 +63,27 @@ jobs:
 ## ファイル構成
 
 ```
-workflow/schedule/ai-schedule/
+workflow/automation/
 ├── README.md                  # 概要(ローカル/クラウドでの定期実行方針)
 ├── AGENTS.md / CLAUDE.md        # 本ファイル
-├── pyproject.toml                 # パッケージ定義 + console script (ai-schedule)
+├── pyproject.toml                 # パッケージ定義 + console script (automation)
 ├── config/
 │   ├── jobs.example.yaml            # 設定ファイルのサンプル(コピーして使う)
 │   └── jobs.yaml                     # 実際の設定ファイル(gitignore対象)
-├── ai_schedule/
+├── automation/
 │   ├── __init__.py
+│   ├── runner/                         # トリガーにもアクションにも依存しない
+│   │   ├── command.py                    # CommandSpec・TriggerArgument・resolve_argv
+│   │   ├── process.py                    # run_command・RunResult・POSIX のプロセスグループ
+│   │   ├── process_windows.py            # Windows の Job Object（nt のときだけ遅延 import）
+│   │   └── output.py                     # RunResult の中継・ログファイル保存
 │   ├── config.py                       # 設定YAMLの読み込み・バリデーション(pydantic)
-│   ├── runner.py                       # 引数解決、コマンド実行と結果
-│   ├── _windows_process.py             # Windows のプロセスツリー管理
 │   ├── macos_launch_agent.py            # macOS の plist 管理と launchctl 操作
 │   ├── windows_task.py                  # schtasks.exe とのやり取り(作成/更新/削除/一覧取得)
 │   └── cli.py                            # CLIエントリポイント(Typer製。sync/run/list/help)
 └── tests/
+    ├── runner/                         # test_command / test_process / test_output / test_imports
     ├── test_config.py
-    ├── test_runner.py
     ├── test_cli.py
     ├── test_macos_launch_agent.py
     └── test_windows_task.py               # subprocess.run をmonkeypatchしてschtasks呼び出しを検証

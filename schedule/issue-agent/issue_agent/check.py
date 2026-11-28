@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from automation.runner import RunResult, run_command
+from automation.runner import RunResult, run_command, save_log
 
 from . import github_ops
 from .attempt_store import ISSUE_AGENT_ROOT, AttemptStore, resolve_db_path
@@ -71,12 +71,8 @@ def _run_issue(
         detail = f"command exited with code {result.returncode}"
     success = result.returncode == 0
 
-    output = result.stdout + result.stderr
-    if result.launch_error is not None or result.timed_out:
-        output += b"\n" + detail.encode("utf-8", errors="backslashreplace") + b"\n"
     try:
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_file.write_bytes(output)
+        save_log(result, log_file, detail)
     except OSError as exc:
         return success, f"{detail} (log write failed: {exc})", None
     return success, detail, str(log_file)

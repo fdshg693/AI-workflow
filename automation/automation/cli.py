@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from platform import system
@@ -12,7 +11,7 @@ import yaml
 
 from .config import Job, load_config
 from .macos_launch_agent import LAUNCH_AGENT_OPTION, LaunchAgents
-from .runner import resolve_argv, run_command
+from .runner import relay, run_command
 from .windows_task import create_or_update_task, delete_task, list_registered_names
 
 app = typer.Typer(
@@ -109,31 +108,24 @@ def run(
         if job is None or not job.enabled:
             typer.echo(f"実行をスキップしました ({job_name}): 無効または設定なし")
             return
-        cwd = None
         if job.command is None:
-            argv = job.powershell_argv()
+            argv, cwd, timeout_seconds = job.powershell_argv(), None, None
         else:
-            argv = resolve_argv(job.command, {"job_name": job.name, "started_at": started_at})
-            cwd = (config.parent / (job.cwd or Path("."))).resolve()
-            executable = Path(argv[0])
-            if executable.name != argv[0]:
-                argv[0] = str(cwd / executable)
+            resolved = job.command_spec().resolve(
+                {"job_name": job.name, "started_at": started_at}, config.parent
+            )
+            argv, cwd, timeout_seconds = resolved.argv, resolved.cwd, resolved.timeout_seconds
         result = run_command(
             argv,
             cwd=cwd,
-            timeout_seconds=job.timeout_seconds,
+            timeout_seconds=timeout_seconds,
             handle_sigterm=launch_agent and system() == "Darwin",
         )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         typer.echo(f"エラー ({config}): {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
-    if result.stdout and sys.stdout is not None:
-        sys.stdout.buffer.write(result.stdout)
-        sys.stdout.buffer.flush()
-    if result.stderr and sys.stderr is not None:
-        sys.stderr.buffer.write(result.stderr)
-        sys.stderr.buffer.flush()
+    relay(result)
     if result.launch_error is not None:
         typer.echo(f"起動エラー ({job_name}): {result.launch_error}", err=True)
         raise typer.Exit(code=1)

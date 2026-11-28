@@ -9,21 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from automation.runner import TriggerArgument, resolve_argv, run_command
-
-
-def test_resolve_argv_replaces_only_explicit_references() -> None:
-    command = ["python", "{job_name}", TriggerArgument(trigger="job_name")]
-    value = '名前 "そのまま" & echo'
-    assert resolve_argv(command, {"job_name": value}) == ["python", "{job_name}", value]
-
-
-@pytest.mark.parametrize(
-    ("trigger", "message"), [({}, "未定義"), ({"key": None}, "値がありません")]
-)
-def test_resolve_argv_rejects_unavailable_trigger_values(trigger, message) -> None:
-    with pytest.raises(ValueError, match=message):
-        resolve_argv(["python", TriggerArgument(trigger="key")], trigger)
+from automation.runner import run_command
 
 
 def test_run_command_returns_binary_output_and_exit_code() -> None:

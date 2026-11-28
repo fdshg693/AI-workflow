@@ -1,35 +1,20 @@
-#!/usr/bin/env python3
-"""ISSUEごとの試行記録をSQLiteで管理し、1 ISSUE = 1回までの自動試行に制限する。
+"""ISSUE ごとの試行記録を SQLite で保持し、1 ISSUE = 1 回までの自動試行に制限する。
 
-`check.py`はworker起動**前**に`AttemptStore.record_attempt_start()`を呼ぶ。
-既に記録済み（=試行済み）なら`False`が返るため、その場合は処理をスキップする。
-記録を先に書き、worker実行後に`record_attempt_result()`で結果を上書きする
-2段階更新にしているのは、workerプロセスが起動後・記録前にクラッシュした場合の
-二重処理を防ぐため。
+poll は起動前に ``record_attempt_start`` を呼ぶ。既に記録済み（試行済み）なら ``False`` が返るため、
+その ISSUE は起動しない。記録を先に書き、コマンド終了後に ``record_attempt_result`` で結果を上書きする
+2 段階更新にしているのは、起動後・結果の記録前に監視プロセスが止まった場合の二重起動を防ぐため。
 
-「1回まで」の意味は成功/失敗を問わず一度試行を開始したISSUEは二度と自動処理
-しない、という決定に基づく。一時的な障害等で誤って打ち切られたISSUEを人手で
-再試行させたい場合は、本ファイルをCLIとして実行する:
+「1 回まで」は成功・失敗を問わず、一度試行を開始した ISSUE は二度と自動処理しないという決定に基づく。
+記録の確認と再試行の許可は ``automation issue attempts`` で行う。
 
-    uv run python -m issue_agent.attempt_store --reset <issue_number>
+試行記録はリポジトリごとに別の DB に置く。キーは ISSUE 番号だけなので、複数リポジトリを 1 DB に混ぜると衝突する。
 """
 
 from __future__ import annotations
 
-import argparse
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-
-from .config import MonitorConfig
-from .environment import load_environment
-
-ISSUE_AGENT_ROOT = Path(__file__).resolve().parent.parent
-
-
-def resolve_db_path(raw_path: str) -> Path:
-    path = Path(raw_path)
-    return path if path.is_absolute() else ISSUE_AGENT_ROOT / path
 
 
 def _now_iso() -> str:
@@ -37,7 +22,7 @@ def _now_iso() -> str:
 
 
 class AttemptStore:
-    """ISSUE番号ごとの試行記録を保持するSQLiteストア。"""
+    """ISSUE 番号ごとの試行記録を保持する SQLite ストア。"""
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -58,7 +43,7 @@ class AttemptStore:
         self._conn.commit()
 
     def record_attempt_start(self, issue_number: int) -> bool:
-        """試行開始を記録する。未試行だった場合はTrue、既に試行済みならFalse。"""
+        """試行開始を記録する。未試行だった場合は True、既に試行済みなら False。"""
         cursor = self._conn.execute(
             "INSERT OR IGNORE INTO attempts (issue_number, started_at) VALUES (?, ?)",
             (issue_number, _now_iso()),
@@ -76,13 +61,13 @@ class AttemptStore:
         self._conn.commit()
 
     def reset(self, issue_number: int) -> bool:
-        """指定ISSUEの試行記録を削除し、次回チェックで再試行可能にする。削除した場合True。"""
+        """指定 ISSUE の試行記録を削除し、次回の周期で再試行可能にする。削除した場合 True。"""
         cursor = self._conn.execute("DELETE FROM attempts WHERE issue_number = ?", (issue_number,))
         self._conn.commit()
         return cursor.rowcount > 0
 
     def get_attempt(self, issue_number: int) -> dict | None:
-        """指定ISSUEの試行記録を1件取得する（`--show`CLI用）。見つからなければNone。"""
+        """指定 ISSUE の試行記録を 1 件取得する。見つからなければ None。"""
         cursor = self._conn.execute(
             "SELECT issue_number, started_at, finished_at, success, detail, log_file "
             "FROM attempts WHERE issue_number = ?",
@@ -93,50 +78,3 @@ class AttemptStore:
             return None
         columns = [column[0] for column in cursor.description]
         return dict(zip(columns, row))
-
-
-def main() -> None:
-    load_environment()
-    parser = argparse.ArgumentParser(description="ISSUE試行記録ストアの手動操作CLI")
-    parser.add_argument(
-        "--db-path",
-        default=None,
-        help="SQLiteファイルパス（既定: 環境変数ISSUE_AGENT_STATE_DB_PATH、未設定なら%(default)s）",
-    )
-    parser.add_argument(
-        "--reset",
-        type=int,
-        metavar="ISSUE_NUMBER",
-        default=None,
-        help="指定したISSUE番号の試行記録を削除し、再試行可能にする",
-    )
-    parser.add_argument(
-        "--show",
-        type=int,
-        metavar="ISSUE_NUMBER",
-        default=None,
-        help="指定したISSUE番号の試行記録を表示する（log_fileパス含む、読み取り専用）",
-    )
-    args = parser.parse_args()
-    if args.reset is None and args.show is None:
-        parser.error("--reset または --show のいずれかを指定してください")
-
-    store = AttemptStore(resolve_db_path(args.db_path or MonitorConfig.from_env().state_db_path))
-
-    if args.show is not None:
-        attempt = store.get_attempt(args.show)
-        if attempt is None:
-            print(f"issue #{args.show}: 試行記録は見つかりませんでした")
-        else:
-            for key, value in attempt.items():
-                print(f"{key}: {value}")
-
-    if args.reset is not None:
-        if store.reset(args.reset):
-            print(f"issue #{args.reset}: 試行記録を削除しました（次回チェックで再試行されます）")
-        else:
-            print(f"issue #{args.reset}: 試行記録は見つかりませんでした")
-
-
-if __name__ == "__main__":
-    main()

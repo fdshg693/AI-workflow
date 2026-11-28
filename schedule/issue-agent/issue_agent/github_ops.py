@@ -23,31 +23,11 @@ def _run_gh(args: list[str], input: str | None = None) -> str:
     return result.stdout
 
 
-def list_issues_with_label(owner: str, repo: str, label: str) -> list[dict]:
-    """指定ラベルが付いたopen issueを取得する（ラベル値ごとに叩く。全文検索はしない）。"""
-    out = _run_gh(
-        [
-            "issue",
-            "list",
-            "--repo",
-            f"{owner}/{repo}",
-            "--label",
-            label,
-            "--state",
-            "open",
-            "--json",
-            "number",
-        ]
-    )
-    return json.loads(out) if out.strip() else []
-
-
 def get_issue(owner: str, repo: str, issue_number: int) -> dict:
     """指定ISSUEのtitle/body/labelsを取得する。
 
     `worker.py`は`--issue-number`しか受け取らないため、自分でこの関数を呼んで
-    ISSUE本文を取得する（`check.py`が検索時に取得した内容をsubprocess引数として
-    引き継がない設計）。
+    ISSUE本文を取得する（検索結果を引数で受け取らず、worker 自身が取得する）。
     """
     out = _run_gh(
         [
@@ -61,23 +41,6 @@ def get_issue(owner: str, repo: str, issue_number: int) -> dict:
         ]
     )
     return json.loads(out)
-
-
-def get_last_label_actor(owner: str, repo: str, issue_number: int, label: str) -> str | None:
-    """`label`を最後に付与したユーザーのログインを返す（複数回付け外しされた場合は最後のもの）。"""
-    out = _run_gh(
-        ["api", f"repos/{owner}/{repo}/issues/{issue_number}/events", "--paginate", "--slurp"]
-    )
-    for page in reversed(json.loads(out)):
-        for event in reversed(page):
-            if event["event"] == "labeled" and event["label"]["name"] == label:
-                return (event.get("actor") or {}).get("login")
-    return None
-
-
-def get_collaborator_logins(owner: str, repo: str) -> frozenset[str]:
-    out = _run_gh(["api", f"repos/{owner}/{repo}/collaborators", "--paginate", "--jq", ".[].login"])
-    return frozenset(line.strip() for line in out.splitlines() if line.strip())
 
 
 def get_default_branch(owner: str, repo: str) -> str:

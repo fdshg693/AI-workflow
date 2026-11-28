@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typer
 
+from .triggers.github_issue.cli import app as issue_app
 from .triggers.timer.cli import app as timer_app
 
 app = typer.Typer(
@@ -13,6 +14,7 @@ app = typer.Typer(
     add_completion=False,
 )
 app.add_typer(timer_app, name="timer")
+app.add_typer(issue_app, name="issue")
 
 
 @app.command()

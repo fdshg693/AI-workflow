@@ -6,18 +6,14 @@
 | フォルダ                                    | 内容                                                                                        |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | [ai-schedule](ai-schedule/README.md)        | 時刻ジョブの Windows タスク・macOS LaunchAgent への同期、単体実行、移行。共通ランナーを持つ |
-| [issue-agent](issue-agent/README.md)        | ISSUE の検知・認可・試行履歴、コマンドまたは既定 worker の実行、切替と復旧                  |
+| [issue-agent](issue-agent/README.md)        | 認可済み ISSUE 1 件を処理する Docker worker。監視は automation の ISSUE トリガーへ移した    |
 | [claude-docker](../claude-docker/README.md) | Claude の Docker 実行とパッチ生成。手動 CLI と既定の ISSUE worker から利用する              |
 
 ## 関係
 
-`ai-schedule` が `issue-agent/scripts/check.ps1` を interval ジョブとして呼ぶ。`issue-agent` 自身はループせず、1 回の実行で 1 周期を処理する。
+ISSUE の監視（検知・認可・試行記録）と時刻ジョブは `workflow/automation` が担当する。`issue-agent` は監視を持たず、認可済みの ISSUE 1 件を `--issue-number` で受け取って処理する。
 
-新形式の時刻ジョブは `ai-schedule run` が起動時に設定とトリガー値を解決する。共通ランナーは受け取った引数列を実行し、終了状態と出力を返す。
-
-ISSUE は `issue-agent` がラベル付与者の認可と SQLite の試行記録を管理する。認可済みの ISSUE は
-`config.toml` で選んだコマンドに渡し、リポジトリ識別子と ISSUE 番号を個別の引数として参照できる。
-共通ランナーの終了状態と出力は `issue-agent` が試行結果とログに保存する。既定 worker が Claude Docker に差分の作成を依頼し、検証・push・PR 作成と確認・ISSUE 返信をホストで行う。
+既定 worker は Claude Docker に差分の作成を依頼し、検証・push・PR 作成と確認・ISSUE 返信をホストで行う。
 
 ## 約束
 

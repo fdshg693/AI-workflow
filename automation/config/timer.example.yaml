@@ -48,17 +48,23 @@ jobs:
       type: interval
       minutes: 30
 
-  # ISSUE 監視の設定例。既存ジョブを切り替える場合は name と schedule を引き継ぐ。
-  - name: issue-agent-check
+  # ISSUE 監視の設定例。1 周期ごとに起動し、1 周期分だけ処理して終了する。
+  # 設定は config/github-issue.yaml（見本は github-issue.example.yaml）を使う。
+  # timeout_seconds は、最も長い route の timeout_seconds × max_issues_per_cycle より長くし、
+  # gh の呼び出しの分も余裕として足す。短いと route の結果が記録されないまま打ち切られる。
+  - name: github-issue-poll
     enabled: false
     command:
-      - 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-      - '-NoProfile'
-      - '-ExecutionPolicy'
-      - 'Bypass'
-      - '-File'
-      - 'C:\path with spaces\repo\workflow\schedule\issue-agent\scripts\check.ps1'
-    cwd: '../../schedule/issue-agent'
+      - 'C:\path with spaces\repo\.venv\Scripts\python.exe'
+      - '-I'
+      - '-m'
+      - 'automation.cli'
+      - 'issue'
+      - 'poll'
+      - '--config'
+      - 'C:\path with spaces\repo\workflow\automation\config\github-issue.yaml'
+    # macOS では上の実行ファイルをアンブレラの .venv/bin/python の絶対パスに、設定ファイルのパスを macOS のパスに変える。
+    timeout_seconds: 3000
     schedule:
       type: interval
       minutes: 15

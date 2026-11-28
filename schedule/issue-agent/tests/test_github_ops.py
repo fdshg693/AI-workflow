@@ -14,28 +14,6 @@ class _FakeCompletedProcess:
         self.returncode = returncode
 
 
-@pytest.mark.parametrize("latest_actor", [{"login": "latest"}, None])
-def test_get_last_label_actor_uses_last_matching_event_on_all_pages(monkeypatch, latest_actor):
-    label = {"name": "tool:claude-code"}
-    pages = [
-        [{"event": "labeled", "label": label, "actor": {"login": "original"}}],
-        [
-            {"event": "labeled", "label": label, "actor": latest_actor},
-            {"event": "labeled", "label": {"name": "another-label"}, "actor": {"login": "other"}},
-        ],
-    ]
-
-    def fake_run(args, **kwargs):
-        assert args == ["gh", "api", "repos/o/r/issues/7/events", "--paginate", "--slurp"]
-        return _FakeCompletedProcess(json.dumps(pages))
-
-    monkeypatch.setattr(github_ops.subprocess, "run", fake_run)
-
-    assert github_ops.get_last_label_actor("o", "r", 7, label["name"]) == (
-        latest_actor["login"] if latest_actor else None
-    )
-
-
 def test_get_pr_for_branch_validates_both_repositories_and_branches(monkeypatch):
     branch = "issue-agent/issue-42"
     target = {"ref": "main", "repo": {"full_name": "o/r"}}

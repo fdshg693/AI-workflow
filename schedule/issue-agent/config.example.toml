@@ -14,34 +14,15 @@ id = "fable"
 max_turns = 40
 # Docker の回収時間を確保するため、起動時に worker の残り時間でも制限する。
 agent_timeout_seconds = 1100
+# worker 全体の上限。automation の route の timeout_seconds はこれより長くする。
 worker_timeout_seconds = 1200
-max_issues_per_cycle = 1
 max_budget_usd = 5.0
 
 [github]
 owner = "fdshg693"
 repo = "AI"
-tracked_tool_labels = ["tool:claude-code"]
-supported_tool_labels = ["tool:claude-code"]
-# 空の場合はラベル付与者をリポジトリの collaborator と照合する。
-allowed_logins = []
 
 [paths]
 # 相対パスは issue-agent ディレクトリ基準。既定の worktree_root は対象リポジトリの外に解決する。
-state_db_path = "data/state.db"
-log_dir = "data/logs"
 worktree_root = "../../../ai-worktrees"
 
-# 任意。省略すると、この Python 環境の issue_agent.worker を起動する。
-# 設定する場合は、認可された対応ラベルに対して同じコマンドを起動する。
-# command の先頭は固定の実行ファイル。引数は固定文字列か、引数全体を
-# { trigger = "repository" } (owner/repo) または { trigger = "issue_number" } にする。
-# タイムアウトは limits.worker_timeout_seconds。作業ディレクトリは監視プロセスから継承する。
-# [execution]
-# 動作確認用。python はタスクの実行ユーザーが参照できる絶対パスに置き換える。
-# command = [
-#   "python", "-c", "import sys; print(*sys.argv[1:])",
-#   { trigger = "repository" }, { trigger = "issue_number" },
-# ]
-# 常に同じコマンドを実行する場合は、上の command の代わりに次の行を使う。
-# command = ["python", "-c", "print('authorized issue')"]

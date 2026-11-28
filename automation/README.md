@@ -1,6 +1,6 @@
 # automation
 
-トリガーを契機に、設定したコマンドを共通ランナーで実行する。現在のトリガーは時刻（`automation timer`）。設計と設定項目は [AGENTS.md](AGENTS.md) を参照する。
+トリガーを契機に、設定したコマンドを共通ランナーで実行する。現在のトリガーは時刻（`automation timer`）と GitHub ISSUE（`automation issue`）。設計と設定項目は [AGENTS.md](AGENTS.md) を参照する。
 
 `automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>` または macOS のログインユーザーの LaunchAgent に登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。同期にはその環境で管理する全ジョブを含む YAML を使う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
 
@@ -67,6 +67,27 @@ tail -n 50 "$HOME/Library/Logs/automation/$label.stdout.log"
 - `list` が「未ロード」を示す場合は、Python・YAML・実行ファイル・`cwd` の場所と対象ユーザーの権限を確認する。修正後に全ジョブを含む YAML で再同期する。`bootstrap` に失敗して残った plist も再同期でロードを試みる。
 - `bootstrap` が I/O エラーを返したら、`launchctl print "$domain"` で GUI ドメイン、`launchctl print "$target"` の `path` で同名サービスの登録元、`ls -l "$plist"` で plist の所有者と権限、`launchctl print-disabled "$domain"` で無効化状態の順に確認する。外部から無効化されていた場合は、ユーザー・ラベル・登録元が対象の管理ジョブと一致することを確認し、`launchctl enable "$target"` を実行して再同期する。
 - plist だけを手動で消してサービスが残った場合は、`launchctl print "$target"` で対象ユーザー・ラベル・登録元のパスを照合する。対象のサービスを確認できたら `launchctl bootout "$target"` で解除し、`launchctl print "$target"` で消えたことを確認してから再同期する。
+
+## ISSUE トリガー
+
+GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコマンドを 1 回だけ起動する。監視は読み取りだけで、GitHub にはコメントもラベルも書き込まない。設計と設定項目は [AGENTS.md](AGENTS.md#issue-トリガーautomation-issue) を参照する。
+
+設定は [github-issue.example.yaml](config/github-issue.example.yaml) を `config/github-issue.yaml` にコピーして作る。1 つの設定は 1 つのリポジトリを監視する。`routes` のラベルごとに起動するコマンドを書き、見本では `tool:claude-code` を `python -m issue_to_pr` へつなぐ。`python` は issue-to-pr の環境の Python の絶対パスに置き換える。`tool:echo` は引数を表示するだけの動作確認用。
+
+```powershell
+$issue = 'workflow/automation/config/github-issue.yaml'
+uv run --locked automation issue poll --config $issue
+uv run --locked automation issue attempts show --config $issue 12
+uv run --locked automation issue attempts reset --config $issue 12
+```
+
+`poll` は 1 周期だけ処理して終了する。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
+
+周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する) と [macOS](#macos-で登録する) の手順と同じ。
+
+タイムアウトは次の順に長くする。route の `timeout_seconds` は起動先の全体のタイムアウトより長くする。timer ジョブの `timeout_seconds` は最も長い route の `timeout_seconds` × `max_issues_per_cycle` より長くし、gh の呼び出しの分も足す。
+
+既存の issue-agent の監視から切り替える手順は [issue-agent の README](../schedule/issue-agent/README.md#既存の監視を切り替える) を参照する。
 
 ## PowerShell スクリプトを実行する
 

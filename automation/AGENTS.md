@@ -19,7 +19,7 @@
 
 - `command` の先頭は固定の実行ファイル。後続の各要素は固定文字列か `{trigger: <名前>}`。参照は引数全体に置き換わる。トリガーが公開しない名前は設定の読み込み時にエラーになる。
 - `cwd` の既定は設定 YAML のあるディレクトリ。相対 `cwd` もそこを基準にする。実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準、ファイル名だけなら実行環境が検索する。
-- `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。
+- `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。ISSUE トリガーの route では必須。
 
 ## 時刻トリガー（`automation timer`）
 
@@ -65,6 +65,43 @@ jobs:
 | `cli.py`               | `sync`・`list`・`run` の引数処理と表示                                      |
 
 OS のバックエンドは「今の登録一覧（`registrations`）」と「1 件の作成・更新・修復・削除（`apply`）」だけを持ち、差分は `sync.plan` が決める。
+
+## ISSUE トリガー（`automation issue`）
+
+設定は `config/github-issue.yaml`（見本は [github-issue.example.yaml](config/github-issue.example.yaml)、実ファイルは gitignore 済み）。公開するトリガー値は次の 3 つ。
+
+| トリガー値     | 内容                                                    |
+| -------------- | ------------------------------------------------------- |
+| `repository`   | 監視するリポジトリ（`owner/repo`、設定の `repository`） |
+| `issue_number` | 起動対象の ISSUE 番号                                   |
+| `label`        | その route のラベル（例: `tool:claude-code`）           |
+
+- `automation issue poll --config <yaml>` が 1 周期だけ処理して終了する。周期の起動はタイマーのジョブに任せる（見本は `timer.example.yaml` の `github-issue-poll`）。
+- 1 周期の流れ: routes の順にラベルで open の ISSUE を検索する → ラベルを最後に付けたユーザーを認可する（`allowed_logins`、空なら collaborator）→ 未認可なら飛ばす（試行記録は作らない）→ 試行開始を原子的に記録する → route の `CommandSpec` を runner で同期実行する → 終了コード・ログ・タイムアウトを記録する。
+- 試行記録は ISSUE 番号がキーで、1 ISSUE につき 1 回だけ起動する。複数のラベルが付いていても、routes の先頭に近い route だけが起動する。
+- `max_issues_per_cycle` は起動を試みた件数で数える。未認可や試行済みの ISSUE は数えない。
+- GitHub は読み取りだけを行う（`gh issue list`、`gh api` の events と collaborators）。コメントやラベルの書き込みはしない。未対応ラベルへの返信もない。ラベルの意味は route の先のアクションが決める。
+- 1 つの設定は 1 つのリポジトリを監視する。複数のリポジトリは設定ファイルを分け、timer のジョブを増やす。試行記録の DB（`state_db_path`）もリポジトリごとに分ける。ISSUE 番号だけをキーにしているため、同じ DB を複数のリポジトリで共有すると衝突する。
+- 相対パス（`state_db_path`・`log_dir`・route の `cwd`）は設定ファイルのディレクトリ基準。
+- ログは `log_dir/issue-<番号>-<UTC 時刻>.log` に標準出力と標準エラーを保存する。試行記録の確認と再試行の許可は `automation issue attempts show|reset --config <yaml> <番号>` で行う。
+
+### ISSUE トリガーのタイムアウトの関係
+
+次の順に長くする。
+
+1. route の `timeout_seconds` は、起動先のアクションの全体のタイムアウトより長くする。超えると結果が記録されないまま打ち切られる。`timeout_seconds` は route ごとに必須。
+2. timer ジョブの `timeout_seconds` は、最も長い route の `timeout_seconds` × `max_issues_per_cycle` より長くし、gh の呼び出し（1 回最大 35 秒）の分の余裕も足す。timer 側が先に打ち切ると、route のコマンドは別のプロセスグループで動いているため、後始末と試行結果の記録が途中で止まる。
+
+### ISSUE トリガーのファイル分担
+
+| ファイル       | 責務                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------- |
+| `config.py`    | `Route`（`CommandSpec` を継承し、`label` と必須の `timeout_seconds`）・`GithubIssueConfig`・読み込み |
+| `github.py`    | `gh` 呼び出し（読み取りだけ）。共通の `_run_gh` と `GitHubError`                                     |
+| `authorize.py` | ラベル付与者の認可                                                                                   |
+| `attempts.py`  | SQLite の試行記録（スキーマは旧 issue-agent と同じ。既存の `state.db` を引き継げる）                 |
+| `poll.py`      | 1 周期の検知 → 認可 → 試行記録 → runner での起動 → 結果の記録                                        |
+| `cli.py`       | `poll`・`attempts` の `show`・`reset`                                                                |
 
 ## 新しいトリガーを追加する
 

@@ -1,5 +1,8 @@
 config/timer.yaml
 config/timer.yml
+config/github-issue.yaml
+config/github-issue.yml
+data/
 
 __pycache__/
 *.pyc[od]

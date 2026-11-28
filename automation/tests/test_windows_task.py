@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ai_schedule.config import Job, JobSchedule
-from ai_schedule.windows_task import (
+from automation.config import Job, JobSchedule
+from automation.windows_task import (
     build_run_command,
     create_or_update_task,
     delete_task,
@@ -137,7 +137,7 @@ def test_command_task_registers_absolute_entry_and_config_path(
             "/TN",
             "\\AI-Schedule\\日本語 ジョブ",
             "/TR",
-            f'"{executable}" -I -m ai_schedule.cli run -- "{config.resolve()}" "日本語 ジョブ"',
+            f'"{executable}" -I -m automation.cli run -- "{config.resolve()}" "日本語 ジョブ"',
             *expected,
             "/F",
         ]

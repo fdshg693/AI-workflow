@@ -4,14 +4,14 @@ version = "0.1.0"
 description = "GitHub ISSUEのラベルを検知し、Docker 内で Claude Code を起動する自動対応エージェント"
 requires-python = ">=3.11"
 dependencies = [
-    "ai-schedule",
+    "automation",
     "pydantic>=2",
     "claude-docker",
     "python-dotenv",
 ]
 
 [tool.uv.sources]
-ai-schedule = { path = "../ai-schedule", editable = true }
+automation = { path = "../../automation", editable = true }
 claude-docker = { path = "../../claude-docker", editable = true }
 
 [build-system]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ai_schedule.runner import TriggerArgument, resolve_argv, run_command
+from automation.runner import TriggerArgument, resolve_argv, run_command
 
 
 def test_resolve_argv_replaces_only_explicit_references() -> None:
@@ -84,7 +84,7 @@ def test_launch_agent_sigterm_kills_child_and_grandchild(tmp_path: Path) -> None
         "import subprocess, sys; subprocess.run([sys.executable, '-c', *sys.argv[1:]], check=True)"
     )
     runner = (
-        "import sys; from ai_schedule.runner import run_command; "
+        "import sys; from automation.runner import run_command; "
         "result = run_command([sys.executable, '-c', *sys.argv[1:]], handle_sigterm=True); "
         "assert not result.timed_out and result.launch_error is None; "
         "sys.exit(128 - result.returncode)"

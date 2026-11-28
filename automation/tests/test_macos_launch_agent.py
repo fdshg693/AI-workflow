@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from ai_schedule import macos_launch_agent as macos
-from ai_schedule.config import Job, JobSchedule
+from automation import macos_launch_agent as macos
+from automation.config import Job, JobSchedule
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="launchctl adapter uses POSIX files")
 
@@ -119,7 +119,7 @@ def test_build_plist(adapter, monkeypatch, tmp_path, schedule, key, value):
         str(executable),
         "-I",
         "-m",
-        "ai_schedule.cli",
+        "automation.cli",
         "run",
         "--launch-agent",
         "--",

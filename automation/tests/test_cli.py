@@ -12,9 +12,9 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from ai_schedule import cli
-from ai_schedule.macos_launch_agent import LaunchAgentError, LaunchAgents, agent_label, build_plist
-from ai_schedule.runner import RunResult
+from automation import cli
+from automation.macos_launch_agent import LaunchAgentError, LaunchAgents, agent_label, build_plist
+from automation.runner import RunResult
 
 runner = CliRunner()
 
@@ -180,7 +180,7 @@ def test_windows_sync_preserves_actions_and_failure_codes(tmp_path, monkeypatch,
         assert calls[1][5].startswith("powershell")
         assert '-File legacy.ps1 -Name "old value"' in calls[1][5]
         assert calls[2][1:5] == ["/Create", "/TN", r"\AI-Schedule\new", "/TR"]
-        assert "ai_schedule.cli run --" in calls[2][5]
+        assert "automation.cli run --" in calls[2][5]
         assert "作成: new" in result.stdout
 
 

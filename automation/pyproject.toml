@@ -1,7 +1,7 @@
 [project]
-name = "ai-schedule"
+name = "automation"
 version = "0.1.0"
-description = "設定ファイル(YAML)をもとに、登録済みPowerShellスクリプトの定期実行をWindowsタスクスケジューラへ同期するCLI"
+description = "トリガー（時刻など）を契機に、設定したコマンドを共通ランナーで実行する自動実行基盤"
 requires-python = ">=3.11"
 dependencies = [
     "typer>=0.12",
@@ -10,11 +10,11 @@ dependencies = [
 ]
 
 [project.scripts]
-ai-schedule = "ai_schedule.cli:main"
+automation = "automation.cli:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["ai_schedule*"]
+include = ["automation*"]

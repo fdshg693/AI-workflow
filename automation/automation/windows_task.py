@@ -24,7 +24,7 @@ def build_run_command(job: Job, config: Path | None = None) -> str:
     if config is None:
         raise ValueError("command ジョブの登録には設定ファイルのパスが必要です")
     executable = str(Path(sys.executable).absolute())
-    args = ["-I", "-m", "ai_schedule.cli", "run", "--", str(config.resolve()), job.name]
+    args = ["-I", "-m", "automation.cli", "run", "--", str(config.resolve()), job.name]
     return subprocess.list2cmdline([executable, *args])
 
 

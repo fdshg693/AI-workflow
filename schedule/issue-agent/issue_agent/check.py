@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ai_schedule.runner import RunResult, run_command
+from automation.runner import RunResult, run_command
 
 from . import github_ops
 from .attempt_store import ISSUE_AGENT_ROOT, AttemptStore, resolve_db_path

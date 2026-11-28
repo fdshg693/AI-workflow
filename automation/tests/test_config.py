@@ -6,7 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from ai_schedule.config import load_config
+from automation.config import load_config
 
 
 def write(path: Path, text: str) -> Path:

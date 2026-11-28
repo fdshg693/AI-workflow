@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Self
 
-from ai_schedule.runner import CommandArgument, resolve_argv
+from automation.runner import CommandArgument, resolve_argv
 from claude_docker.config import AgentLimits, Catalog, StrictModel
 from pydantic import Field, model_validator
 

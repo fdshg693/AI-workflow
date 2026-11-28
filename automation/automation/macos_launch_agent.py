@@ -22,7 +22,7 @@ from .config import Job
 
 LABEL_PREFIX = "com.fdshg693.ai-schedule."
 LAUNCH_AGENT_OPTION = "--launch-agent"
-_RUN_ARGS = ("-I", "-m", "ai_schedule.cli", "run", LAUNCH_AGENT_OPTION, "--")
+_RUN_ARGS = ("-I", "-m", "automation.cli", "run", LAUNCH_AGENT_OPTION, "--")
 _WEEKDAYS = {day: i for i, day in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"))}
 _MAX_INTERVAL_SECONDS = 2**32 - 1  # launchd の StartInterval は uint32_t。
 _LAUNCHCTL_TIMEOUT = 10.0

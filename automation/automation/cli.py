@@ -16,7 +16,7 @@ from .runner import resolve_argv, run_command
 from .windows_task import create_or_update_task, delete_task, list_registered_names
 
 app = typer.Typer(
-    name="ai-schedule",
+    name="automation",
     help="設定YAMLのジョブを実行し、WindowsタスクスケジューラまたはmacOS LaunchAgentへ同期するCLI",
     no_args_is_help=True,
     add_completion=False,

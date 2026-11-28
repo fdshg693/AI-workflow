@@ -1,4 +1,4 @@
-"""スケジュール設定YAMLの読み込みとバリデーション。"""
+"""時刻トリガーの設定 YAML の読み込みとバリデーション。"""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .runner import CommandArgument, CommandSpec
+from ...runner import CommandSpec
 
 VALID_DAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-SCHEDULE_TRIGGER_FIELDS = ("job_name", "started_at")
+TRIGGER_FIELDS = ("job_name", "started_at")
+"""時刻トリガーが ``{trigger: …}`` で公開する値。"""
 
 
-class JobSchedule(BaseModel):
+class Schedule(BaseModel):
     """1ジョブ分の実行周期。``type`` によって必須フィールドが変わる。"""
 
     model_config = ConfigDict(extra="forbid")
@@ -27,7 +28,7 @@ class JobSchedule(BaseModel):
     minutes: int | None = None
 
     @model_validator(mode="after")
-    def _check_fields(self) -> JobSchedule:
+    def _check_fields(self) -> Schedule:
         if self.type == "daily":
             self._require_time()
             self._forbid("days", "minutes")
@@ -55,64 +56,32 @@ class JobSchedule(BaseModel):
                 raise ValueError(f"schedule.type={self.type} では {field} は指定できません")
 
 
-class Job(BaseModel):
-    """1件のスケジュールジョブ定義。"""
-
-    model_config = ConfigDict(extra="forbid")
+class TimerJob(CommandSpec):
+    """1 件の時刻ジョブ。実行するコマンドは ``CommandSpec`` の ``command``・``cwd``・``timeout_seconds``。"""
 
     name: str
     enabled: bool = True
-    script: Path | None = None
-    args: list[str] = Field(default_factory=list)
-    command: list[CommandArgument] | None = None
-    cwd: Path | None = None
-    timeout_seconds: float | None = Field(default=None, strict=True, gt=0, allow_inf_nan=False)
-    schedule: JobSchedule
+    schedule: Schedule
 
     @model_validator(mode="after")
-    def _check_job(self) -> Job:
+    def _check_job(self) -> TimerJob:
         if not self.name.strip() or "\\" in self.name or "/" in self.name:
             raise ValueError(
                 f"name は空文字・パス区切り文字を含めない値にしてください: {self.name!r}"
             )
-        if (self.script is None) == (self.command is None):
-            raise ValueError("script または command のどちらか一方を指定してください")
-        if self.command is not None:
-            if self.model_fields_set & {"script", "args"}:
-                raise ValueError("command と script / args は併用できません")
-            self.command_spec().check_triggers(SCHEDULE_TRIGGER_FIELDS)
-        elif self.model_fields_set & {"command", "cwd", "timeout_seconds"}:
-            raise ValueError("command / cwd / timeout_seconds は新形式専用です")
+        self.check_triggers(TRIGGER_FIELDS)
         return self
 
-    def command_spec(self) -> CommandSpec:
-        if self.command is None:
-            raise ValueError("command 形式のジョブではありません")
-        return CommandSpec(command=self.command, cwd=self.cwd, timeout_seconds=self.timeout_seconds)
 
-    def powershell_argv(self) -> list[str]:
-        if self.script is None:
-            raise ValueError("PowerShell ジョブには script が必要です")
-        return [
-            "powershell.exe",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(self.script),
-            *self.args,
-        ]
-
-
-class ScheduleConfig(BaseModel):
-    """設定YAML全体(ジョブのリスト)。"""
+class TimerConfig(BaseModel):
+    """設定 YAML 全体（ジョブのリスト）。"""
 
     model_config = ConfigDict(extra="forbid")
 
-    jobs: list[Job] = Field(default_factory=list)
+    jobs: list[TimerJob] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _check_unique_names(self) -> ScheduleConfig:
+    def _check_unique_names(self) -> TimerConfig:
         names = [job.name for job in self.jobs]
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
@@ -120,8 +89,8 @@ class ScheduleConfig(BaseModel):
         return self
 
 
-def load_config(path: Path) -> ScheduleConfig:
+def load_config(path: Path) -> TimerConfig:
     if not path.exists():
         raise FileNotFoundError(f"設定ファイルが見つかりません: {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return ScheduleConfig.model_validate({} if data is None else data)
+    return TimerConfig.model_validate({} if data is None else data)

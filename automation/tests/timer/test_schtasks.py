@@ -8,36 +8,32 @@ from pathlib import Path
 import pytest
 import yaml
 
-from automation.config import Job, JobSchedule
-from automation.windows_task import (
+from automation.triggers.timer.backends import Change, Registered
+from automation.triggers.timer.backends.schtasks import (
+    ScheduledTasks,
     build_run_command,
     create_or_update_task,
     delete_task,
     list_registered_names,
     task_path,
 )
+from automation.triggers.timer.config import Schedule, TimerJob
+
+CONFIG = Path("C:/config/timer.yaml")
 
 
-def make_job(**overrides) -> Job:
+def make_job(**overrides) -> TimerJob:
     defaults = dict(
         name="my-job",
-        script=Path("C:/scripts/foo.ps1"),
-        schedule=JobSchedule(type="daily", time="09:00"),
+        command=["child.exe"],
+        schedule=Schedule(type="daily", time="09:00"),
     )
     defaults.update(overrides)
-    return Job(**defaults)
+    return TimerJob(**defaults)
 
 
-def test_task_path_uses_ai_schedule_folder() -> None:
-    assert task_path("my-job") == "\\AI-Schedule\\my-job"
-
-
-def test_build_run_command_wraps_script_in_powershell() -> None:
-    job = make_job(args=["-Foo", "bar with space"])
-    command = build_run_command(job)
-    assert command.startswith("powershell.exe -NoProfile -ExecutionPolicy Bypass -File")
-    assert "foo.ps1" in command
-    assert '"bar with space"' in command
+def test_task_path_uses_automation_folder() -> None:
+    assert task_path("my-job") == "\\Automation\\my-job"
 
 
 class FakeCompletedProcess:
@@ -57,11 +53,11 @@ def test_create_or_update_task_builds_schtasks_create_command(
         return FakeCompletedProcess(returncode=0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    create_or_update_task(make_job())
+    create_or_update_task(make_job(), CONFIG)
 
     cmd = captured["cmd"]
     assert cmd[:2] == ["schtasks", "/Create"]
-    assert "/TN" in cmd and "\\AI-Schedule\\my-job" in cmd
+    assert "/TN" in cmd and "\\Automation\\my-job" in cmd
     assert "/F" in cmd
     assert "/SC" in cmd and "DAILY" in cmd
 
@@ -71,7 +67,7 @@ def test_create_or_update_task_raises_on_failure(monkeypatch: pytest.MonkeyPatch
         subprocess, "run", lambda cmd, **kw: FakeCompletedProcess(returncode=1, stderr="boom")
     )
     with pytest.raises(RuntimeError, match="boom"):
-        create_or_update_task(make_job())
+        create_or_update_task(make_job(), CONFIG)
 
 
 def test_delete_task_raises_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -84,9 +80,9 @@ def test_delete_task_raises_on_failure(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_list_registered_names_filters_by_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
     csv_output = (
-        '"\\AI-Schedule\\job-a","2026-07-27 09:00:00","Ready"\r\n'
-        '"\\Other-Folder\\job-b","N/A","Ready"\r\n'
-        '"\\AI-Schedule\\job-c","N/A","Disabled"\r\n'
+        '"\\Automation\\job-a","2026-07-27 09:00:00","Ready"\r\n'
+        '"\\AI-Schedule\\job-b","N/A","Ready"\r\n'
+        '"\\Automation\\job-c","N/A","Disabled"\r\n'
     )
     monkeypatch.setattr(
         subprocess, "run", lambda cmd, **kw: FakeCompletedProcess(returncode=0, stdout=csv_output)
@@ -105,22 +101,22 @@ def test_list_registered_names_raises_on_failure(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.parametrize(
     ("schedule", "expected"),
     [
-        (JobSchedule(type="daily", time="08:20"), ["/SC", "DAILY", "/ST", "08:20"]),
+        (Schedule(type="daily", time="08:20"), ["/SC", "DAILY", "/ST", "08:20"]),
         (
-            JobSchedule(type="weekly", days=["mon", "fri"], time="18:45"),
+            Schedule(type="weekly", days=["mon", "fri"], time="18:45"),
             ["/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "18:45"],
         ),
-        (JobSchedule(type="interval", minutes=15), ["/SC", "MINUTE", "/MO", "15"]),
+        (Schedule(type="interval", minutes=15), ["/SC", "MINUTE", "/MO", "15"]),
     ],
 )
 def test_command_task_registers_absolute_entry_and_config_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schedule: JobSchedule, expected: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schedule: Schedule, expected: list[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
     config = Path("設定 フォルダ/jobs.yaml")
     executable = tmp_path / "仮想 環境" / "python.exe"
     monkeypatch.setattr(sys, "executable", str(executable))
-    job = Job(name="日本語 ジョブ", command=["child.exe", 'arg "引用符"'], schedule=schedule)
+    job = TimerJob(name="日本語 ジョブ", command=["child.exe", 'arg "引用符"'], schedule=schedule)
     calls = []
 
     def fake_run(cmd, **kwargs):
@@ -135,9 +131,9 @@ def test_command_task_registers_absolute_entry_and_config_path(
             "schtasks",
             "/Create",
             "/TN",
-            "\\AI-Schedule\\日本語 ジョブ",
+            "\\Automation\\日本語 ジョブ",
             "/TR",
-            f'"{executable}" -I -m automation.cli run -- "{config.resolve()}" "日本語 ジョブ"',
+            f'"{executable}" -I -m automation.cli timer run -- "{config.resolve()}" "日本語 ジョブ"',
             *expected,
             "/F",
         ]
@@ -148,10 +144,10 @@ def test_command_task_registers_absolute_entry_and_config_path(
 def test_registered_action_starts_cli_with_windows_quoting(tmp_path: Path) -> None:
     name = "日本語 ジョブ"
     config = tmp_path / "設定 ファイル.yaml"
-    job = Job(
+    job = TimerJob(
         name=name,
         command=[sys.executable, "-c", "import sys; print(repr(sys.argv[1]))", 'arg "引用符"'],
-        schedule=JobSchedule(type="daily", time="08:20"),
+        schedule=Schedule(type="daily", time="08:20"),
     )
     config.write_text(
         yaml.safe_dump({"jobs": [job.model_dump(mode="json", exclude_unset=True)]}),
@@ -165,3 +161,19 @@ def test_registered_action_starts_cli_with_windows_quoting(tmp_path: Path) -> No
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
     assert result.stdout.decode().strip() == repr('arg "引用符"')
+
+
+def test_backend_reports_tasks_without_definitions_and_applies_changes(monkeypatch) -> None:
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return FakeCompletedProcess(stdout='"\\Automation\\job","N/A","Ready"\r\n')
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    backend = ScheduledTasks()
+    assert backend.registrations() == {"job": Registered("registered")}
+    definition = backend.definition(make_job(), CONFIG)
+    backend.apply(Change("update", "my-job"), definition, Registered("registered"))
+    backend.apply(Change("delete", "job"), None, Registered("registered"))
+    assert calls[1:] == [definition, ["schtasks", "/Delete", "/TN", "\\Automation\\job", "/F"]]

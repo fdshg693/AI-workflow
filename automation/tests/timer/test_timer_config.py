@@ -6,7 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from automation.config import load_config
+from automation.triggers.timer.config import load_config
 
 
 def write(path: Path, text: str) -> Path:
@@ -31,8 +31,7 @@ def test_load_config_parses_daily_job(tmp_path: Path) -> None:
             """
             jobs:
               - name: my-job
-                script: C:\\scripts\\foo.ps1
-                args: ["-Foo", "bar"]
+                command: [python, -c, pass]
                 schedule:
                   type: daily
                   time: "09:00"
@@ -43,7 +42,7 @@ def test_load_config_parses_daily_job(tmp_path: Path) -> None:
     job = config.jobs[0]
     assert job.name == "my-job"
     assert job.enabled is True
-    assert job.args == ["-Foo", "bar"]
+    assert job.command == ["python", "-c", "pass"]
     assert job.schedule.type == "daily"
     assert job.schedule.time == "09:00"
 
@@ -55,7 +54,7 @@ def test_load_config_parses_weekly_job(tmp_path: Path) -> None:
             """
             jobs:
               - name: my-job
-                script: C:\\scripts\\foo.ps1
+                command: [python]
                 schedule:
                   type: weekly
                   time: "22:30"
@@ -73,7 +72,7 @@ def test_load_config_parses_interval_job(tmp_path: Path) -> None:
             """
             jobs:
               - name: my-job
-                script: C:\\scripts\\foo.ps1
+                command: [python]
                 schedule:
                   type: interval
                   minutes: 15
@@ -97,7 +96,7 @@ INVALID_SCHEDULES = [
 
 @pytest.mark.parametrize("schedule", INVALID_SCHEDULES)
 def test_load_config_rejects_invalid_schedule(tmp_path: Path, schedule: dict) -> None:
-    data = {"jobs": [{"name": "my-job", "script": "C:\\scripts\\foo.ps1", "schedule": schedule}]}
+    data = {"jobs": [{"name": "my-job", "command": ["python"], "schedule": schedule}]}
     path = write(tmp_path / "jobs.yaml", yaml.safe_dump(data))
     with pytest.raises(ValidationError):
         load_config(path)
@@ -111,7 +110,7 @@ def test_load_config_rejects_name_with_path_separator(tmp_path: Path) -> None:
                 """
                 jobs:
                   - name: bad/name
-                    script: C:\\scripts\\foo.ps1
+                    command: [python]
                     schedule:
                       type: daily
                       time: "09:00"
@@ -128,12 +127,12 @@ def test_load_config_rejects_duplicate_names(tmp_path: Path) -> None:
                 """
                 jobs:
                   - name: dup
-                    script: C:\\scripts\\a.ps1
+                    command: [python]
                     schedule:
                       type: daily
                       time: "09:00"
                   - name: dup
-                    script: C:\\scripts\\b.ps1
+                    command: [python]
                     schedule:
                       type: interval
                       minutes: 5
@@ -143,9 +142,9 @@ def test_load_config_rejects_duplicate_names(tmp_path: Path) -> None:
 
 
 def test_load_config_parses_example() -> None:
-    config = load_config(Path(__file__).resolve().parents[1] / "config/jobs.example.yaml")
-    assert any(job.script is not None for job in config.jobs)
-    assert any(job.command is not None for job in config.jobs)
+    config = load_config(Path(__file__).resolve().parents[2] / "config/timer.example.yaml")
+    assert config.jobs
+    assert not any(job.enabled for job in config.jobs)
 
 
 @pytest.mark.parametrize(
@@ -159,9 +158,9 @@ def test_load_config_parses_example() -> None:
         {"command": ["python", "with\x00nul"]},
         {"command": ["python"], "args": []},
         {"command": ["python"], "script": "legacy.ps1"},
+        {"script": "legacy.ps1"},
         {"command": ["python"], "timeout_seconds": 0},
         {"command": ["python"], "timeout_seconds": float("inf")},
-        {"script": "legacy.ps1", "cwd": "."},
         {},
     ],
 )

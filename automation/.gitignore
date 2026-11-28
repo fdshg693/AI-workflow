@@ -1,5 +1,5 @@
-config/jobs.yaml
-config/jobs.yml
+config/timer.yaml
+config/timer.yml
 
 __pycache__/
 *.pyc[od]

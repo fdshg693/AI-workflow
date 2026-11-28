@@ -13,8 +13,18 @@ import yaml
 from typer.testing import CliRunner
 
 from automation import cli
-from automation.macos_launch_agent import LaunchAgentError, LaunchAgents, agent_label, build_plist
 from automation.runner import RunResult
+from automation.triggers.timer import cli as timer_cli
+from automation.triggers.timer import fire as fire_module
+from automation.triggers.timer import sync as sync_module
+from automation.triggers.timer.backends import launchd, schtasks
+from automation.triggers.timer.backends.launchd import (
+    LaunchAgentError,
+    LaunchAgents,
+    agent_label,
+    build_plist,
+)
+from automation.triggers.timer.config import load_config
 
 runner = CliRunner()
 
@@ -30,16 +40,6 @@ def make_job(name: str, **overrides) -> dict:
         "command": [sys.executable, "-c", "print('configured')"],
         "schedule": {"type": "interval", "minutes": 10},
         **overrides,
-    }
-
-
-def make_legacy_job(name: str, *, enabled: bool = True) -> dict:
-    return {
-        "name": name,
-        "enabled": enabled,
-        "script": "legacy.ps1",
-        "args": ["-Name", "old value"],
-        "schedule": {"type": "interval", "minutes": 10},
     }
 
 
@@ -69,7 +69,7 @@ def test_run_reads_current_config_and_passes_literal_argv_and_working_directory(
     )
     write_config(config, [edited])
     before = datetime.now(timezone.utc)
-    result = runner.invoke(cli.app, ["run", "--", str(config), name])
+    result = runner.invoke(cli.app, ["timer", "run", "--", str(config), name])
     after = datetime.now(timezone.utc)
     assert result.exit_code == 0, result.output
     actual_cwd, empty, literal, job_name, started_at = json.loads(result.stdout)
@@ -86,7 +86,7 @@ def test_run_propagates_exit_and_defaults_cwd_to_config_directory(tmp_path: Path
         command=[sys.executable, "-c", "import os, sys; print(ascii(os.getcwd())); sys.exit(8)"],
     )
     path = write_config(tmp_path / "jobs.yaml", [job])
-    result = runner.invoke(cli.app, ["run", str(path), "test"])
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "test"])
     assert result.exit_code == 8
     assert result.stdout.strip() == ascii(str(tmp_path.resolve()))
 
@@ -96,16 +96,16 @@ def test_run_skips_deleted_or_disabled_job(tmp_path, monkeypatch, jobs) -> None:
     def unexpected_run(*args, **kwargs):
         pytest.fail("無効または削除済みのジョブが起動しました")
 
-    monkeypatch.setattr(cli, "run_command", unexpected_run)
+    monkeypatch.setattr(fire_module, "run_command", unexpected_run)
     path = write_config(tmp_path / "jobs.yaml", jobs)
-    result = runner.invoke(cli.app, ["run", str(path), "test"])
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "test"])
     assert result.exit_code == 0
     assert "スキップ" in result.stdout
 
 
 def test_run_rejects_invalid_config_even_when_job_is_missing(tmp_path: Path) -> None:
     path = write_config(tmp_path / "jobs.yaml", [make_job("other", command=[123])])
-    result = runner.invoke(cli.app, ["run", str(path), "test"])
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "test"])
     assert result.exit_code == 1
     assert str(path) in result.stderr
 
@@ -123,43 +123,45 @@ def test_run_reports_execution_failure(tmp_path: Path, failure: str, exit_code: 
         )
         message = "タイムアウト"
     path = write_config(tmp_path / "jobs.yaml", [job])
-    result = runner.invoke(cli.app, ["run", str(path), "test"])
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "test"])
     assert result.exit_code == exit_code
     assert message in result.stderr
 
 
 def test_sync_dry_run_and_list_preserve_task_lifecycle(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(cli, "system", lambda: "Windows")
+    monkeypatch.setattr(sync_module, "system", lambda: "Windows")
     jobs = [make_job("new"), make_job("old", enabled=False)]
     path = write_config(tmp_path / "jobs.yaml", jobs)
-    monkeypatch.setattr(cli, "list_registered_names", lambda: ["old", "orphan"])
+    monkeypatch.setattr(schtasks, "list_registered_names", lambda: ["old", "orphan"])
     changes = []
-    monkeypatch.setattr(
-        cli, "create_or_update_task", lambda job, config: changes.append((job.name, config))
-    )
-    monkeypatch.setattr(cli, "delete_task", changes.append)
+    monkeypatch.setattr(schtasks, "_run_create", lambda args, name: changes.append((name, args)))
+    monkeypatch.setattr(schtasks, "delete_task", changes.append)
 
-    dry_run = runner.invoke(cli.app, ["sync", str(path), "--dry-run"])
+    dry_run = runner.invoke(cli.app, ["timer", "sync", str(path), "--dry-run"])
     assert dry_run.exit_code == 0
     assert "[dry-run] 作成: new" in dry_run.stdout
     assert "[dry-run] 削除: old" in dry_run.stdout
     assert "[dry-run] 削除: orphan" in dry_run.stdout
     assert changes == []
 
-    listed = runner.invoke(cli.app, ["list", str(path)])
+    listed = runner.invoke(cli.app, ["timer", "list", str(path)])
     assert listed.exit_code == 0
     assert "old: 無効 / 登録済み" in listed.stdout
     assert "orphan: 設定なし / 登録済み" in listed.stdout
 
-    sync = runner.invoke(cli.app, ["sync", str(path)])
+    sync = runner.invoke(cli.app, ["timer", "sync", str(path)])
     assert sync.exit_code == 0
-    assert changes == [("new", path.resolve()), "old", "orphan"]
+    assert changes == [
+        ("new", schtasks.create_args(load_config(path).jobs[0], path.resolve())),
+        "old",
+        "orphan",
+    ]
 
 
 @pytest.mark.parametrize("failed_action", ["/Query", "/Create"])
 def test_windows_sync_preserves_actions_and_failure_codes(tmp_path, monkeypatch, failed_action):
-    monkeypatch.setattr(cli, "system", lambda: "Windows")
-    path = write_config(tmp_path / "jobs.yaml", [make_legacy_job("old"), make_job("new")])
+    monkeypatch.setattr(sync_module, "system", lambda: "Windows")
+    path = write_config(tmp_path / "jobs.yaml", [make_job("old"), make_job("new")])
     calls = []
 
     def schtasks(args, **kwargs):
@@ -168,7 +170,7 @@ def test_windows_sync_preserves_actions_and_failure_codes(tmp_path, monkeypatch,
         return subprocess.CompletedProcess(args, int(failed), "", "task error" if failed else "")
 
     monkeypatch.setattr(subprocess, "run", schtasks)
-    result = runner.invoke(cli.app, ["sync", str(path)])
+    result = runner.invoke(cli.app, ["timer", "sync", str(path)])
     assert "task error" in result.stderr
     assert calls[0] == ["schtasks", "/Query", "/FO", "CSV", "/NH"]
     if failed_action == "/Query":
@@ -176,29 +178,28 @@ def test_windows_sync_preserves_actions_and_failure_codes(tmp_path, monkeypatch,
         assert len(calls) == 1
     else:
         assert result.exit_code == 0
-        assert calls[1][1:5] == ["/Create", "/TN", r"\AI-Schedule\old", "/TR"]
-        assert calls[1][5].startswith("powershell")
-        assert '-File legacy.ps1 -Name "old value"' in calls[1][5]
-        assert calls[2][1:5] == ["/Create", "/TN", r"\AI-Schedule\new", "/TR"]
-        assert "automation.cli run --" in calls[2][5]
+        assert calls[1][1:5] == ["/Create", "/TN", r"\Automation\old", "/TR"]
+        assert calls[2][1:5] == ["/Create", "/TN", r"\Automation\new", "/TR"]
+        assert "automation.cli timer run --" in calls[2][5]
+        assert "エラー (old)" in result.stderr
         assert "作成: new" in result.stdout
 
 
 @pytest.fixture
 def macos_cli(monkeypatch):
-    monkeypatch.setattr(cli, "system", lambda: "Darwin")
+    monkeypatch.setattr(sync_module, "system", lambda: "Darwin")
 
     def unexpected_windows_query():
         pytest.fail("macOS で Windows タスクを照会しました")
 
-    monkeypatch.setattr(cli, "list_registered_names", unexpected_windows_query)
+    monkeypatch.setattr(schtasks, "list_registered_names", unexpected_windows_query)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="the LaunchAgent adapter uses POSIX files")
 def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     home = tmp_path / "home"
     agents = LaunchAgents(home)
-    monkeypatch.setattr(cli, "LaunchAgents", lambda: agents)
+    monkeypatch.setattr(launchd, "LaunchAgents", lambda: agents)
     loaded = {}
     calls = []
 
@@ -226,7 +227,7 @@ def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     path = write_config(tmp_path / "jobs.yaml", [make_job("old"), make_job("orphan")])
 
     def invoke(command, *options):
-        result = runner.invoke(cli.app, [command, str(path), *options])
+        result = runner.invoke(cli.app, ["timer", command, str(path), *options])
         assert result.exit_code == 0, result.output
         return result.stdout
 
@@ -258,7 +259,7 @@ def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     assert invoke("sync").strip() == "変更はありません"
     assert set(calls) == {"print"}
 
-    write_config(path, [make_legacy_job("old", enabled=False), make_job("new")])
+    write_config(path, [make_job("old", enabled=False), make_job("new")])
     listed = invoke("list")
     assert "old: 無効 / ロード済み" in listed
     assert "new: 有効 / 未登録" in listed
@@ -281,38 +282,6 @@ def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     assert invoke("sync", "--dry-run").strip() == "変更はありません"
 
 
-def test_macos_cli_requires_migration_only_for_enabled_legacy_jobs(
-    tmp_path, monkeypatch, macos_cli
-):
-    path = write_config(
-        tmp_path / "jobs.yaml",
-        [
-            make_job("modern"),
-            make_legacy_job("one"),
-            make_legacy_job("two"),
-            make_legacy_job("off", enabled=False),
-        ],
-    )
-
-    def unexpected_sync():
-        pytest.fail("旧形式の検証前に LaunchAgent の操作を開始しました")
-
-    monkeypatch.setattr(cli, "LaunchAgents", unexpected_sync)
-    for options in ([], ["--dry-run"]):
-        result = runner.invoke(cli.app, ["sync", str(path), *options])
-        assert result.exit_code == 1
-        assert all(part in result.stderr for part in ("'one'", "'two'", "command", "pwsh", "-File"))
-        assert "'off'" not in result.stderr
-
-    agents = LaunchAgents(tmp_path / "home")
-    monkeypatch.setattr(cli, "LaunchAgents", lambda: agents)
-    monkeypatch.setattr(agents, "registrations", lambda: {})
-    result = runner.invoke(cli.app, ["list", str(path)])
-    assert result.exit_code == 0
-    assert result.stdout.count("command への移行が必要") == 2
-    assert "off: 無効 / 未登録 / schedule=interval\n" in result.stdout
-
-
 @pytest.mark.parametrize(
     ("command", "detail"),
     [
@@ -329,9 +298,12 @@ def test_macos_cli_reports_adapter_failures(tmp_path, monkeypatch, macos_cli, co
     def fail(*args, **kwargs):
         raise LaunchAgentError(detail)
 
-    monkeypatch.setattr(cli, "LaunchAgents", lambda: agents)
-    monkeypatch.setattr(agents, "sync" if command == "sync" else "registrations", fail)
-    result = runner.invoke(cli.app, [command, str(path)])
+    monkeypatch.setattr(launchd, "LaunchAgents", lambda: agents)
+    if command == "sync":
+        monkeypatch.setattr(timer_cli, "sync_jobs", fail)
+    else:
+        monkeypatch.setattr(agents, "registrations", fail)
+    result = runner.invoke(cli.app, ["timer", command, str(path)])
     assert result.exit_code == 1
     assert detail in result.stderr
     assert result.stdout == ""
@@ -339,9 +311,9 @@ def test_macos_cli_reports_adapter_failures(tmp_path, monkeypatch, macos_cli, co
 
 @pytest.mark.parametrize("command", ["sync", "list"])
 def test_unsupported_os_rejects_scheduler_commands(tmp_path, monkeypatch, command):
-    monkeypatch.setattr(cli, "system", lambda: "Linux")
+    monkeypatch.setattr(sync_module, "system", lambda: "Linux")
     path = write_config(tmp_path / "jobs.yaml", [])
-    result = runner.invoke(cli.app, [command, str(path)])
+    result = runner.invoke(cli.app, ["timer", command, str(path)])
     assert result.exit_code == 1
     assert "Windows と macOS" in result.stderr
     assert "Linux" in result.stderr
@@ -354,11 +326,11 @@ def test_unsupported_os_rejects_scheduler_commands(tmp_path, monkeypatch, comman
 def test_run_enables_sigterm_handling_only_for_launch_agent(
     tmp_path, monkeypatch, platform, use_plist, handle_sigterm
 ):
-    monkeypatch.setattr(cli, "system", lambda: platform)
+    monkeypatch.setattr(timer_cli, "system", lambda: platform)
     name = "-日本語 job"
     path = write_config(tmp_path / "jobs.yaml", [make_job(name, timeout_seconds=1)])
-    job = cli.load_config(path).jobs[0]
-    argv = ["run", "--", str(path), name]
+    job = load_config(path).jobs[0]
+    argv = ["timer", "run", "--", str(path), name]
     if use_plist:
         plist = plistlib.loads(build_plist(job, path, tmp_path / "logs"))
         argv = plist["ProgramArguments"][4:]
@@ -369,7 +341,7 @@ def test_run_enables_sigterm_handling_only_for_launch_agent(
         assert timeout_seconds == 1
         return RunResult(returncode=7 if handle_sigterm else 0)
 
-    monkeypatch.setattr(cli, "run_command", run_command)
+    monkeypatch.setattr(fire_module, "run_command", run_command)
     result = runner.invoke(cli.app, argv)
     assert result.exit_code == (7 if handle_sigterm else 0), result.output
-    assert "--launch-agent" not in runner.invoke(cli.app, ["run", "--help"]).stdout
+    assert "--launch-agent" not in runner.invoke(cli.app, ["timer", "run", "--help"]).stdout

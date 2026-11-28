@@ -1,90 +1,78 @@
-# ai-schedule — YAML で定期ジョブを同期する CLI
+# automation — トリガーを契機にコマンドを実行する基盤
 
-`ai-schedule sync` は YAML の有効ジョブを登録し、`enabled: false` にしたジョブや YAML から削除したジョブを登録解除する。同期には、その環境で管理する全ジョブを含む YAML を使う。インストール・起動・復旧のコマンドは [README](README.md) を参照する。
+トリガー（いつ・何を契機に起動するか）と、共通ランナー（設定したコマンドの解決と実行）を持つ。何を実行するかは、各トリガーの設定 YAML に共通の書式（`CommandSpec`）で書く。インストール・登録・復旧のコマンドは [README](README.md) を参照する。
 
-- Windows は `schtasks.exe` で `\AI-Schedule\<name>` 配下を管理する。旧 `script` / `args` 形式は PowerShell を直接登録し、`command` 形式は `ai-schedule run` を登録する。
-- macOS はログインユーザーの `gui/<uid>` に `command` 形式を登録する。永続 plist は `~/Library/LaunchAgents/com.fdshg693.ai-schedule.<hash>.plist`、出力は `~/Library/Logs/ai-schedule/` に保存する。ジョブ名に基づくラベル、plist の管理形式、ロード済みサービスの登録元を検証して操作対象を決める。旧形式の有効ジョブは同期前に `command` へ移行する。
-- 両 OS とも、`command` 形式は同期時の Python と YAML を絶対パスで参照する。移動後は再同期する。アンブレラでは `issue-agent` のパス依存として本パッケージが入る。
+## 責務と import の向き
 
-## 設定ファイル(`config/jobs.yaml`)のフォーマット
+| 場所                          | 責務                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `automation/runner/`          | `CommandSpec` の解決、シェルなしの同期実行、出力の中継・保存。結果の解釈は呼び出し側が扱う |
+| `automation/triggers/<name>/` | いつ・何を契機に、どのトリガー値でコマンドを起動するか                                     |
+| `automation/cli.py`           | トリガーごとの Typer を `automation <name> …` に束ねるだけ                                 |
 
-次は Windows 専用の旧形式で周期ごとの設定項目を示す。`command` 形式でも同じ `schedule` を使う。
+- `runner` は automation の他のモジュールを import しない。各トリガーは `runner` と自分自身だけを import し、トリガー同士は import しない。`tests/test_import_boundaries.py` が AST で検査する。
+- 実行内容（アクション）はトリガーから import せず、`command` の argv として起動する。
+
+### CommandSpec
+
+`command`・`cwd`・`timeout_seconds` を持つ。
+
+- `command` の先頭は固定の実行ファイル。後続の各要素は固定文字列か `{trigger: <名前>}`。参照は引数全体に置き換わる。トリガーが公開しない名前は設定の読み込み時にエラーになる。
+- `cwd` の既定は設定 YAML のあるディレクトリ。相対 `cwd` もそこを基準にする。実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準、ファイル名だけなら実行環境が検索する。
+- `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。
+
+## 時刻トリガー（`automation timer`）
+
+設定は `config/timer.yaml`（見本は [timer.example.yaml](config/timer.example.yaml)、実ファイルは gitignore 済み）。公開するトリガー値は `job_name`（ジョブ名）と `started_at`（`run` の起動時刻、UTC の ISO 8601）。
 
 ```yaml
 jobs:
-  - name: example-daily-job # ジョブ名（パス区切り文字不可、jobs 内で一意）
-    enabled: true # false にすると sync 実行時に OS のスケジューラーから登録解除される
-    script: C:\path\to\script.ps1 # 実行するPowerShellスクリプトの絶対パス
-    args: ["-Foo", "bar"] # スクリプトへの引数(省略可)
+  - name: example-daily-job # パス区切り文字不可、jobs 内で一意
+    enabled: true # false にすると次の sync で登録解除
+    command:
+      [
+        "/opt/homebrew/bin/python3",
+        "-c",
+        "print('daily')",
+        { trigger: job_name },
+      ]
+    cwd: "作業 フォルダ" # 省略可
+    timeout_seconds: 60 # 省略可
     schedule:
       type: daily # daily | weekly | interval
-      time: "09:00" # daily/weekly で必須(HH:MM, 24時間制)
-
-  - name: example-weekly-job
-    script: C:\path\to\weekly-script.ps1
-    schedule:
-      type: weekly
-      time: "22:30"
-      days: [MON, WED, FRI] # weekly で必須
-
-  - name: example-interval-job
-    script: C:\path\to\interval-script.ps1
-    schedule:
-      type: interval
-      minutes: 30 # interval で必須(N分ごとに実行)
+      time: "09:00" # daily / weekly で必須（HH:MM, 24時間制）
+      # days: [MON, WED, FRI]  # weekly で必須
+      # minutes: 30            # interval で必須
 ```
 
-`schedule.type` ごとの必須/禁止フィールドは `automation/config.py` の `JobSchedule` でバリデーションされる
-(例: `daily` に `minutes` を指定するとエラー)。
+`schedule.type` ごとの必須・禁止フィールドは `config.py` の `Schedule` が検証する。
 
-新形式は `script` / `args` を `command` に置き換える。配列の先頭は固定の実行ファイル。後続の各要素は固定文字列か、
-`{trigger: job_name}` または `{trigger: started_at}` で指定する。参照は引数全体に適用される。
-`started_at` は `run` の起動時刻（UTC の ISO 8601）として渡す。
-設定例は [jobs.example.yaml](config/jobs.example.yaml) を参照。
+- `sync` は有効なジョブを OS のスケジューラーへ登録し、無効にしたジョブや YAML から外したジョブを登録解除する。同期には、その環境で管理する全ジョブを含む YAML を使う。スケジューラーは同期時の Python と YAML を絶対パスで参照し、`python -I -m automation.cli timer run -- <YAML> <ジョブ名>` を起動する。移動後は再同期する。
+- `run` は起動のたびに YAML を読み直す。コマンド・引数・`cwd`・タイムアウトの編集は次回起動から反映され、時刻・周期・登録の変更は `sync` で反映する。終了コードは子プロセスの値、起動・設定エラーは 1、タイムアウトは 124、シグナル n による終了は 128+n、無効・削除済みジョブのスキップは 0。
+- Windows は `schtasks.exe` で `\Automation\<name>` 配下を管理する。登録内容を照会しないため、有効なジョブは同期のたびに `/F` で上書きする。1 件の失敗では止めずに残りを適用する。
+- macOS はログインユーザーの `gui/<uid>` に登録する。plist は `~/Library/LaunchAgents/com.fdshg693.automation.timer.<hash>.plist`、出力は `~/Library/Logs/automation/`。ジョブ名に基づくラベル、plist の管理形式、ロード済みサービスの登録元を検証して操作対象を決める。同期はロックファイルで直列化し、1 件の失敗で止める。途中で残った未ロードの plist は次の同期で修復する。
 
-- 新形式の作業ディレクトリは既定で YAML と同じディレクトリ。相対 `cwd` はそこを基準とする。
-  実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準。ファイル名だけを指定すると実行環境が検索する。
-- `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。
-  `run` は子プロセスの終了コードを返す。起動・設定エラーは 1、タイムアウトは 124、無効・削除済みジョブのスキップは 0。
-- 共通ランナー（`automation/runner/`）はトリガーにもアクションにも依存しない（`tests/runner/test_imports.py` で検査）。
-  `CommandSpec` は `command`・`cwd`・`timeout_seconds` を持ち、呼び出し側が公開するトリガー項目と設定ファイルの
-  ディレクトリから引数列と作業ディレクトリを解決する。`run_command` は解決済みの引数列をシェルなしで同期実行し、
-  標準出力と標準エラーをバイト列で返す。`relay` は出力を親へ中継し、`save_log` は 1 ファイルに保存する。
-  結果の解釈（成否・試行記録）は呼び出し側が扱う。
+### ファイルの分担
 
-### 新形式への切り替え
+| ファイル               | 責務                                                                        |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `config.py`            | `Schedule`・`TimerJob`（`CommandSpec` を継承）・`TimerConfig` の読み込み    |
+| `fire.py`              | 1 ジョブを探し、トリガー値を作って runner へ渡す。終了コードの変換          |
+| `sync.py`              | OS の振り分け、望ましい状態と登録の差分計算（作成・更新・修復・削除）、適用 |
+| `backends/__init__.py` | バックエンドの共通の型（`Change`・`Registered`・`Backend`）                 |
+| `backends/schtasks.py` | Windows のタスクの登録・照会・削除                                          |
+| `backends/launchd.py`  | macOS の plist 生成・検証と launchctl 操作                                  |
+| `cli.py`               | `sync`・`list`・`run` の引数処理と表示                                      |
 
-[README の移行手順](README.md#既存の-powershell-ジョブを移行する)に、旧タスクの停止、同名での登録、復旧の手順を記載する。
+OS のバックエンドは「今の登録一覧（`registrations`）」と「1 件の作成・更新・修復・削除（`apply`）」だけを持ち、差分は `sync.plan` が決める。
 
-新形式のコマンド・引数・作業ディレクトリ・タイムアウトの編集は次回起動から反映される。
-時刻・周期の変更やジョブの登録・削除は `sync` で反映する。新形式のジョブが登録に残っていても、
-対象ジョブが無効または削除済みなら次回起動時にスキップする。旧形式は PowerShell を直接登録するため、設定の変更は `sync` で反映する。
+## 新しいトリガーを追加する
 
-## ファイル構成
+1. `automation/triggers/<name>/` を作り、設定の読み込みで `CommandSpec.check_triggers(<公開するトリガー値>)` を呼ぶ。
+2. 起動時は `CommandSpec.resolve(<トリガー値>, <設定 YAML のディレクトリ>)` の結果を `run_command` へ渡す。
+3. Typer のアプリを `automation/cli.py` に `add_typer` で登録する。
+4. テストは `tests/<name>/` に置き、ファイル名に `test_<name>_` の接頭辞を付ける（アンブレラは `--import-mode=importlib`）。
 
-```
-workflow/automation/
-├── README.md                  # 概要(ローカル/クラウドでの定期実行方針)
-├── AGENTS.md / CLAUDE.md        # 本ファイル
-├── pyproject.toml                 # パッケージ定義 + console script (automation)
-├── config/
-│   ├── jobs.example.yaml            # 設定ファイルのサンプル(コピーして使う)
-│   └── jobs.yaml                     # 実際の設定ファイル(gitignore対象)
-├── automation/
-│   ├── __init__.py
-│   ├── runner/                         # トリガーにもアクションにも依存しない
-│   │   ├── command.py                    # CommandSpec・TriggerArgument・resolve_argv
-│   │   ├── process.py                    # run_command・RunResult・POSIX のプロセスグループ
-│   │   ├── process_windows.py            # Windows の Job Object（nt のときだけ遅延 import）
-│   │   └── output.py                     # RunResult の中継・ログファイル保存
-│   ├── config.py                       # 設定YAMLの読み込み・バリデーション(pydantic)
-│   ├── macos_launch_agent.py            # macOS の plist 管理と launchctl 操作
-│   ├── windows_task.py                  # schtasks.exe とのやり取り(作成/更新/削除/一覧取得)
-│   └── cli.py                            # CLIエントリポイント(Typer製。sync/run/list/help)
-└── tests/
-    ├── runner/                         # test_command / test_process / test_output / test_imports
-    ├── test_config.py
-    ├── test_cli.py
-    ├── test_macos_launch_agent.py
-    └── test_windows_task.py               # subprocess.run をmonkeypatchしてschtasks呼び出しを検証
-```
+## テスト
+
+アンブレラのルートで `uv run --locked pytest workflow/automation/tests`。

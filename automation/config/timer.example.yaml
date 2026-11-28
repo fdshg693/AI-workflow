@@ -1,37 +1,12 @@
-# jobs.yaml のサンプル。コピーして使う:
-#   cp config/jobs.example.yaml config/jobs.yaml
+# 時刻トリガーの設定サンプル。コピーして使う:
+#   cp config/timer.example.yaml config/timer.yaml
 #
 # 同期に使う YAML には、その環境で管理する全ジョブを入れる。
 # enabled: false にしたジョブや設定から外したジョブは、次の sync で登録解除される。
+# command は Windows と macOS に対応。OS に合わせて実行ファイルの絶対パスを指定する。
 jobs:
-  # 旧 script / args 形式は Windows 専用。macOS では無効のままにするか command に移す。
   - name: example-daily-job
     enabled: false
-    script: C:\path\to\script.ps1
-    args: []
-    schedule:
-      type: daily
-      time: "09:00"
-
-  - name: example-weekly-job
-    enabled: false
-    script: C:\path\to\weekly-script.ps1
-    args: ["-Verbose"]
-    schedule:
-      type: weekly
-      time: "22:30"
-      days: [MON, WED, FRI]
-
-  - name: example-interval-job
-    enabled: false
-    script: C:\path\to\interval-script.ps1
-    schedule:
-      type: interval
-      minutes: 30
-
-  - name: example-fixed-command
-    enabled: false
-    # command は Windows と macOS に対応。OS に合わせて実行ファイルの絶対パスを指定する。
     # Windows の例
     command: ['C:\path with spaces\python.exe', '-c', 'print("定期ジョブ")']
     # macOS では上の command を次の例に差し替え、インストール先に合わせる。
@@ -39,6 +14,22 @@ jobs:
     schedule:
       type: daily
       time: "09:30"
+
+  - name: example-weekly-powershell
+    enabled: false
+    # PowerShell スクリプトも command の配列で起動する。macOS では pwsh の絶対パスを使う。
+    command:
+      - 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+      - '-NoProfile'
+      - '-ExecutionPolicy'
+      - 'Bypass'
+      - '-File'
+      - 'C:\path\to\weekly-script.ps1'
+      - '-Verbose'
+    schedule:
+      type: weekly
+      time: "22:30"
+      days: [MON, WED, FRI]
 
   - name: example-trigger-arguments
     enabled: false
@@ -57,7 +48,7 @@ jobs:
       type: interval
       minutes: 30
 
-  # Windows の監視設定例。既存ジョブを切り替える場合は name と schedule を引き継ぐ。
+  # ISSUE 監視の設定例。既存ジョブを切り替える場合は name と schedule を引き継ぐ。
   - name: issue-agent-check
     enabled: false
     command:
@@ -67,7 +58,7 @@ jobs:
       - 'Bypass'
       - '-File'
       - 'C:\path with spaces\repo\workflow\schedule\issue-agent\scripts\check.ps1'
-    cwd: '../../issue-agent'
+    cwd: '../../schedule/issue-agent'
     schedule:
       type: interval
       minutes: 15

@@ -1,4 +1,4 @@
-"""Windows タスクスケジューラ(schtasks.exe)とのやり取り。"""
+"""Windows タスクスケジューラ（schtasks.exe）の ``\\Automation\\`` 配下への登録。"""
 
 from __future__ import annotations
 
@@ -6,29 +6,27 @@ import csv
 import io
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
-from .config import Job
+from ..config import TimerJob
+from . import Change, Registered
 
-TASK_FOLDER = "AI-Schedule"
+TASK_FOLDER = "Automation"
+_RUN_ARGS = ("-I", "-m", "automation.cli", "timer", "run", "--")
 
 
 def task_path(name: str) -> str:
     return f"\\{TASK_FOLDER}\\{name}"
 
 
-def build_run_command(job: Job, config: Path | None = None) -> str:
-    """タスクに登録する実行コマンド文字列(schtasks の /TR に渡す値)を組み立てる。"""
-    if job.command is None:
-        return subprocess.list2cmdline(job.powershell_argv())
-    if config is None:
-        raise ValueError("command ジョブの登録には設定ファイルのパスが必要です")
+def build_run_command(job: TimerJob, config: Path) -> str:
+    """タスクに登録する実行コマンド文字列（schtasks の /TR に渡す値）を組み立てる。"""
     executable = str(Path(sys.executable).absolute())
-    args = ["-I", "-m", "automation.cli", "run", "--", str(config.resolve()), job.name]
-    return subprocess.list2cmdline([executable, *args])
+    return subprocess.list2cmdline([executable, *_RUN_ARGS, str(config.resolve()), job.name])
 
 
-def _schedule_args(job: Job) -> list[str]:
+def _schedule_args(job: TimerJob) -> list[str]:
     schedule = job.schedule
     if schedule.type == "daily":
         return ["/SC", "DAILY", "/ST", schedule.time]
@@ -44,9 +42,9 @@ def _schedule_args(job: Job) -> list[str]:
     return ["/SC", "MINUTE", "/MO", str(schedule.minutes)]
 
 
-def create_or_update_task(job: Job, config: Path | None = None) -> None:
-    """タスクを作成する。既に存在する場合は ``/F`` により上書きする。"""
-    cmd = [
+def create_args(job: TimerJob, config: Path) -> list[str]:
+    """タスクを作成する schtasks の引数列。既にある場合は ``/F`` で上書きする。"""
+    return [
         "schtasks",
         "/Create",
         "/TN",
@@ -56,9 +54,16 @@ def create_or_update_task(job: Job, config: Path | None = None) -> None:
         *_schedule_args(job),
         "/F",
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+
+
+def create_or_update_task(job: TimerJob, config: Path) -> None:
+    _run_create(create_args(job, config), job.name)
+
+
+def _run_create(args: list[str], name: str) -> None:
+    result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode != 0:
-        raise RuntimeError(f"タスク登録に失敗しました ({job.name}): {result.stderr.strip()}")
+        raise RuntimeError(f"タスク登録に失敗しました ({name}): {result.stderr.strip()}")
 
 
 def delete_task(name: str) -> None:
@@ -69,7 +74,7 @@ def delete_task(name: str) -> None:
 
 
 def list_registered_names() -> list[str]:
-    """``\\AI-Schedule\\`` 配下に登録済みのジョブ名一覧を返す。
+    """``\\Automation\\`` 配下に登録済みのジョブ名一覧を返す。
 
     ``/NH`` (ヘッダー無し) + CSV 出力を使うことで、システムのロケールによって
     列見出し("TaskName" / "タスク名" 等)が変わる問題を回避している。
@@ -86,3 +91,27 @@ def list_registered_names() -> list[str]:
         if row and row[0].startswith(prefix):
             names.append(row[0][len(prefix) :])
     return names
+
+
+class ScheduledTasks:
+    """登録内容は照会しないため、有効なジョブは同期のたびに ``/F`` で上書きする。"""
+
+    continue_on_error = True
+
+    def definition(self, job: TimerJob, config: Path) -> list[str]:
+        return create_args(job, config)
+
+    def lock(self) -> nullcontext[None]:
+        return nullcontext()
+
+    def registrations(self) -> dict[str, Registered]:
+        return {name: Registered("registered") for name in list_registered_names()}
+
+    def check_new(self, name: str) -> None:
+        pass
+
+    def apply(self, change: Change, definition: object | None, current: Registered | None) -> None:
+        if change.action == "delete":
+            delete_task(change.name)
+        else:
+            _run_create(definition, change.name)

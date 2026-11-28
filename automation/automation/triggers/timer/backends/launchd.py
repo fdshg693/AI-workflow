@@ -1,4 +1,4 @@
-"""ユーザーの GUI ドメインで ai-schedule の LaunchAgent を管理する。"""
+"""ユーザーの GUI ドメインで時刻トリガーの LaunchAgent を管理する。"""
 
 from __future__ import annotations
 
@@ -10,56 +10,36 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Literal
 from xml.parsers.expat import ExpatError
 
-from .config import Job
+from ..config import TimerJob
+from . import Change, Registered
 
-LABEL_PREFIX = "com.fdshg693.ai-schedule."
+LABEL_PREFIX = "com.fdshg693.automation.timer."
 LAUNCH_AGENT_OPTION = "--launch-agent"
-_RUN_ARGS = ("-I", "-m", "automation.cli", "run", LAUNCH_AGENT_OPTION, "--")
+_RUN_ARGS = ("-I", "-m", "automation.cli", "timer", "run", LAUNCH_AGENT_OPTION, "--")
+_LOCK_NAME = ".automation.timer.lock"
 _WEEKDAYS = {day: i for i, day in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"))}
 _MAX_INTERVAL_SECONDS = 2**32 - 1  # launchd の StartInterval は uint32_t。
 _LAUNCHCTL_TIMEOUT = 10.0
 _STOP_TIMEOUT = 15.0
 _POLL_INTERVAL = 0.1
 
-Registration = Literal["loaded", "unloaded"]
-Action = Literal["create", "update", "repair", "delete"]
-
 
 class LaunchAgentError(RuntimeError):
     """登録状態が不明、または LaunchAgent を変更できなかった。"""
-
-
-@dataclass(frozen=True)
-class Change:
-    action: Action
-    name: str
-
-
-@dataclass(frozen=True)
-class _Installed:
-    contents: bytes
-    loaded: bool
 
 
 def agent_label(name: str) -> str:
     return LABEL_PREFIX + hashlib.sha256(name.encode("utf-8")).hexdigest()
 
 
-def build_plist(job: Job, config: Path, log_dir: Path) -> bytes:
+def build_plist(job: TimerJob, config: Path, log_dir: Path) -> bytes:
     """launchd に渡す XML を作り、引数と時刻指定を検証する。"""
-    if job.command is None:
-        raise LaunchAgentError(
-            f"{job.name!r}: macOS では script / args を command に移行してください "
-            "(PowerShell を使う場合は pwsh の絶対パスと -File を指定)"
-        )
     try:
         label = agent_label(job.name)
         plist = {
@@ -151,46 +131,57 @@ def _read_plist(path: Path) -> tuple[str, bytes]:
 
 
 class LaunchAgents:
+    """1 件の失敗で止め、途中まで適用した状態（未ロードの plist など）は次の同期で修復する。"""
+
+    continue_on_error = False
+
     def __init__(self, home: Path | None = None) -> None:
         home = Path.home() if home is None else home
         self.directory = (home / "Library" / "LaunchAgents").resolve()
-        self.log_dir = (home / "Library" / "Logs" / "ai-schedule").resolve()
+        self.log_dir = (home / "Library" / "Logs" / "automation").resolve()
         self.domain = f"gui/{os.getuid()}"
         if "\n" in str(self.directory) or "\r" in str(self.directory):
             raise LaunchAgentError("LaunchAgents のパスに改行があるため、登録元を判定できません")
 
-    def registrations(self) -> dict[str, Registration]:
+    def definition(self, job: TimerJob, config: Path) -> bytes:
+        return build_plist(job, config, self.log_dir)
+
+    def registrations(self) -> dict[str, Registered]:
         """検証できた plist と、対応するサービスのロード状態を返す。"""
-        return {
-            name: "loaded" if agent.loaded else "unloaded"
-            for name, agent in self._discover().items()
-        }
+        return self._discover()
 
-    def sync(self, jobs: Iterable[Job], config: Path, *, dry_run: bool = False) -> list[Change]:
-        """設定から変更を決め、dry-run の場合は予定だけを返す。"""
-        desired = {}
-        for job in jobs:
-            if job.enabled:
-                desired[job.name] = build_plist(job, config, self.log_dir)
+    def check_new(self, name: str) -> None:
+        """plist のない同名サービスがロード済みなら拒否する。"""
+        self._is_loaded(name, None)
 
-        with nullcontext() if dry_run else self._lock():
-            installed = self._discover()
-            changes = self._changes(desired, installed)
-            if not dry_run:
-                for change in changes:
-                    self._apply(change, desired.get(change.name), installed.get(change.name))
-        return changes
+    def apply(self, change: Change, definition: object | None, current: Registered | None) -> None:
+        action, name = change.action, change.name
+        path = self._path(name)
+        loaded = current is not None and current.status == "loaded"
+        try:
+            if definition is not None:
+                self.log_dir.mkdir(parents=True, exist_ok=True)
+            if loaded:
+                self._unload(name, path)
+            if definition is None:
+                path.unlink()
+                return
+            if current is None or current.definition != definition:
+                self._write_plist(path, definition, replace=current is not None)
+            self._launchctl("bootstrap", self.domain, str(path))
+        except (OSError, LaunchAgentError) as exc:
+            raise LaunchAgentError(f"{name!r} の {action} に失敗しました: {exc}") from exc
 
     def _path(self, name: str) -> Path:
         return self.directory / f"{agent_label(name)}.plist"
 
     @contextmanager
-    def _lock(self) -> Iterator[None]:
+    def lock(self) -> Iterator[None]:
         import fcntl
 
         self.directory.mkdir(parents=True, exist_ok=True)
         fd = os.open(
-            self.directory / ".ai-schedule.lock",
+            self.directory / _LOCK_NAME,
             os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
             0o600,
         )
@@ -202,7 +193,7 @@ class LaunchAgents:
         finally:
             os.close(fd)
 
-    def _discover(self) -> dict[str, _Installed]:
+    def _discover(self) -> dict[str, Registered]:
         self._check_domain()
         try:
             paths = sorted(self.directory.iterdir())
@@ -212,39 +203,9 @@ class LaunchAgents:
         for path in paths:
             if path.name.casefold().startswith(LABEL_PREFIX) and path.suffix.casefold() == ".plist":
                 name, contents = _read_plist(path)
-                installed[name] = _Installed(contents, self._is_loaded(name, path))
+                status = "loaded" if self._is_loaded(name, path) else "unloaded"
+                installed[name] = Registered(status, contents)
         return installed
-
-    def _changes(self, desired: dict[str, bytes], installed: dict[str, _Installed]) -> list[Change]:
-        changes = []
-        for name, contents in desired.items():
-            current = installed.get(name)
-            if current is None:
-                self._is_loaded(name, None)
-                changes.append(Change("create", name))
-            elif not current.loaded:
-                changes.append(Change("repair", name))
-            elif current.contents != contents:
-                changes.append(Change("update", name))
-        changes.extend(Change("delete", name) for name in sorted(installed.keys() - desired.keys()))
-        return changes
-
-    def _apply(self, change: Change, contents: bytes | None, current: _Installed | None) -> None:
-        action, name = change.action, change.name
-        path = self._path(name)
-        try:
-            if contents is not None:
-                self.log_dir.mkdir(parents=True, exist_ok=True)
-            if current is not None and current.loaded:
-                self._unload(name, path)
-            if contents is None:
-                path.unlink()
-                return
-            if current is None or current.contents != contents:
-                self._write_plist(path, contents, replace=current is not None)
-            self._launchctl("bootstrap", self.domain, str(path))
-        except (OSError, LaunchAgentError) as exc:
-            raise LaunchAgentError(f"{name!r} の {action} に失敗しました: {exc}") from exc
 
     @staticmethod
     def _write_plist(path: Path, contents: bytes, *, replace: bool) -> None:

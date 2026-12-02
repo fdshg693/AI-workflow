@@ -43,7 +43,7 @@ from common.interface import AgentEvent, AgentResult
 from common.loop import IterationCall, resolve_loop_limits, run_loop
 from common.run import print_event
 from common.run_record import RunRecorder
-from common.verify import VERIFY_TIMEOUT_SECONDS
+from common.verify import VERIFY_TIMEOUT_SECONDS, verify_guidance
 from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 
 WORKFLOW = "todo_runner"
@@ -107,8 +107,12 @@ SYSTEM_PROMPT_TEMPLATE = """\
 """
 
 
-def build_system_prompt(workdir: Path, tool_guidance: str = "") -> str:
-    """作業ディレクトリの絶対パスと、コアのツールの補足を埋め込んだシステムプロンプトを生成する。"""
+def build_system_prompt(workdir: Path, tool_guidance: str = "", verify: Sequence[str] = ()) -> str:
+    """作業ディレクトリの絶対パスと、コアのツールの補足を埋め込んだシステムプロンプトを生成する。
+
+    verify（--verify のコマンド）があれば、アプリが検証することを末尾に足す（置換の後に足すので
+    コマンドの中の `{...}` は置き換えない）。
+    """
     guidance = f"\n  {tool_guidance.strip()}" if tool_guidance.strip() else ""
     return (
         SYSTEM_PROMPT_TEMPLATE.replace("{workdir_example}", str(workdir / TODO_FILE))
@@ -116,7 +120,7 @@ def build_system_prompt(workdir: Path, tool_guidance: str = "") -> str:
         .replace("{TODO_FILE}", TODO_FILE)
         .replace("{NEXT_FILE}", NEXT_FILE)
         .replace("{tool_guidance}", guidance)
-    )
+    ) + verify_guidance(verify)
 
 
 def build_prompt(goal: str, workdir: Path, state: dict | None, handoff: str) -> str:
@@ -175,7 +179,7 @@ async def run(
         print(f"モデルを決められません: {exc}", flush=True)
         return 1
     resolved = apply_max_turns(resolved, max_turns)
-    system_prompt = build_system_prompt(workdir, resolved.core.capabilities.tool_guidance)
+    system_prompt = build_system_prompt(workdir, resolved.core.capabilities.tool_guidance, verify)
 
     workdir.mkdir(parents=True, exist_ok=True)
     print(f"作業ディレクトリ: {workdir}", flush=True)

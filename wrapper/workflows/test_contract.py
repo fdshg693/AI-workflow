@@ -151,3 +151,14 @@ def test_verify_failure_injected_into_next_prompt(workflow, run, command, inject
     assert "前回の検証結果（失敗）" not in requests[0].prompt
     assert ("verify-boom" in requests[1].prompt) is injected
     assert ("前回の検証結果（失敗）" in requests[1].prompt) is injected
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_verify_commands_in_system_prompt(workflow, run, run_workflow):
+    _, with_verify = run_workflow(
+        workflow, run, [FakeStep()], max_iterations=1, verify=(_VERIFY_PASS,)
+    )
+    _, without = run_workflow(workflow, run, [FakeStep()], max_iterations=1)
+
+    assert f"- `{_VERIFY_PASS}`" in with_verify[0].system_prompt
+    assert "検証（アプリが実行する）" not in without[0].system_prompt

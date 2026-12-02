@@ -9,7 +9,6 @@
 
 ## wrapper 自身の改善（findings から）
 
-- **`--verify` をプロンプトで伝える** — `--verify` があるとき、システムプロンプトに「各反復の後にアプリが検証コマンドを実行し、失敗を次の反復に渡す。テストの実行・確認だけのタスクは作らない」を足す（`common/verify.py` で文を作り、todo_runner / todo_detail_runner の両方）。シェルの無いエージェントが「テストが通ることを確認」タスクを作り、読んだだけで done にした（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
 - **1 反復で done になったタスク数の検査** — 「1 つだけ」の指示が 2 回とも守られなかった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md) は 1 反復で 3 件、[0acd](findings/20261202T143146Z-todo_runner-0acd.md) は 2 件）。反復ごとの記録に新しく done になった数を残し、2 以上なら `runs.py show` に警告を出す。止めるかどうかは数が溜まってから決める
 - **prepare で止まった理由の記録** — all_done で止まった回が `runs.py show` の表に `none` の行として出て、理由が分からない（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）。止まった回に理由を書き、表に `stop: all_done` と出す
 - **全完了を検出するのが次の反復の prepare** — 最後のタスクを終えた反復が上限の回だと `stop_reason=max_iterations`・exit 1 になる（スキル作成時の動作確認、`--max-iterations 1` で 1 タスクを完了した回）。`run_loop` で反復の後にも全完了を判定するか検討する
@@ -23,3 +22,4 @@
 
 - automation の README とコードの食い違いを直す — 食い違いは無かった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）
 - runs.py の run_id が見つからないときの案内 — 0 件のとき新しい順に 5 件の候補を出す（複数件はもともと出していた）。整えて取り込み（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
+- `--verify` をプロンプトで伝える — 検証コマンドの一覧と「確認だけのタスクは作らない」をシステムプロンプトの末尾に足した（todo_runner / todo_detail_runner、`common/verify.py` の `verify_guidance`）。コミット「feat(wrapper): tell the agent in the system prompt that --verify runs checks」。効果は 2 周目の findings で見る（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）

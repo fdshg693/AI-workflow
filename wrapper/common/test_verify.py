@@ -8,6 +8,7 @@ from common.verify import (
     run_command,
     run_verify,
     tail_text,
+    verify_guidance,
 )
 
 
@@ -91,3 +92,15 @@ def test_tail_text_limits_lines_and_chars():
 
     long = "x" * (TAIL_CHARS * 2)
     assert len(tail_text(long)) == TAIL_CHARS
+
+
+def test_verify_guidance_lists_commands():
+    assert verify_guidance([]) == ""
+    assert verify_guidance(()) == ""
+
+    text = verify_guidance(["uv run pytest -q", "uv run ruff check {x}"])
+
+    assert "## 検証（アプリが実行する）" in text
+    assert "- `uv run pytest -q`\n- `uv run ruff check {x}`" in text
+    assert "前回の検証結果（失敗）" in text  # failure_prompt の見出しと揃える
+    assert "だけのタスクは作らない" in text

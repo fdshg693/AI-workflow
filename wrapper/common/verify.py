@@ -4,6 +4,7 @@
 コマンドは `shlex.split` で分け、シェルを通さない（環境変数は `env KEY=VALUE cmd` の形で渡す）。
 最初に失敗したコマンドで止める。結果は実行ディレクトリ（verify.json / verify.log）とコミットのトレーラに残し、
 失敗の出力の末尾は次の反復のプロンプトに足す（common/loop.py）。
+検証コマンドがあることは、システムプロンプトの末尾で伝える（verify_guidance）。
 
 検証コマンドはエージェントが書き換えたコード（conftest.py など）をユーザーの権限で実行する。
 使い捨ての worktree・自分のリポジトリの範囲で使う。
@@ -186,6 +187,27 @@ def run_verify(
         if not result.ok:
             break
     return VerifyResult(tuple(results), timeout)
+
+
+def verify_guidance(commands: Sequence[str]) -> str:
+    """システムプロンプトの末尾に足す節。commands が空なら空文字（プロンプトを変えない）。
+
+    エージェントはシェルを使えないので、テストの実行・確認だけのタスクを作らないよう伝える。
+    検証の成功は次の反復に伝えないので、ここでも触れない。
+    """
+    if not commands:
+        return ""
+    lines = [
+        "",
+        "## 検証（アプリが実行する）",
+        "",
+        "あなたはコマンドを実行できない代わりに、各実行の後でアプリが作業ディレクトリで",
+        "次の検証コマンドを順に実行する:",
+        *(f"- `{command}`" for command in commands),
+        "失敗したら、出力の末尾を次の実行のプロンプトに「前回の検証結果（失敗）」として渡す。",
+        "テストの実行や「テストが通ることを確認する」だけのタスクは作らない（検証はアプリがやる）。",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def failure_prompt(result: VerifyResult) -> str | None:

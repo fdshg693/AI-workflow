@@ -135,6 +135,17 @@ def test_prompts_are_tool_neutral(tmp_path):
     assert "壊れています" in broken and "引継ぎ事項はありません" in broken
 
 
+def test_system_prompt_mentions_verify_only_when_given(tmp_path):
+    plain = build_system_prompt(tmp_path, "ガイド")
+    assert build_system_prompt(tmp_path, "ガイド", ()) == plain
+    assert "検証" not in plain
+
+    text = build_system_prompt(tmp_path, "ガイド", ["uv run pytest {workdir}"])
+    assert text.startswith(plain)
+    assert "- `uv run pytest {workdir}`" in text  # コマンドの中は置き換えない
+    assert "だけのタスクは作らない" in text
+
+
 def test_run_directory(tmp_path):
     steps = [
         FakeStep(writes={"todo.json": todo("done", "pending"), "NEXT.md": "次は t2"}),

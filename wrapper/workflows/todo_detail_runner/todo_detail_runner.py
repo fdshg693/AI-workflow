@@ -191,7 +191,9 @@ async def run(
         return IterationCall(
             resolved,
             prompt=prompt,
-            system_prompt=build_system_prompt(workdir, resolved.core.capabilities.tool_guidance),
+            system_prompt=build_system_prompt(
+                workdir, resolved.core.capabilities.tool_guidance, verify
+            ),
             access="workspace-write",
             protected_paths=(workdir / TODO_FILE,),
         )

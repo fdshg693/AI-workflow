@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import _paths  # noqa: F401
 from common.config import ModelCatalog
+from common.verify import verify_guidance
 from constants import NEXT_FILE, RESULT_FILE, TODO_FILE
 from todo_state import detail_for_json, normalize_detail
 
@@ -68,8 +70,11 @@ id・status を付けてはいけない。カタログにない model はアプ�
 """
 
 
-def build_system_prompt(workdir: Path, tool_guidance: str = "") -> str:
-    """作業ディレクトリの絶対パスと、コアのツールの補足を埋め込んだシステムプロンプトを生成する。"""
+def build_system_prompt(workdir: Path, tool_guidance: str = "", verify: Sequence[str] = ()) -> str:
+    """作業ディレクトリの絶対パスと、コアのツールの補足を埋め込んだシステムプロンプトを生成する。
+
+    verify（--verify のコマンド）があれば、アプリが検証することを末尾に足す（置換の後に足す）。
+    """
     guidance = f"\n  {tool_guidance.strip()}" if tool_guidance.strip() else ""
     return (
         SYSTEM_PROMPT_TEMPLATE.replace("{workdir_example}", str(workdir / RESULT_FILE))
@@ -80,7 +85,7 @@ def build_system_prompt(workdir: Path, tool_guidance: str = "") -> str:
         .replace("{tool_guidance}", guidance)
         .replace("{{", "{")
         .replace("}}", "}")
-    )
+    ) + verify_guidance(verify)
 
 
 def public_task(task: dict, model: str) -> dict:

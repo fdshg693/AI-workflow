@@ -388,6 +388,15 @@ class SystemPromptTest(unittest.TestCase):
         self.assertIn('{"action": "complete"}', text)  # テンプレートの {{ }} が残っていない
         self.assertNotIn("{{", text)
 
+    def test_verify_only_when_given(self):
+        plain = build_system_prompt(Path("/work"), "補足の一行")
+        self.assertEqual(build_system_prompt(Path("/work"), "補足の一行", ()), plain)
+        self.assertNotIn("検証", plain)
+        text = build_system_prompt(Path("/work"), "補足の一行", ["pytest -k '{{x}}'"])
+        self.assertTrue(text.startswith(plain))
+        self.assertIn("- `pytest -k '{{x}}'`", text)  # 置換の後に足すので {{ }} もそのまま
+        self.assertIn("だけのタスクは作らない", text)
+
 
 # --- FakeCore でのループのテスト ---
 

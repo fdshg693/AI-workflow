@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal, TypeVar
+
+import anyio
 
 from common.config import Config, Resolved
 from common.interface import Access, AgentEvent, AgentResult
 from common.run import print_event, run_agent
+from common.run_record import RunRecorder, StopReason
 
 PostRun = TypeVar("PostRun")
 
@@ -48,18 +52,79 @@ async def run_loop(
     stagnant_message: Callable[[int], str],
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
+    recorder: RunRecorder | None = None,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す。
 
     prepare には 1 始まりの回数を渡す。終了時は表示を済ませて 0（完了）か
     1（中断）を返し、実行を続ける場合は IterationCall を返す。
     エージェントが成功した回だけ after_run を呼び、その戻り値を made_progress に渡す。
+
+    1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
+    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 異常終了なら中断 → 前進判定。
+    recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
+    渡さなければ記録はせず、写しや保存の手順も飛ばす。
     """
+    iterate = partial(
+        _iterate,
+        workdir,
+        max_iterations=max_iterations,
+        max_stagnant=max_stagnant,
+        prepare=prepare,
+        after_run=after_run,
+        made_progress=made_progress,
+        stagnant_message=stagnant_message,
+        log_file=log_file,
+    )
+    if recorder is None:
+        code, _ = await iterate(on_event=on_event, recorder=None)
+        return code
+
+    recorder.start(max_iterations=max_iterations, max_stagnant=max_stagnant)
+    outcome: tuple[int | None, StopReason, str | None] = (None, "error", None)
+    try:
+        code, reason = await iterate(on_event=recorder.wrap_on_event(on_event), recorder=recorder)
+        outcome = (code, reason, None)
+        return code
+    except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
+        outcome = (None, "cancelled", None)
+        raise
+    except Exception as exc:
+        outcome = (None, "error", f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        recorder.finish(*outcome)
+
+
+async def _iterate(
+    workdir: Path,
+    *,
+    max_iterations: int,
+    max_stagnant: int,
+    prepare: Callable[[int], IterationCall | Literal[0, 1]],
+    after_run: Callable[[AgentResult], PostRun],
+    made_progress: Callable[[PostRun], bool],
+    stagnant_message: Callable[[int], str],
+    on_event: Callable[[AgentEvent], None] | None,
+    log_file: Path | None,
+    recorder: RunRecorder | None,
+) -> tuple[int, StopReason]:
+    """run_loop の本体。(終了コード, stop_reason) を返す。"""
     stagnant = 0
     for iteration in range(1, max_iterations + 1):
+        if recorder is not None:
+            recorder.begin_iteration(iteration)
         call = prepare(iteration)
         if isinstance(call, int):
-            return call
+            return call, "all_done" if call == 0 else "prepare_stopped"
+        if recorder is not None:
+            recorder.save_call(
+                prompt=call.prompt,
+                system_prompt=call.system_prompt,
+                component=call.resolved.component,
+                alias=call.resolved.alias,
+                core=call.resolved.core.name,
+            )
 
         result = await run_agent(
             call.resolved,
@@ -70,22 +135,32 @@ async def run_loop(
             protected_paths=call.protected_paths,
             on_event=on_event,
             log_file=log_file,
+            run_context=recorder.context() if recorder is not None else None,
         )
-        if result.status != "success":
+        succeeded = result.status == "success"
+        if recorder is not None:
+            recorder.save_result(result)
+            recorder.snapshot("agent")
+        post = after_run(result) if succeeded else None
+        if recorder is not None:
+            recorder.snapshot("after")
+        # Step3・4 の検証とコミットはここに入る（after_run の後なので反映後の状態を見る）
+
+        if not succeeded:
             print(
                 f"\nエージェントが異常終了しました（status={result.status} "
                 f"reason={result.terminal_reason}）。中断します。",
                 flush=True,
             )
-            return 1
+            return 1, "agent_failed"
 
-        if made_progress(after_run(result)):
+        if made_progress(post):  # type: ignore[arg-type]
             stagnant = 0
         else:
             stagnant += 1
             if stagnant >= max_stagnant:
                 print(stagnant_message(stagnant), flush=True)
-                return 1
+                return 1, "stagnant"
 
     print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
-    return 1
+    return 1, "max_iterations"

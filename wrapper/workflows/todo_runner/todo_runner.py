@@ -22,7 +22,8 @@ todo_detail_runner と違い、todo.json はエージェントが直接編集す
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -41,6 +42,7 @@ from common.handoff import NEXT_FILE, read_and_clear_handoff
 from common.interface import AgentEvent, AgentResult
 from common.loop import IterationCall, resolve_loop_limits, run_loop
 from common.run import print_event
+from common.run_record import RunRecorder
 from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 
 WORKFLOW = "todo_runner"
@@ -153,7 +155,9 @@ async def run(
     max_stagnant: int | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
+    argv: Sequence[str] | None = None,
 ) -> int:
+    """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。"""
     max_iterations, max_stagnant = resolve_loop_limits(
         config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
     )
@@ -209,6 +213,15 @@ async def run(
             f"（{workdir / TODO_FILE} を確認してください）"
         )
 
+    recorder = RunRecorder(
+        WORKFLOW,
+        goal=goal,
+        workdir=workdir,
+        state_files=(TODO_FILE, NEXT_FILE),
+        config_path=config.path,
+        argv=argv,
+        log_file=log_file,
+    )
     return await run_loop(
         workdir,
         max_iterations=max_iterations,
@@ -219,6 +232,7 @@ async def run(
         stagnant_message=stagnant_message,
         on_event=on_event,
         log_file=log_file,
+        recorder=recorder,
     )
 
 
@@ -239,6 +253,7 @@ def main() -> None:
             max_iterations=args.max_iterations,
             max_turns=args.max_turns,
             max_stagnant=args.max_stagnant,
+            argv=sys.argv,
         )
     )
     raise SystemExit(exit_code)

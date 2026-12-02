@@ -133,3 +133,27 @@ def test_prompts_are_tool_neutral(tmp_path):
     assert "ガイド" in text and str(tmp_path / "todo.json") in text
     broken = build_prompt("g", tmp_path, {"tasks": [], "parse_error": "bad"}, "")
     assert "壊れています" in broken and "引継ぎ事項はありません" in broken
+
+
+def test_run_directory(tmp_path):
+    steps = [
+        FakeStep(writes={"todo.json": todo("done", "pending"), "NEXT.md": "次は t2"}),
+        FakeStep(writes={"todo.json": todo("done", "done")}),
+    ]
+    config, _, workdir = setup(tmp_path, steps)
+    assert go(config, workdir, tmp_path) == 0
+
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert meta["goal"] == "goal" and meta["state_files"] == ["todo.json", "NEXT.md"]
+    assert (meta["exit_code"], meta["stop_reason"]) == (0, "all_done")
+    assert meta["totals"]["iterations"] == 2
+    first, second = run_dir / "iterations" / "01", run_dir / "iterations" / "02"
+    assert not any((first / "before").iterdir())  # 初回は state ファイルが無い
+    assert (first / "after" / "NEXT.md").read_text(encoding="utf-8") == "次は t2"
+    # NEXT.md は prepare で空になるので、その前に写した before/ に中身が残る
+    assert (second / "before" / "NEXT.md").read_text(encoding="utf-8") == "次は t2"
+    assert "次は t2" in (second / "prompt.md").read_text(encoding="utf-8")
+    assert json.loads((second / "result.json").read_text(encoding="utf-8"))["status"] == "success"
+    assert (second / "after" / "todo.json").read_text(encoding="utf-8") == todo("done", "done")
+    assert (run_dir / "iterations" / "03" / "before" / "todo.json").exists()  # 全完了を確かめた回

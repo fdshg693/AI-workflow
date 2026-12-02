@@ -1,5 +1,6 @@
 """ワークフロー横断テストの import と FakeCore の実行環境。"""
 
+import re
 import sys
 from pathlib import Path
 
@@ -42,10 +43,17 @@ def log_file(tmp_path):
     return tmp_path / "logs" / "agent.jsonl"
 
 
+_RUN_ID = re.compile(r"\d{8}T\d{6}Z-[a-z_]+-[0-9a-f]{4}")
+
+
 @pytest.fixture
-def capture_stdout(capsys, workdir):
+def capture_stdout(capsys, workdir, log_file):
+    """標準出力を読み、workdir・todo.json のパスと、実行記録の run_id・実行ディレクトリを置き換える。"""
+
     def read():
         stdout = capsys.readouterr().out
+        stdout = _RUN_ID.sub("<run_id>", stdout)
+        stdout = stdout.replace(str(log_file.parent / "runs" / "<run_id>"), "<run_dir>")
         return stdout.replace(str(workdir / "todo.json"), "<todo.json>").replace(
             str(workdir), "<workdir>"
         )

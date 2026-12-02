@@ -16,6 +16,7 @@ from common import protect, run_log
 from common.config import Resolved
 from common.interface import Access, AgentEvent, AgentRequest, AgentResult
 from common.paths import LOG_FILE
+from common.run_record import RunContext
 
 
 def prepend_system_prompt(system_prompt: str, prompt: str) -> str:
@@ -39,12 +40,14 @@ async def run_agent(
     protected_paths: tuple[Path, ...] = (),
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
+    run_context: RunContext | None = None,
 ) -> AgentResult:
     """resolved（Config.resolve_component の戻り値）のコアで 1 回実行する。
 
     - タイムアウト（resolved.timeout_seconds）は status="timeout" の結果にする
     - 保護ファイルが変わっていたら元に戻し、AgentResult.violations にパスを入れる（status はコアの値のまま）
     - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
+    - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     """
     core = resolved.core
     if system_prompt and core.capabilities.system_prompt == "prepend":
@@ -71,6 +74,9 @@ async def run_agent(
         alias=resolved.alias,
         catalog_id=resolved.model.id,
         provider=resolved.model.provider,
+        run_id=run_context.run_id if run_context else None,
+        iteration=run_context.iteration if run_context else None,
+        workdir=str(request.workdir),
     )
     snap = protect.snapshot(request.protected_paths)
     started = time.monotonic()

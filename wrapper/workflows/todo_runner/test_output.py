@@ -6,6 +6,7 @@ from todo_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
 モデル: standard（コア claude）
+実行 ID: <run_id>（記録: <run_dir>）
 """
 _FINISH_TASK = FakeStep(
     writes={"todo.json": '{"tasks": [{"id": 1, "title": "t1", "status": "done"}]}'},
@@ -25,6 +26,7 @@ def test_completion_output(run_workflow, capture_stdout):
   agent: t1 を完了しました
 
 全タスクが完了しました（1 タスク）。
+実行 ID: <run_id> 終了（exit_code=0 stop_reason=all_done）
 """
     )
 
@@ -45,6 +47,7 @@ def test_stagnation_output(run_workflow, capture_stdout):
 === イテレーション 2 (done=0/1) ===
 
 2 回連続でタスクが完了しませんでした。中断します。（<todo.json> を確認してください）
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=stagnant）
 """
     )
 
@@ -61,6 +64,7 @@ def test_iteration_limit_output(run_workflow, capture_stdout):
   agent: t1 を完了しました
 
 イテレーション上限（1 回）に達しました。中断します。
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
 """
     )
 
@@ -77,5 +81,6 @@ def test_failure_output(run_workflow, capture_stdout):
 === イテレーション 1 (done=0/0) ===
 
 エージェントが異常終了しました（status=failed reason=error）。中断します。
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=agent_failed）
 """
     )

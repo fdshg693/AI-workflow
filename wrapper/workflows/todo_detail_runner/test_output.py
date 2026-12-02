@@ -6,6 +6,7 @@ from todo_detail_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
 タスクに使えるモデル: standard, override（--model: 指定なし）
+実行 ID: <run_id>（記録: <run_dir>）
 """
 _PLAN_TASK = FakeStep(writes={"RESULT.json": '{"action": "plan", "tasks": [{"title": "t1"}]}'})
 _FINISH_TASK = FakeStep(writes={"RESULT.json": '{"action": "complete"}'})
@@ -37,6 +38,7 @@ outcome=plan (detail=-, applied_by_app=True)
 outcome=completed (detail=false, applied_by_app=True)
 
 全タスクが完了しました（1 タスク）。
+実行 ID: <run_id> 終了（exit_code=0 stop_reason=all_done）
 """
     )
 
@@ -69,6 +71,7 @@ RESULT 不正: RESULT.json がない
   - id=1 status=pending detail=false model=- t1
 
 2 回連続で前進しませんでした。中断します。（<todo.json> を確認してください）
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=stagnant）
 """
     )
 
@@ -91,6 +94,7 @@ def test_iteration_limit_output(run_workflow, workdir, capture_stdout):
 outcome=completed (detail=false, applied_by_app=True)
 
 イテレーション上限（1 回）に達しました。中断します。
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
 """
     )
 
@@ -110,6 +114,7 @@ def test_failure_output(run_workflow, capture_stdout):
 対象: 初回 plan（component=plan model=standard core=claude）
 
 エージェントが異常終了しました（status=failed reason=error）。中断します。
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=agent_failed）
 """
     )
 
@@ -133,5 +138,6 @@ def test_protected_todo_violation_output(run_workflow, workdir, capture_stdout):
   - id=1 status=pending detail=false model=- t1
 
 1 回連続で前進しませんでした。中断します。（<todo.json> を確認してください）
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=stagnant）
 """
     )

@@ -9,6 +9,7 @@ from common.fake_core import FakeCore, FakeStep
 from common.interface import AgentEvent, AgentResult
 from common.loop import IterationCall, resolve_loop_limits, run_loop
 from common.registry import Registry
+from common.run_record import RunRecorder
 
 CONFIG = """
 [models]
@@ -210,3 +211,125 @@ def test_forwards_call_options_and_protection_violations(tmp_path, loop_setup):
     assert result.violations == (str(protected.resolve()),)
     record = json.loads((tmp_path / "agent.jsonl").read_text(encoding="utf-8"))
     assert record["violations"] == list(result.violations)
+
+
+# --- recorder（実行記録） ---
+
+
+def make_recorder(tmp_path):
+    return RunRecorder(
+        "test_loop",
+        goal="goal",
+        workdir=tmp_path,
+        state_files=("state.txt",),
+        log_file=tmp_path / "agent.jsonl",
+    )
+
+
+def read_meta(recorder):
+    return json.loads((recorder.run_dir / "meta.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("steps", "prepared", "exit_code", "stop_reason"),
+    [
+        ([], 0, 0, "all_done"),
+        ([], 1, 1, "prepare_stopped"),
+        ([FakeStep(result=AgentResult(status="failed"))], None, 1, "agent_failed"),
+        ([FakeStep(), FakeStep()], None, 1, "stagnant"),
+    ],
+)
+def test_recorder_stop_reasons(tmp_path, loop_setup, steps, prepared, exit_code, stop_reason):
+    core, _, call = loop_setup
+    core.steps.extend(steps)
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call if prepared is None else prepared,
+        made_progress=lambda _: False,
+        recorder=recorder,
+    )
+
+    assert code == exit_code
+    meta = read_meta(recorder)
+    assert (meta["exit_code"], meta["stop_reason"]) == (exit_code, stop_reason)
+
+
+def test_recorder_max_iterations(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    recorder = make_recorder(tmp_path)
+
+    assert run_test_loop(tmp_path, lambda _: call, max_iterations=1, recorder=recorder) == 1
+    assert read_meta(recorder)["stop_reason"] == "max_iterations"
+
+
+def test_recorder_records_iteration(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    (tmp_path / "state.txt").write_text("before", encoding="utf-8")
+    core.steps.append(
+        FakeStep(
+            writes={"state.txt": "agent"},
+            events=[("text", "working")],
+            result=AgentResult(status="success", session_id="s1", cost_usd=0.5),
+        )
+    )
+    recorder = make_recorder(tmp_path)
+
+    def after_run(_):
+        (tmp_path / "state.txt").write_text("after", encoding="utf-8")
+
+    code = run_test_loop(
+        tmp_path,
+        lambda iteration: call if iteration == 1 else 0,
+        after_run=after_run,
+        recorder=recorder,
+    )
+
+    assert code == 0
+    directory = recorder.run_dir / "iterations" / "01"
+    for name in ("before", "agent", "after"):
+        assert (directory / name / "state.txt").read_text(encoding="utf-8") == name
+    assert (directory / "prompt.md").read_text(encoding="utf-8") == "user"
+    assert (directory / "system_prompt.md").read_text(encoding="utf-8") == "system"
+    assert json.loads((directory / "result.json").read_text(encoding="utf-8"))["session_id"] == "s1"
+    assert (recorder.run_dir / "iterations" / "02" / "before").is_dir()  # prepare が 0 を返した回
+    event = json.loads((recorder.run_dir / "events.jsonl").read_text(encoding="utf-8"))
+    assert (event["iteration"], event["kind"], event["text"]) == (1, "text", "working")
+    row = json.loads((tmp_path / "agent.jsonl").read_text(encoding="utf-8"))
+    assert (row["run_id"], row["iteration"]) == (recorder.run_id, 1)
+    meta = read_meta(recorder)
+    assert meta["totals"]["iterations"] == 1 and meta["totals"]["cost_usd"] == 0.5
+    assert meta["components"] == {"worker": {"alias": "m", "core": "fake"}}
+
+
+def test_recorder_failed_iteration_skips_after_run_but_snapshots(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep(result=AgentResult(status="failed")))
+    recorder = make_recorder(tmp_path)
+
+    run_test_loop(tmp_path, lambda _: call, after_run=unexpected_callback, recorder=recorder)
+
+    assert (recorder.run_dir / "iterations" / "01" / "after").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("exc", "stop_reason", "error"),
+    [
+        (KeyboardInterrupt(), "cancelled", None),
+        (RuntimeError("boom"), "error", "RuntimeError: boom"),
+    ],
+)
+def test_recorder_finishes_on_exception(tmp_path, loop_setup, exc, stop_reason, error):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep(raise_exc=exc))
+    recorder = make_recorder(tmp_path)
+
+    with pytest.raises(type(exc)):
+        run_test_loop(tmp_path, lambda _: call, recorder=recorder)
+
+    meta = read_meta(recorder)
+    assert (meta["exit_code"], meta["stop_reason"], meta["error"]) == (None, stop_reason, error)
+    directory = recorder.run_dir / "iterations" / "01"
+    assert (directory / "prompt.md").exists() and not (directory / "result.json").exists()

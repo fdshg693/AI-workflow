@@ -13,6 +13,8 @@
 - フォルダに `_paths.py`（`wrapper/` を `sys.path` に入れる）と `conftest.py` を既存からコピーする
 - `common/config.py` の `WORKFLOW_SPECS` と `../config.example.toml` の `[workflows.<name>]` を足す
 - `test_contract.py` の共通テストに `run()` を登録する。反復するワークフローは `_LOOPS`、単発のワークフローは `_WORKFLOWS` に登録する
+- 反復するワークフローは `run()` で `common.run_record.RunRecorder`（目標・workdir・state ファイル名・`config.path`・`argv`・`log_file`）を作り、`run_loop(recorder=)` に渡す。`run()` は省略可能な `argv` を受け、`main()` から `sys.argv` を渡す
+- 標準出力を完全一致で比べる `test_output.py` では、`conftest.py` の `capture_stdout` が実行記録の行の `run_id` と実行ディレクトリを `<run_id>` / `<run_dir>` に置き換える。期待値には開始行（`実行 ID: <run_id>（記録: <run_dir>）`）と終了行を入れる
 - フォルダに `AGENTS.md` と `CLAUDE.md`（`@./AGENTS.md`）を置き、この表と `../AGENTS.md` の一覧に追記する
 
 ## テスト

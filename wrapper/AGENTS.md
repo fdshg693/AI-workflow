@@ -18,6 +18,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
   - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定
   - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
+  - `run_record.py` — 反復ワークフローの実行記録（`run_id`・`logs/runs/<run_id>/`）。[実行記録](#実行記録)
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant`）
@@ -31,6 +32,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
 - 反復するワークフローは `common.loop.run_loop()` を使う。各回の準備と結果の処理をワークフロー側で定義し、`run_loop()` に渡す
+- 反復するワークフローは `common.run_record.RunRecorder` を作って `run_loop(recorder=)` に渡す（[実行記録](#実行記録)）
 - プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す
 - アプリ専用のファイルは `protected_paths` で渡し、戻り値の `violations` で違反を判定する
 - テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う
@@ -40,10 +42,29 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | エージェントの 1 回の呼び出しに共通する処理（保護、タイムアウト、ログなど） | [`common/run.py`](common/run.py)                                             |
 | 反復の進行、上限、停滞、異常終了の処理                                      | [`common/loop.py`](common/loop.py)                                           |
+| 実行記録（`run_id`・実行ディレクトリ・反復ごとの state の写し）             | [`common/run_record.py`](common/run_record.py)                               |
 | `todo.json` の読み込み・完了判定、`NEXT.md` の読み取り・消去                | [`common/todo.py`](common/todo.py)、[`common/handoff.py`](common/handoff.py) |
 | プロンプト、TODO の更新方針、detail・split・`RESULT.json` などの固有処理    | `workflows/<workflow>/`                                                      |
 
 複数のワークフローで同じ振る舞いを共有するときは `common/` に実装し、各ワークフローから使う。
+
+## 実行記録
+
+反復するワークフロー（`todo_runner` / `todo_detail_runner`）は、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`logs/agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` と、この機能より前の行では `run_id` は null か欠けている）。
+
+実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `wrapper/logs/runs/`。gitignore 済み）。
+
+| ファイル                                       | 中身                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta.json`                                    | 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）・上限・使ったコンポーネントのエイリアスとコア・開始/終了時刻・`exit_code`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `cancelled` / `error`）・`error`・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null） |
+| `events.jsonl`                                 | エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`                                                                                                                                                                                                                                                                                                                                                                                       |
+| `iterations/NN/before/`                        | `prepare` の前の state ファイル（todo_runner は `NEXT.md` が `prepare` で消えるので、その前の中身が残る）                                                                                                                                                                                                                                                                                                                                                     |
+| `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                            |
+| `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                          |
+| `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations）                                                                                                                                                                                                                                                                                                                  |
+
+欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
 
 ## コアを足す手順
 

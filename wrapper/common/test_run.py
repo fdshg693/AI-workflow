@@ -9,6 +9,7 @@ from common.interface import AgentResult, CoreCapabilities
 from common.protect import restore_changes, snapshot
 from common.registry import Registry
 from common.run import run_agent
+from common.run_record import RunContext
 
 CONFIG = """
 [models]
@@ -217,3 +218,15 @@ def test_fake_core_runs_out_of_steps(tmp_path):
 def test_invalid_status():
     with pytest.raises(ValueError):
         AgentResult(status="done")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("run_context", "expected"),
+    [(None, (None, None)), (RunContext("rid", 3), ("rid", 3))],
+)
+def test_run_context_is_logged(tmp_path, run_context, expected):
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep()])
+    go(resolved, workdir, log, run_context=run_context)
+    (row,) = rows(log)
+    assert (row["run_id"], row["iteration"]) == expected
+    assert row["workdir"] == str(workdir.resolve())

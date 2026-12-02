@@ -82,3 +82,22 @@ def test_loop_stops(workflow, run, options, expected_calls, run_workflow):
 
     assert code == 1
     assert len(requests) == expected_calls
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_run_record(workflow, run, run_workflow, log_file):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    code, _ = run_workflow(workflow, run, [failed], argv=["prog", "goal"])
+
+    (line,) = log_file.read_text(encoding="utf-8").splitlines()
+    record = json.loads(line)
+    assert f"-{workflow}-" in record["run_id"]
+    assert record["iteration"] == 1
+    meta = json.loads(
+        (log_file.parent / "runs" / record["run_id"] / "meta.json").read_text(encoding="utf-8")
+    )
+    assert meta["run_id"] == record["run_id"]
+    assert meta["workflow"] == workflow
+    assert meta["argv"] == ["prog", "goal"]
+    assert (meta["exit_code"], meta["stop_reason"]) == (code, "agent_failed")

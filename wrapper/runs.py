@@ -23,6 +23,7 @@ from common.run_record import (
     PROMPT_FILE,
     SNAPSHOTS,
     SYSTEM_PROMPT_FILE,
+    VERIFY_LOG_FILE,
     IterationRecord,
     RunNotFound,
     agent_records,
@@ -320,7 +321,17 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
         print(f"  {it.commit['subject']}")
     print(f"検証: {_verify_cell(it)}")
     if it.verify is not None:
-        tail = it.verify.get("tail") or it.verify.get("output_tail")
+        for c in it.verify.get("commands") or []:
+            status = (
+                "タイムアウト"
+                if c.get("timed_out")
+                else f"起動できません: {c['error']}"
+                if c.get("error")
+                else f"終了コード {c.get('exit_code')}"
+            )
+            print(f"  $ {c.get('command')}  （{status}、{c.get('duration_s')} 秒）")
+        print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
+        tail = it.verify.get("tail")
         if tail:
             print("  出力の末尾:")
             print("\n".join("    " + line for line in str(tail).splitlines()))

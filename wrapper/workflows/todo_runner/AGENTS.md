@@ -46,3 +46,5 @@ uv run python workflows/todo_runner/todo_runner.py "達成したい目標" --wor
 主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果は `logs/agent.jsonl` に 1 呼び出し 1 行で記録する。
 
 `--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` はコミットしない）。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとのコミット--commit)。
+
+`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとの検証--verify)。

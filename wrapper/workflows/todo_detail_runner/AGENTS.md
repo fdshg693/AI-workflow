@@ -69,3 +69,5 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "達成した�
 `--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果は `logs/agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
 `--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとのコミット--commit)。
+
+`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとの検証--verify)。

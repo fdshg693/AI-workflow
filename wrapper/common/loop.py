@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Literal, TypeVar
@@ -16,6 +16,7 @@ from common.interface import Access, AgentEvent, AgentResult
 from common.run import print_event, run_agent
 from common.run_record import RunRecorder, StopReason
 from common.todo import load_todo_state, newly_done_titles
+from common.verify import VERIFY_TIMEOUT_SECONDS, VerifyResult, failure_prompt, run_verify
 
 PostRun = TypeVar("PostRun")
 
@@ -56,6 +57,8 @@ async def run_loop(
     log_file: Path | None = None,
     recorder: RunRecorder | None = None,
     commit: bool = False,
+    verify: tuple[str, ...] = (),
+    verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す。
 
@@ -64,14 +67,18 @@ async def run_loop(
     エージェントが成功した回だけ after_run を呼び、その戻り値を made_progress に渡す。
 
     1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
-    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ コミット（commit のとき）→
-    異常終了なら中断 → 前進判定。
+    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
+    コミット（commit のとき）→ 異常終了なら中断 → 前進判定。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
     渡さなければ記録はせず、写しや保存の手順も飛ばす。
 
     commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（dogfood/ ブランチ・
     state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
     common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
+
+    verify（`--verify`）を渡すと、各反復でコマンドを workdir で順に実行する（common/verify.py。
+    コマンドごとに verify_timeout 秒）。結果は verify.json / verify.log とトレーラ `Verify:` に残し、
+    失敗したら出力の末尾を次の反復のプロンプトの末尾に足す。実行は止めず、前進判定にも使わない。
     """
     iterate = partial(
         _iterate,
@@ -84,6 +91,8 @@ async def run_loop(
         stagnant_message=stagnant_message,
         log_file=log_file,
         commit=commit,
+        verify=verify,
+        verify_timeout=verify_timeout,
     )
     if commit:
         if recorder is None:
@@ -125,15 +134,20 @@ async def _iterate(
     log_file: Path | None,
     recorder: RunRecorder | None,
     commit: bool,
+    verify: tuple[str, ...],
+    verify_timeout: int,
 ) -> tuple[int, StopReason]:
     """run_loop の本体。(終了コード, stop_reason) を返す。"""
     stagnant = 0
+    last_failure: str | None = None  # 直前の反復の検証の失敗（次のプロンプトに足す）
     for iteration in range(1, max_iterations + 1):
         if recorder is not None:
             recorder.begin_iteration(iteration)
         call = prepare(iteration)
         if isinstance(call, int):
             return call, "all_done" if call == 0 else "prepare_stopped"
+        if last_failure is not None:
+            call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{last_failure}")
         if recorder is not None:
             recorder.save_call(
                 prompt=call.prompt,
@@ -161,10 +175,16 @@ async def _iterate(
         post = after_run(result) if succeeded else None
         if recorder is not None:
             recorder.snapshot("after")
-        # Step4 の検証はここ（コミットの前）に入る。after_run の後なので反映後の状態を見る
+        checked: VerifyResult | None = None
+        if verify:  # after_run の後なので反映後の状態を検証する。異常終了の回も記録する
+            checked = run_verify(verify, workdir, verify_timeout)
+            print(checked.summary(), flush=True)
+            if recorder is not None:
+                recorder.save_verify(checked)
+            last_failure = failure_prompt(checked)
         if commit and recorder is not None:
             try:
-                _commit(workdir, recorder, iteration, call, result)
+                _commit(workdir, recorder, iteration, call, result, checked)
             except GitStepError as exc:
                 print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
                 return 1, "commit_failed"
@@ -190,7 +210,12 @@ async def _iterate(
 
 
 def _commit(
-    workdir: Path, recorder: RunRecorder, iteration: int, call: IterationCall, result: AgentResult
+    workdir: Path,
+    recorder: RunRecorder,
+    iteration: int,
+    call: IterationCall,
+    result: AgentResult,
+    checked: VerifyResult | None,
 ) -> None:
     """今回の差分をコミットし、commit.json に残す。件名は新しく done になったタスク名（無ければ outcome）。"""
     directory = recorder.iteration_dir(iteration)
@@ -208,6 +233,7 @@ def _commit(
             "Component": call.resolved.component,
             "Model": result.model or call.resolved.alias,
             "Outcome": outcome,
+            "Verify": checked.trailer() if checked is not None else None,
         },
     )
     info = commit_iteration(workdir, message, recorder.state_files)

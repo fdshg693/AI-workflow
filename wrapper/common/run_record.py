@@ -5,7 +5,7 @@
 - meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限）と終わり方（exit_code・stop_reason・合計）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
-  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json
+  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
 """
@@ -21,10 +21,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from common.interface import AgentEvent, AgentResult
 from common.paths import LOG_FILE
+
+if TYPE_CHECKING:
+    from common.verify import VerifyResult
 
 StopReason = Literal[
     "all_done",
@@ -47,7 +50,8 @@ PROMPT_FILE = "prompt.md"
 SYSTEM_PROMPT_FILE = "system_prompt.md"
 RESULT_FILE = "result.json"
 COMMIT_FILE = "commit.json"  # Step3（--commit）で書く
-VERIFY_FILE = "verify.json"  # Step4（--verify）で書く
+VERIFY_FILE = "verify.json"  # --verify のときだけ。要約（ok・コマンドごとの終了コード・出力の末尾）
+VERIFY_LOG_FILE = "verify.log"  # --verify のときだけ。全出力
 
 
 @dataclass(frozen=True)
@@ -252,6 +256,13 @@ class RunRecorder:
         """commit.json を書く（`--commit` のときだけ）。差分が無かった回は null。"""
         assert self._iteration is not None, "begin_iteration の前には呼べません"
         _write_json(self.iteration_dir(self._iteration) / COMMIT_FILE, commit)
+
+    def save_verify(self, verify: VerifyResult) -> None:
+        """verify.json（要約）と verify.log（全出力）を書く（`--verify` のときだけ）。"""
+        assert self._iteration is not None, "begin_iteration の前には呼べません"
+        directory = self.iteration_dir(self._iteration)
+        _write_json(directory / VERIFY_FILE, verify.to_record())
+        (directory / VERIFY_LOG_FILE).write_text(verify.log_text(), encoding="utf-8")
 
     def context(self) -> RunContext:
         return RunContext(self.run_id, self._iteration)

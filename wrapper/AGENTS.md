@@ -20,9 +20,10 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
   - `run_record.py` — 反復ワークフローの実行記録（`run_id`・`logs/runs/<run_id>/`）。[実行記録](#実行記録)
   - `git_step.py` — `--commit` の反復ごとのコミット（起動時の検査・トレーラ付きメッセージ・`git commit --no-verify`）。[反復ごとのコミット](#反復ごとのコミット--commit)
+  - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
-  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit`）
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--verify-timeout`）
 - [`runs.py`](runs.py) — 実行記録を引く CLI（`list` / `show`）。[実行記録](#実行記録)
 - [`cores/<name>/`](cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
 - [`workflows/<workflow>/`](workflows/AGENTS.md) — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
@@ -46,6 +47,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | 反復の進行、上限、停滞、異常終了の処理                                      | [`common/loop.py`](common/loop.py)                                           |
 | 実行記録（`run_id`・実行ディレクトリ・反復ごとの state の写し）             | [`common/run_record.py`](common/run_record.py)                               |
 | 反復ごとのコミット（`--commit`）                                            | [`common/git_step.py`](common/git_step.py)                                   |
+| 反復ごとの検証（`--verify`）                                                | [`common/verify.py`](common/verify.py)                                       |
 | `todo.json` の読み込み・完了判定、`NEXT.md` の読み取り・消去                | [`common/todo.py`](common/todo.py)、[`common/handoff.py`](common/handoff.py) |
 | プロンプト、TODO の更新方針、detail・split・`RESULT.json` などの固有処理    | `workflows/<workflow>/`                                                      |
 
@@ -67,6 +69,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations）                                                                                                                                                                                                                                                                                                                                    |
 | `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                             |
+| `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                          |
 
 欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
 
@@ -77,9 +80,21 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 - 起動できるのは、workdir が Git のワークツリーで、ブランチが `dogfood/` で始まり、state ファイル（`todo.json` / `NEXT.md` / `RESULT.json`）以外に未コミットの変更が無く、リポジトリ全体でステージ済みの変更も無いときだけ。満たさなければ実行ディレクトリを作らずに exit 1
 - ステージは `git add -A -- . ':(exclude)<state ファイル>'`（cwd = workdir）。workdir の外と state ファイルはコミットしない（state の推移は実行ディレクトリの写しで追う）
 - 異常終了・違反の回もコミットしてから中断する。キャンセル（Ctrl+C）の回はコミットしない。コミットに失敗したら `stop_reason = commit_failed` で中断
-- 件名は `dogfood(<workflow>): iter <N> <新しく done になったタスク名、無ければ outcome>`。本文のトレーラは `Run-Id:` / `Iteration:` / `Component:` / `Model:` / `Outcome:`（`success` / `failed` などの status、違反があれば `violation`）
+- 件名は `dogfood(<workflow>): iter <N> <新しく done になったタスク名、無ければ outcome>`。本文のトレーラは `Run-Id:` / `Iteration:` / `Component:` / `Model:` / `Outcome:`（`success` / `failed` などの status、違反があれば `violation`）/ `Verify:`（`--verify` のときだけ。`pass (<コマンド数>)` か `fail (<何番目>/<実行数>: <終了コード N・タイムアウトなど>)`）
 - 作成者は Git の設定のまま。`Co-Authored-By` は付けない（取り込むときに `committing` スキルで正規のコミットを作る）
 - 実行からコミットへは `git log --all --grep "Run-Id: <run_id>"`、反復からは `iterations/NN/commit.json`
+
+### 反復ごとの検証（`--verify`）
+
+`todo_runner` / `todo_detail_runner` に `--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後（`after_run` と state の写しの後、コミットの前）でアプリがコマンドを workdir を cwd にして順に実行する。ドッグフーディング用で、既定では無効。
+
+- コマンドは `shlex.split` で分け、シェルを通さない。環境変数は `env KEY=VALUE cmd` の形で渡す。引用符の閉じ忘れなどは起動時に引数エラー
+- 最初に失敗したコマンドで止める。コマンドごとの上限は `--verify-timeout`（秒、既定 600）。超えたらプロセスグループごと止めて失敗にする
+- 検証コマンドがファイルを書き換えてもよい（`ruff format` など）。書き換えは直後のコミットに入る
+- 失敗したら、出力の末尾を次の反復のプロンプトの末尾に「前回の検証結果（失敗）」として足す（`iterations/NN/prompt.md` にも残る）。直前の反復の失敗だけで、持ち越さない
+- 失敗しても実行は止めず、前進判定にも使わない。異常終了の回も検証して記録する
+- エージェントにはシェルを見せないままだが、検証コマンド（pytest など）はエージェントが書き換えたコード（`conftest.py` を含む）をユーザーの権限で実行する。使い捨ての worktree・自分のリポジトリ・安いモデルの範囲で使う。出力はプロンプトに入るので、秘密情報を出すコマンドは渡さない
+- リポジトリの外の worktree では、アンブレラの設定を明示する（`-c <アンブレラ>/pyproject.toml --rootdir <worktree>`、`ruff --config <アンブレラ>/pyproject.toml`）。editable で入っているパッケージ（`automation` / `issue_to_pr` など）は `env PYTHONPATH=<worktree>/<pkg>` を付けないとメインのチェックアウトのコードを import する
 
 ### 記録の読み方（`runs.py`）
 

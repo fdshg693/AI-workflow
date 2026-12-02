@@ -10,6 +10,7 @@ from pathlib import Path
 
 from common.config import Config, Resolved, load_config
 from common.env import load_dotenv
+from common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
 
 # --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
 MAX_TURNS_CORE = "claude"
@@ -39,7 +40,7 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --verify-timeout。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -75,10 +76,27 @@ def add_loop_args(
             "dogfood/ で始まるブランチで、開始時に差分が無いときだけ起動できる"
         ),
     )
+    parser.add_argument(
+        "--verify",
+        action="append",
+        default=None,
+        metavar="COMMAND",
+        help=(
+            "各反復の後でアプリが workdir で実行する検証コマンド（複数回指定可。順に実行し最初の失敗で止める）。"
+            "シェルを通さず shlex で分ける（環境変数は `env KEY=VALUE cmd`）。"
+            "失敗したら出力の末尾を次の反復のプロンプトに足す。コマンドはエージェントが書き換えたコードを実行しうる"
+        ),
+    )
+    parser.add_argument(
+        "--verify-timeout",
+        type=int,
+        default=VERIFY_TIMEOUT_SECONDS,
+        help=f"検証コマンド 1 つあたりの上限秒数。超えたら失敗として記録する（既定: {VERIFY_TIMEOUT_SECONDS}）",
+    )
 
 
 def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config: Config) -> None:
-    for key in ("max_iterations", "max_turns", "max_stagnant"):
+    for key in ("max_iterations", "max_turns", "max_stagnant", "verify_timeout"):
         value = getattr(args, key, None)
         if value is not None and value <= 0:
             parser.error(f"--{key.replace('_', '-')} は正の整数が必要です")
@@ -87,6 +105,11 @@ def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config
             f"不明な --model {args.model!r}（許可: {config.catalog.allowed_text()}）。"
             "実 ID はカタログの id に書いてください"
         )
+    for command in getattr(args, "verify", None) or ():
+        try:
+            parse_command(command)
+        except ValueError as exc:
+            parser.error(f"--verify {command!r} を分けられません: {exc}")
 
 
 def apply_max_turns(resolved: Resolved, max_turns: int | None) -> Resolved:

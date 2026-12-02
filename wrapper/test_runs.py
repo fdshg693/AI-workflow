@@ -139,7 +139,16 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
         json.dumps({"hash": "0123456789abcdef", "subject": "s", "insertions": 3, "deletions": 1}),
         encoding="utf-8",
     )
-    (it_dir / VERIFY_FILE).write_text(json.dumps({"ok": False, "tail": "boom"}), encoding="utf-8")
+    (it_dir / VERIFY_FILE).write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "tail": "boom",
+                "commands": [{"command": "pytest -x", "exit_code": 1, "duration_s": 0.5}],
+            }
+        ),
+        encoding="utf-8",
+    )
     capsys.readouterr()
 
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
@@ -152,6 +161,7 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
 
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "1", "--log-file", str(log_file))
     assert "検証: fail" in out and "boom" in out
+    assert "$ pytest -x  （終了コード 1、0.5 秒）" in out and "verify.log" in out
 
 
 def test_show_iteration_detail(tmp_path, capsys):

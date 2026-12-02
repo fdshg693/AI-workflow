@@ -1,6 +1,8 @@
 """run() の公開インターフェースからワークフロー間の共通契約を確かめる。"""
 
 import json
+import shlex
+import sys
 from functools import partial
 
 import pytest
@@ -127,3 +129,25 @@ def test_commit_refused_outside_dogfood_branch(workflow, run, run_workflow, work
 
     assert code == 1
     assert requests == []
+
+
+_VERIFY_FAIL = shlex.join([sys.executable, "-c", "import sys; print('verify-boom'); sys.exit(1)"])
+_VERIFY_PASS = shlex.join([sys.executable, "-c", "print('verify-ok')"])
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize(
+    "command, injected",
+    [pytest.param(_VERIFY_FAIL, True, id="fail"), pytest.param(_VERIFY_PASS, False, id="pass")],
+)
+def test_verify_failure_injected_into_next_prompt(workflow, run, command, injected, run_workflow):
+    steps = [FakeStep() for _ in range(5)]
+
+    _, requests = run_workflow(
+        workflow, run, steps, max_iterations=2, max_stagnant=5, verify=(command,)
+    )
+
+    assert len(requests) == 2
+    assert "前回の検証結果（失敗）" not in requests[0].prompt
+    assert ("verify-boom" in requests[1].prompt) is injected
+    assert ("前回の検証結果（失敗）" in requests[1].prompt) is injected

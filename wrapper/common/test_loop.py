@@ -432,3 +432,94 @@ def test_commit_requires_recorder(tmp_path, loop_setup):
     _, _, call = loop_setup
     with pytest.raises(ValueError, match="recorder"):
         run_test_loop(tmp_path, lambda _: call, commit=True)
+
+
+# --- verify（--verify） ---
+
+
+def _py(code):
+    import shlex
+    import sys
+
+    return shlex.join([sys.executable, "-c", code])
+
+
+FAIL_UNLESS_FIXED = _py(
+    "import os, sys; ok = os.path.exists('fixed.txt'); print('ok' if ok else 'boom'); sys.exit(0 if ok else 1)"
+)
+
+
+def test_verify_failure_is_injected_into_next_prompt_only(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    recorder = RunRecorder(
+        "test_loop",
+        goal="goal",
+        workdir=workdir,
+        state_files=(),
+        log_file=tmp_path / "logs" / "a.jsonl",
+    )
+    core.steps.extend([FakeStep(), FakeStep(writes={"fixed.txt": "y"}), FakeStep()])
+
+    code = run_test_loop(
+        workdir,
+        lambda i: call if i <= 3 else 0,
+        recorder=recorder,
+        verify=(FAIL_UNLESS_FIXED,),
+    )
+
+    assert code == 0
+    prompts = [r.prompt for r in core.requests]
+    assert "前回の検証結果（失敗）" not in prompts[0]
+    assert "前回の検証結果（失敗）" in prompts[1] and "boom" in prompts[1]
+    assert "前回の検証結果（失敗）" not in prompts[2]  # 直ったら持ち越さない
+    saved = (recorder.iteration_dir(2) / "prompt.md").read_text(encoding="utf-8")
+    assert "前回の検証結果（失敗）" in saved
+    first = json.loads((recorder.iteration_dir(1) / "verify.json").read_text(encoding="utf-8"))
+    assert first["ok"] is False and first["tail"] == "boom"
+    assert "boom" in (recorder.iteration_dir(1) / "verify.log").read_text(encoding="utf-8")
+    second = json.loads((recorder.iteration_dir(2) / "verify.json").read_text(encoding="utf-8"))
+    assert second["ok"] is True
+    out = capsys.readouterr().out
+    assert "検証: fail" in out and "検証: pass" in out
+
+
+def test_verify_does_not_affect_progress_or_stop(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps.extend([FakeStep() for _ in range(3)])
+
+    code = run_test_loop(tmp_path, lambda i: call if i <= 3 else 0, verify=(FAIL_UNLESS_FIXED,))
+
+    assert code == 0
+    assert len(core.requests) == 3
+
+
+def test_verify_runs_on_failed_iteration_and_goes_into_trailer(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    core.steps.append(FakeStep(writes={"half.txt": "x"}, result=AgentResult(status="failed")))
+
+    assert run_commit_loop(workdir, recorder, lambda _: call, verify=(FAIL_UNLESS_FIXED,)) == 1
+
+    body = git(workdir, "log", "-1", "--format=%b")
+    assert "Verify: fail (1/1: 終了コード 1)" in body
+    assert (recorder.iteration_dir(1) / "verify.json").is_file()
+
+
+def test_verify_output_formatter_change_is_committed(tmp_path, loop_setup):
+    """検証コマンドの書き換え（ruff format の代わり）は直後のコミットに入る。"""
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    core.steps.append(FakeStep(writes={"a.txt": "a"}))
+
+    run_commit_loop(
+        workdir,
+        recorder,
+        lambda i: call if i == 1 else 0,
+        verify=(_py("open('formatted.txt', 'w').write('f')"),),
+    )
+
+    files = git(workdir, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert sorted(files) == ["a.txt", "formatted.txt"]
+    assert "Verify: pass (1)" in git(workdir, "log", "-1", "--format=%b")

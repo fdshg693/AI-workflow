@@ -45,6 +45,7 @@ from common.interface import AgentEvent, AgentResult
 from common.loop import IterationCall, resolve_loop_limits, run_loop
 from common.run import print_event
 from common.run_record import RunRecorder
+from common.verify import VERIFY_TIMEOUT_SECONDS
 from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 from constants import NEXT_FILE, RESULT_FILE
 from prompts import build_prompt, build_system_prompt
@@ -103,10 +104,13 @@ async def run(
     log_file: Path | None = None,
     argv: Sequence[str] | None = None,
     commit: bool = False,
+    verify: Sequence[str] = (),
+    verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
 ) -> int:
     """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
 
-    commit=True（--commit）は反復ごとにコミットする（common/loop.py の run_loop を参照）。
+    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する
+    （common/loop.py の run_loop を参照）。
     """
     max_iterations, max_stagnant = resolve_loop_limits(
         config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
@@ -260,6 +264,8 @@ async def run(
         log_file=log_file,
         recorder=recorder,
         commit=commit,
+        verify=tuple(verify),
+        verify_timeout=verify_timeout,
     )
 
 
@@ -284,6 +290,8 @@ def main() -> None:
             max_stagnant=args.max_stagnant,
             argv=sys.argv,
             commit=args.commit,
+            verify=args.verify or (),
+            verify_timeout=args.verify_timeout,
         )
     )
     raise SystemExit(exit_code)

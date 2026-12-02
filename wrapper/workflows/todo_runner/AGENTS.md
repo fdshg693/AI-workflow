@@ -44,3 +44,5 @@ uv run python workflows/todo_runner/todo_runner.py "達成したい目標" --wor
 ```
 
 主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果は `logs/agent.jsonl` に 1 呼び出し 1 行で記録する。
+
+`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` はコミットしない）。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとのコミット--commit)。

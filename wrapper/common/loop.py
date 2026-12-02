@@ -11,9 +11,11 @@ from typing import Literal, TypeVar
 import anyio
 
 from common.config import Config, Resolved
+from common.git_step import GitStepError, build_message, check_commit_ready, commit_iteration
 from common.interface import Access, AgentEvent, AgentResult
 from common.run import print_event, run_agent
 from common.run_record import RunRecorder, StopReason
+from common.todo import load_todo_state, newly_done_titles
 
 PostRun = TypeVar("PostRun")
 
@@ -53,6 +55,7 @@ async def run_loop(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     recorder: RunRecorder | None = None,
+    commit: bool = False,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す。
 
@@ -61,9 +64,14 @@ async def run_loop(
     エージェントが成功した回だけ after_run を呼び、その戻り値を made_progress に渡す。
 
     1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
-    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 異常終了なら中断 → 前進判定。
+    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ コミット（commit のとき）→
+    異常終了なら中断 → 前進判定。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
     渡さなければ記録はせず、写しや保存の手順も飛ばす。
+
+    commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（dogfood/ ブランチ・
+    state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
+    common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
     """
     iterate = partial(
         _iterate,
@@ -75,7 +83,15 @@ async def run_loop(
         made_progress=made_progress,
         stagnant_message=stagnant_message,
         log_file=log_file,
+        commit=commit,
     )
+    if commit:
+        if recorder is None:
+            raise ValueError("commit=True には recorder が必要です")
+        reason = check_commit_ready(workdir, recorder.state_files)
+        if reason is not None:
+            print(f"--commit で起動できません: {reason}", flush=True)
+            return 1
     if recorder is None:
         code, _ = await iterate(on_event=on_event, recorder=None)
         return code
@@ -108,6 +124,7 @@ async def _iterate(
     on_event: Callable[[AgentEvent], None] | None,
     log_file: Path | None,
     recorder: RunRecorder | None,
+    commit: bool,
 ) -> tuple[int, StopReason]:
     """run_loop の本体。(終了コード, stop_reason) を返す。"""
     stagnant = 0
@@ -144,7 +161,13 @@ async def _iterate(
         post = after_run(result) if succeeded else None
         if recorder is not None:
             recorder.snapshot("after")
-        # Step3・4 の検証とコミットはここに入る（after_run の後なので反映後の状態を見る）
+        # Step4 の検証はここ（コミットの前）に入る。after_run の後なので反映後の状態を見る
+        if commit and recorder is not None:
+            try:
+                _commit(workdir, recorder, iteration, call, result)
+            except GitStepError as exc:
+                print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
+                return 1, "commit_failed"
 
         if not succeeded:
             print(
@@ -164,3 +187,32 @@ async def _iterate(
 
     print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
     return 1, "max_iterations"
+
+
+def _commit(
+    workdir: Path, recorder: RunRecorder, iteration: int, call: IterationCall, result: AgentResult
+) -> None:
+    """今回の差分をコミットし、commit.json に残す。件名は新しく done になったタスク名（無ければ outcome）。"""
+    directory = recorder.iteration_dir(iteration)
+    titles = newly_done_titles(
+        load_todo_state(directory / "before"), load_todo_state(directory / "after")
+    )
+    outcome = "violation" if result.violations else result.status
+    message = build_message(
+        recorder.workflow,
+        iteration,
+        ", ".join(titles) or outcome,
+        {
+            "Run-Id": recorder.run_id,
+            "Iteration": iteration,
+            "Component": call.resolved.component,
+            "Model": result.model or call.resolved.alias,
+            "Outcome": outcome,
+        },
+    )
+    info = commit_iteration(workdir, message, recorder.state_files)
+    recorder.save_commit(info)
+    if info is None:
+        print("コミット: 差分なし", flush=True)
+    else:
+        print(f"コミット: {info['hash'][:8]} {info['subject']}", flush=True)

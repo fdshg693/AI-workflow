@@ -102,8 +102,12 @@ async def run(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     argv: Sequence[str] | None = None,
+    commit: bool = False,
 ) -> int:
-    """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。"""
+    """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
+
+    commit=True（--commit）は反復ごとにコミットする（common/loop.py の run_loop を参照）。
+    """
     max_iterations, max_stagnant = resolve_loop_limits(
         config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
     )
@@ -255,6 +259,7 @@ async def run(
         on_event=on_event,
         log_file=log_file,
         recorder=recorder,
+        commit=commit,
     )
 
 
@@ -278,6 +283,7 @@ def main() -> None:
             max_turns=args.max_turns,
             max_stagnant=args.max_stagnant,
             argv=sys.argv,
+            commit=args.commit,
         )
     )
     raise SystemExit(exit_code)

@@ -5,7 +5,7 @@
 - meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限）と終わり方（exit_code・stop_reason・合計）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
-  prompt.md・system_prompt.md・result.json
+  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
 """
@@ -32,6 +32,7 @@ StopReason = Literal[
     "agent_failed",
     "stagnant",
     "max_iterations",
+    "commit_failed",
     "cancelled",
     "error",
 ]
@@ -246,6 +247,11 @@ class RunRecorder:
         totals["cost_usd"] = (
             round((totals["cost_usd"] or 0) + result.cost_usd, 6) if self._cost_known else None
         )
+
+    def save_commit(self, commit: dict[str, Any] | None) -> None:
+        """commit.json を書く（`--commit` のときだけ）。差分が無かった回は null。"""
+        assert self._iteration is not None, "begin_iteration の前には呼べません"
+        _write_json(self.iteration_dir(self._iteration) / COMMIT_FILE, commit)
 
     def context(self) -> RunContext:
         return RunContext(self.run_id, self._iteration)

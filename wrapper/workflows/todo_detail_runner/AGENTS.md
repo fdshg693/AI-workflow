@@ -67,3 +67,5 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "達成した�
 ```
 
 `--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果は `logs/agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
+
+`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとのコミット--commit)。

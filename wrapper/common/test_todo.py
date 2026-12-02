@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
+from common.todo import TODO_FILE, count_done, is_all_done, load_todo_state, newly_done_titles
 
 
 def test_missing_todo(tmp_path: Path) -> None:
@@ -55,3 +55,23 @@ def test_task_progress(tmp_path: Path, tasks: list, done: int, all_done: bool) -
     assert state == {"tasks": tasks, "parse_error": None}
     assert count_done(state) == done
     assert is_all_done(state) is all_done
+
+
+def _state(*tasks):
+    return {
+        "tasks": [dict(zip(("id", "title", "status"), t, strict=True)) for t in tasks],
+        "parse_error": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (None, None, []),
+        (None, _state((1, "a", "done"), (2, "b", "pending")), ["a"]),
+        (_state((1, "a", "done")), _state((1, "a", "done"), (2, "b", "done")), ["b"]),
+        (_state((1, "a", "in_progress")), _state((1, "a", "in_progress")), []),
+    ],
+)
+def test_newly_done_titles(before, after, expected) -> None:
+    assert newly_done_titles(before, after) == expected

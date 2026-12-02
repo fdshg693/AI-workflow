@@ -39,7 +39,7 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -66,6 +66,14 @@ def add_loop_args(
         type=int,
         default=settings["max_stagnant"],
         help=f"前進しないまま許容する連続回数（既定: {settings['max_stagnant']}）",
+    )
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help=(
+            "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
+            "dogfood/ で始まるブランチで、開始時に差分が無いときだけ起動できる"
+        ),
     )
 
 

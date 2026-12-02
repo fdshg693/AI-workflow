@@ -10,6 +10,7 @@ import todo_detail_runner
 import todo_runner
 from common.fake_core import FakeStep
 from common.interface import AgentResult
+from common.test_git_step import git, make_repo
 
 _LOOPS = [
     pytest.param("todo_runner", partial(todo_runner.run, "goal"), id="todo_runner"),
@@ -101,3 +102,28 @@ def test_run_record(workflow, run, run_workflow, log_file):
     assert meta["workflow"] == workflow
     assert meta["argv"] == ["prog", "goal"]
     assert (meta["exit_code"], meta["stop_reason"]) == (code, "agent_failed")
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_per_iteration(workflow, run, run_workflow, workdir, log_file):
+    make_repo(workdir)
+    steps = [FakeStep(writes={f"out{i}.txt": str(i)}) for i in range(5)]
+
+    run_workflow(workflow, run, steps, max_iterations=2, max_stagnant=5, commit=True)
+
+    run_id = json.loads(log_file.read_text(encoding="utf-8").splitlines()[0])["run_id"]
+    subjects = git(workdir, "log", "--format=%s", f"--grep=Run-Id: {run_id}").splitlines()
+    assert subjects == [
+        f"dogfood({workflow}): iter 2 success",
+        f"dogfood({workflow}): iter 1 success",
+    ]
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_refused_outside_dogfood_branch(workflow, run, run_workflow, workdir):
+    make_repo(workdir, branch="main")
+
+    code, requests = run_workflow(workflow, run, [FakeStep()], commit=True)
+
+    assert code == 1
+    assert requests == []

@@ -10,6 +10,7 @@ from common.interface import AgentEvent, AgentResult
 from common.loop import IterationCall, resolve_loop_limits, run_loop
 from common.registry import Registry
 from common.run_record import RunRecorder
+from common.test_git_step import git, make_repo
 
 CONFIG = """
 [models]
@@ -333,3 +334,101 @@ def test_recorder_finishes_on_exception(tmp_path, loop_setup, exc, stop_reason, 
     assert (meta["exit_code"], meta["stop_reason"], meta["error"]) == (None, stop_reason, error)
     directory = recorder.run_dir / "iterations" / "01"
     assert (directory / "prompt.md").exists() and not (directory / "result.json").exists()
+
+
+# --- commit（--commit） ---
+
+
+def make_commit_setup(tmp_path):
+    """workdir を一時リポジトリ（dogfood/ ブランチ）にし、記録はその外に置く。"""
+    workdir = make_repo(tmp_path / "repo")
+    recorder = RunRecorder(
+        "test_loop",
+        goal="goal",
+        workdir=workdir,
+        state_files=("todo.json",),
+        log_file=tmp_path / "logs" / "agent.jsonl",
+    )
+    return workdir, recorder
+
+
+def run_commit_loop(workdir, recorder, prepare, **overrides):
+    return run_test_loop(
+        workdir,
+        prepare,
+        log_file=recorder.run_dir.parent.parent / "agent.jsonl",
+        recorder=recorder,
+        commit=True,
+        **overrides,
+    )
+
+
+def test_commit_each_iteration_with_trailers(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    todo = '{"tasks": [{"id": 1, "title": "%s", "status": "%s"}]}'
+    core.steps.extend(
+        [
+            FakeStep(writes={"a.txt": "a\n", "todo.json": todo % ("write a", "done")}),
+            FakeStep(writes={"todo.json": todo % ("write a", "done")}),  # state だけ = 差分なし
+        ]
+    )
+
+    code = run_commit_loop(workdir, recorder, lambda i: call if i <= 2 else 0)
+
+    assert code == 0
+    log = git(workdir, "log", "--format=%s%n%b%x00", f"--grep=Run-Id: {recorder.run_id}")
+    (entry,) = [e.strip() for e in log.split("\0") if e.strip()]
+    assert entry.splitlines()[0] == "dogfood(test_loop): iter 1 write a"
+    assert f"Run-Id: {recorder.run_id}" in entry
+    for trailer in ("Iteration: 1", "Component: worker", "Model: m", "Outcome: success"):
+        assert trailer in entry
+    first = json.loads((recorder.iteration_dir(1) / "commit.json").read_text(encoding="utf-8"))
+    assert first["hash"] == git(workdir, "rev-parse", "HEAD")
+    assert first["insertions"] == 1
+    assert json.loads((recorder.iteration_dir(2) / "commit.json").read_text("utf-8")) is None
+    assert git(workdir, "status", "--porcelain") == "?? todo.json"
+    out = capsys.readouterr().out
+    assert "コミット: 差分なし" in out
+
+
+def test_commit_failed_iteration_before_stopping(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    core.steps.append(FakeStep(writes={"half.txt": "x"}, result=AgentResult(status="failed")))
+
+    assert run_commit_loop(workdir, recorder, lambda _: call) == 1
+
+    assert git(workdir, "log", "-1", "--format=%s") == "dogfood(test_loop): iter 1 failed"
+    assert read_meta(recorder)["stop_reason"] == "agent_failed"
+
+
+def test_commit_refused_on_other_branch_without_record(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    git(workdir, "switch", "-q", "main")
+
+    assert run_commit_loop(workdir, recorder, lambda _: call) == 1
+
+    assert core.requests == []
+    assert not recorder.run_dir.exists()
+    assert "--commit で起動できません" in capsys.readouterr().out
+
+
+def test_commit_failure_stops_run(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    git(workdir, "config", "commit.gpgsign", "true")
+    git(workdir, "config", "gpg.program", "false")
+    core.steps.extend([FakeStep(writes={"a.txt": "a"}), FakeStep()])
+
+    assert run_commit_loop(workdir, recorder, lambda _: call) == 1
+
+    assert len(core.requests) == 1
+    assert read_meta(recorder)["stop_reason"] == "commit_failed"
+
+
+def test_commit_requires_recorder(tmp_path, loop_setup):
+    _, _, call = loop_setup
+    with pytest.raises(ValueError, match="recorder"):
+        run_test_loop(tmp_path, lambda _: call, commit=True)

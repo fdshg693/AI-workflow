@@ -33,3 +33,23 @@ def is_all_done(state: dict | None) -> bool:
     if not state or state["parse_error"] or not state["tasks"]:
         return False
     return all(isinstance(t, dict) and t.get("status") == "done" for t in state["tasks"])
+
+
+def newly_done_titles(before: dict | None, after: dict | None) -> list[str]:
+    """before では done でなく after で done になったタスクの title（after の並び順）。"""
+
+    def done_ids(state: dict | None) -> set:
+        if not state:
+            return set()
+        return {
+            t.get("id") for t in state["tasks"] if isinstance(t, dict) and t.get("status") == "done"
+        }
+
+    if not after:
+        return []
+    already = done_ids(before)
+    return [
+        str(t.get("title") or t.get("id"))
+        for t in after["tasks"]
+        if isinstance(t, dict) and t.get("status") == "done" and t.get("id") not in already
+    ]

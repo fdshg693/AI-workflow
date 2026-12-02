@@ -36,6 +36,17 @@ StopReason = Literal[
     "error",
 ]
 Snapshot = Literal["before", "agent", "after"]
+SNAPSHOTS: tuple[Snapshot, ...] = ("before", "agent", "after")
+
+# 実行ディレクトリのレイアウト。書く側（RunRecorder）と読む側（runs.py）で共有する。
+META_FILE = "meta.json"
+EVENTS_FILE = "events.jsonl"
+ITERATIONS_DIR = "iterations"
+PROMPT_FILE = "prompt.md"
+SYSTEM_PROMPT_FILE = "system_prompt.md"
+RESULT_FILE = "result.json"
+COMMIT_FILE = "commit.json"  # Step3（--commit）で書く
+VERIFY_FILE = "verify.json"  # Step4（--verify）で書く
 
 
 @dataclass(frozen=True)
@@ -174,11 +185,11 @@ class RunRecorder:
         return self._meta
 
     def _write_meta(self) -> None:
-        _write_json(self.run_dir / "meta.json", self._meta)
+        _write_json(self.run_dir / META_FILE, self._meta)
 
     # --- 反復 ---
     def iteration_dir(self, iteration: int) -> Path:
-        return self.run_dir / "iterations" / f"{iteration:02d}"
+        return self.run_dir / ITERATIONS_DIR / f"{iteration:02d}"
 
     def begin_iteration(self, iteration: int) -> None:
         """prepare の前に呼ぶ。state ファイルを before/ に写す。"""
@@ -204,9 +215,9 @@ class RunRecorder:
         """実際に渡したプロンプトを書き、使ったコンポーネントを meta に足す。"""
         assert self._iteration is not None, "begin_iteration の前には呼べません"
         directory = self.iteration_dir(self._iteration)
-        (directory / "prompt.md").write_text(prompt, encoding="utf-8")
+        (directory / PROMPT_FILE).write_text(prompt, encoding="utf-8")
         if system_prompt is not None:
-            (directory / "system_prompt.md").write_text(system_prompt, encoding="utf-8")
+            (directory / SYSTEM_PROMPT_FILE).write_text(system_prompt, encoding="utf-8")
         self._meta["components"].setdefault(component, {"alias": alias, "core": core})
         self._last_call = {"component": component, "alias": alias, "core": core}
 
@@ -224,7 +235,7 @@ class RunRecorder:
             "cost_usd": result.cost_usd,
             "violations": list(result.violations),
         }
-        _write_json(self.iteration_dir(self._iteration) / "result.json", summary)
+        _write_json(self.iteration_dir(self._iteration) / RESULT_FILE, summary)
 
         totals = self._meta["totals"]
         totals["iterations"] += 1
@@ -244,7 +255,7 @@ class RunRecorder:
         self, on_event: Callable[[AgentEvent], None] | None
     ) -> Callable[[AgentEvent], None]:
         """events.jsonl に追記してから on_event（None なら表示なし）を呼ぶ関数を返す。"""
-        path = self.run_dir / "events.jsonl"
+        path = self.run_dir / EVENTS_FILE
 
         def handle(event: AgentEvent) -> None:
             line = {
@@ -259,3 +270,149 @@ class RunRecorder:
                 on_event(event)
 
         return handle
+
+
+# --- 読む側（runs.py）の小道具 ---
+class RunNotFound(LookupError):
+    """run_id（前方一致）に当たる実行ディレクトリが無い、または複数に当たった。"""
+
+
+@dataclass(frozen=True)
+class IterationRecord:
+    """反復ディレクトリ 1 つの中身。無いファイルは None。"""
+
+    number: int
+    path: Path
+    result: dict[str, Any] | None
+    commit: dict[str, Any] | None
+    verify: dict[str, Any] | None
+    has_commit_file: bool  # commit.json があるか（中身が null = 差分なし、と区別する）
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    """壊れた行（書きかけなど）は飛ばす。"""
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def list_run_dirs(log_file: Path | None = None) -> list[Path]:
+    """meta.json を持つ実行ディレクトリを新しい順に返す（run_id の名前順 = 時刻順）。"""
+    root = runs_dir(log_file)
+    if not root.is_dir():
+        return []
+    dirs = [d for d in root.iterdir() if (d / META_FILE).is_file()]
+    return sorted(dirs, key=lambda d: d.name, reverse=True)
+
+
+def resolve_run_dir(prefix: str, log_file: Path | None = None) -> Path:
+    """run_id か、その前方一致（無ければ後方一致）で実行ディレクトリを 1 つに決める。0 件・複数件は RunNotFound。"""
+    dirs = list_run_dirs(log_file)
+    exact = [d for d in dirs if d.name == prefix]
+    if exact:
+        return exact[0]
+    hits = [d for d in dirs if d.name.startswith(prefix)]
+    if not hits:  # 末尾の 16 進（`-b56e`）だけでも引けるようにする
+        hits = [d for d in dirs if d.name.endswith(prefix)]
+    if not hits:
+        raise RunNotFound(f"実行が見つかりません: {prefix}（場所: {runs_dir(log_file)}）")
+    if len(hits) > 1:
+        names = "\n".join(f"  {d.name}" for d in hits)
+        raise RunNotFound(f"前方一致が複数あります: {prefix}\n{names}")
+    return hits[0]
+
+
+def read_meta(run_dir: Path) -> dict[str, Any]:
+    return _read_json(run_dir / META_FILE)
+
+
+def read_iterations(run_dir: Path) -> list[IterationRecord]:
+    """反復ディレクトリを番号順に読む。"""
+    root = run_dir / ITERATIONS_DIR
+    if not root.is_dir():
+        return []
+    records = []
+    for d in sorted(root.iterdir()):
+        if not (d.is_dir() and d.name.isdigit()):
+            continue
+
+        def opt(name: str, d: Path = d) -> Any:
+            path = d / name
+            return _read_json(path) if path.is_file() else None
+
+        records.append(
+            IterationRecord(
+                number=int(d.name),
+                path=d,
+                result=opt(RESULT_FILE),
+                commit=opt(COMMIT_FILE),
+                verify=opt(VERIFY_FILE),
+                has_commit_file=(d / COMMIT_FILE).is_file(),
+            )
+        )
+    return sorted(records, key=lambda r: r.number)
+
+
+def read_events(run_dir: Path, iteration: int | None = None) -> list[dict[str, Any]]:
+    """events.jsonl の行。iteration を渡すとその反復の行だけ。"""
+    rows = _read_jsonl(run_dir / EVENTS_FILE)
+    if iteration is None:
+        return rows
+    return [row for row in rows if row.get("iteration") == iteration]
+
+
+def agent_records(run_id: str, log_file: Path | None = None) -> list[dict[str, Any]]:
+    """agent.jsonl から run_id の行を拾う（run_id の無い旧い行は当たらない）。"""
+    return [row for row in _read_jsonl(log_file or LOG_FILE) if row.get("run_id") == run_id]
+
+
+def find_commits(run_id: str, git_dir: str | Path | None) -> list[dict[str, str]]:
+    """共通 Git ディレクトリから、run_id に結び付くコミットを探す。
+
+    反復ごとのコミット（トレーラ `Run-Id: <id>`。ブランチが残っている間だけ）と、
+    取り込んだコミット（本文の `Dogfood-Run: <id>`）。Git ディレクトリが無ければ空。
+    """
+    if git_dir is None or not Path(git_dir).is_dir():
+        return []
+    found: dict[str, dict[str, str]] = {}
+    for kind, pattern in (("iteration", f"Run-Id: {run_id}"), ("merged", f"Dogfood-Run: {run_id}")):
+        try:
+            done = subprocess.run(
+                [
+                    "git",
+                    "--git-dir",
+                    str(git_dir),
+                    "log",
+                    "--all",
+                    "--fixed-strings",
+                    "--grep",
+                    pattern,
+                    "--format=%H%x09%s",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if done.returncode != 0:
+            continue
+        for line in done.stdout.splitlines():
+            sha, _, subject = line.partition("\t")
+            found.setdefault(sha, {"hash": sha, "subject": subject, "kind": kind})
+    return list(found.values())

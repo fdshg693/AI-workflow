@@ -230,16 +230,16 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 ## macOS での確認手順
 
-移行の後に、専用ユーザーか隔離環境で次を確認する。テスト用の ISSUE とテスト用リポジトリを使い、本番のリポジトリには触れない。各項目の結果は本プラン（アンブレラの `plans/automation-restructure/05-docs-and-cutover.md`）の progress に記録する。
+移行の後に、専用ユーザーか隔離環境で次を確認する。テスト用の ISSUE とテスト用リポジトリを使い、本番のリポジトリには触れない。実施したら、日付と各項目の結果をこの節の「状態」に書く。
 
-状態: 未実施。
+状態: 未実施（2026-11-30 の構成変更の時点では、macOS の実機で確認していない）。
 
 1. `automation issue poll` を設定の `repository` に対して手動で 1 周期実行し、既存の試行記録がある ISSUE がスキップされることを確認する（`automation issue attempts show` で試行済みを確かめる）。
 2. 引数を表示する route（見本の `tool:echo`）を付けたテスト ISSUE で、ログにリポジトリ・ISSUE 番号・ラベルが出ることを確認する。
 3. route を `tool:claude-code`（`python -m issue_to_pr`）に切り替え、テスト用リポジトリで PR の作成と ISSUE への返信まで通ることを確認する（[issue-to-pr の確認手順](../issue-to-pr/README.md#github-テスト用リポジトリで確認する)）。
 4. `automation timer sync --dry-run`・`sync`・`list` で登録し、LaunchAgent（`com.fdshg693.automation.timer.<hash>`）から `github-issue-poll` が発火することを確認する。発火時刻と `last exit code` を記録する。
 
-旧プラン（ai-schedule-macos と schedule-trigger-runner）の 04 から引き継いだ項目も、隔離環境で確認する。
+旧構成（ai-schedule）で未確認だった次の項目も、隔離環境で確認する。
 
 5. GUI ログアウト時に、稼働中のジョブの子孫プロセスが終わること。再ログイン後に登録が残り、次の発火で動くこと。
 6. スリープ中に予定された日次・週次の回が、復帰後にまとめて起動すること。
@@ -247,7 +247,7 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 ## Windows 実機の確認項目
 
-状態: 未確認。Windows 実機では、まだ実行していない。専用のテスト環境で、空白と日本語を含むパスに Python 環境・設定 YAML・作業ディレクトリを置いて確認する。`sync` は `\Automation\` 配下全体を対象にするため、稼働中の環境では全ジョブを含む YAML を使う。実施したら日付・Windows のバージョン・結果を本プランの progress に記録する。
+状態: 未確認（2026-11-30 の構成変更の時点では、Windows 実機で実行していない）。専用のテスト環境で、空白と日本語を含むパスに Python 環境・設定 YAML・作業ディレクトリを置いて確認する。`sync` は `\Automation\` 配下全体を対象にするため、稼働中の環境では全ジョブを含む YAML を使う。実施したら、日付・Windows のバージョン・各項目の結果をこの節の「状態」に書く。
 
 1. 旧 `script` ジョブの登録と起動を、切替の前の基準として確認する。そのうえで同じ名前の `command` に置き換えて再同期し、旧 `\AI-Schedule\` のタスクが残っていないことを確認する（[旧登録の確認と削除](#旧登録の確認と削除)）。
 2. テストジョブの子コマンドで受け取った引数（空白・日本語・二重引用符を含む値）をファイルに記録し、`{trigger: job_name}` と `{trigger: started_at}` が一つの値ずつ届くことを確認する。

@@ -110,6 +110,23 @@ def test_resolve_prefix(tmp_path, capsys):
     assert code == 1 and "aaaa" in err and "aabb" in err
 
 
+def test_resolve_not_found_lists_newest_five(tmp_path):
+    for day in range(1, 8):
+        _, log_file = make_run(tmp_path, f"202612{day:02d}T000000Z-todo_runner-{day:04x}")
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", log_file)
+    msg = str(exc_info.value)
+    assert "実行が見つかりません: nope" in msg
+    listed = [line.strip() for line in msg.splitlines()[2:]]
+    assert listed == [f"202612{day:02d}T000000Z-todo_runner-{day:04x}" for day in range(7, 2, -1)]
+
+
+def test_resolve_not_found_without_runs_has_no_candidates(tmp_path):
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", tmp_path / "logs" / "agent.jsonl")
+    assert "候補" not in str(exc_info.value)
+
+
 def test_show_table_and_transcript(tmp_path, capsys):
     run_id = "20261201T000000Z-todo_runner-aaaa"
     _, log_file = make_run(tmp_path, run_id)

@@ -346,7 +346,10 @@ def resolve_run_dir(prefix: str, log_file: Path | None = None) -> Path:
     if not hits:  # 末尾の 16 進（`-b56e`）だけでも引けるようにする
         hits = [d for d in dirs if d.name.endswith(prefix)]
     if not hits:
-        raise RunNotFound(f"実行が見つかりません: {prefix}（場所: {runs_dir(log_file)}）")
+        msg = f"実行が見つかりません: {prefix}（場所: {runs_dir(log_file)}）"
+        if dirs:  # 打ち間違いに気づけるよう、新しい順に 5 件まで出す
+            msg += "\n候補（新しい順）:\n" + "\n".join(f"  {d.name}" for d in dirs[:5])
+        raise RunNotFound(msg)
     if len(hits) > 1:
         names = "\n".join(f"  {d.name}" for d in hits)
         raise RunNotFound(f"前方一致が複数あります: {prefix}\n{names}")

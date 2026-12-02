@@ -107,13 +107,16 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 
 ```sh
 uv run python runs.py list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
-uv run python runs.py show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・ターン・コスト・session_id・コミット・検証）
+uv run python runs.py show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
 uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
 - セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
+- 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
+- 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
+- `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
 - 表の OUTCOME が `stop: <reason>` の回は `prepare` がエージェントを呼ばずに止めた回（`stop.json`）。`none` の回は `result.json` も `stop.json` も無い回（コアが例外を投げた、またはこの機能より前の記録で `prepare` が止めた回）
 
 ## ドッグフーディング

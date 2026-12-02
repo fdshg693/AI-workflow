@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from common.handoff import NEXT_FILE
 from common.paths import LOG_FILE, WRAPPER_ROOT
 from common.run_record import (
     PROMPT_FILE,
@@ -34,11 +35,14 @@ from common.run_record import (
     read_meta,
     resolve_run_dir,
 )
+from common.todo import load_todo_state, newly_done_titles
 
 UMBRELLA_ROOT = WRAPPER_ROOT.parents[1]
 # ネイティブのセッション記録を agent-logs で開けるコア
 TRANSCRIPT_CORES = {"claude": "claude"}
 GOAL_WIDTH = 40
+VERIFY_SUMMARY_WIDTH = 48
+FINAL_NEXT_LINES = 20
 
 
 # --- 表示の小道具 ---
@@ -75,10 +79,36 @@ def _commit_cell(it: IterationRecord) -> str:
 
 
 def _verify_cell(it: IterationRecord) -> str:
+    """pass / fail に、verify.json の tail の最後の空でない行を要約として添える。"""
     if it.verify is None:
         return "-"
     ok = it.verify.get("ok")
-    return "pass" if ok is True else "fail" if ok is False else "?"
+    cell = "pass" if ok is True else "fail" if ok is False else "?"
+    lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
+    summary = lines[-1].strip().strip("=").strip() if lines else ""
+    return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+
+
+def _newly_done(it: IterationRecord) -> list[str] | None:
+    """before/ と after/ の todo.json から新しく done になったタスク。数えられない回は None。"""
+    after = load_todo_state(it.path / "after")
+    if after is None or after["parse_error"]:
+        return None
+    return newly_done_titles(load_todo_state(it.path / "before"), after)
+
+
+def _done_cell(titles: list[str] | None) -> str:
+    return "-" if titles is None else f"+{len(titles)}"
+
+
+def _final_next(iterations: list[IterationRecord]) -> str | None:
+    """after/ を持つ最後の反復の after/NEXT.md（空なら None）。"""
+    last = next((it for it in reversed(iterations) if (it.path / "after").is_dir()), None)
+    if last is None:
+        return None
+    path = last.path / "after" / NEXT_FILE
+    text = path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
+    return text or None
 
 
 def _outcome_cell(it: IterationRecord) -> str:
@@ -157,6 +187,8 @@ def cmd_show(args: argparse.Namespace) -> None:
     git = meta.get("git") or {}
     commits = find_commits(run_id, git.get("common_dir"))
     transcripts = [t for it in iterations if (t := _transcript(it.result))]
+    newly_done = {it.number: _newly_done(it) for it in iterations}
+    final_next = _final_next(iterations)
 
     if args.json:
         data = {
@@ -170,9 +202,11 @@ def cmd_show(args: argparse.Namespace) -> None:
                     "has_commit_file": it.has_commit_file,
                     "verify": it.verify,
                     "stop": it.stop,
+                    "newly_done": newly_done[it.number],
                 }
                 for it in iterations
             ],
+            "final_next": final_next,
             "agent_records": agent_records(run_id, args.log_file),
             "commits": commits,
             "transcripts": transcripts,
@@ -210,6 +244,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                     r.get("component") or "-",
                     _cut(r.get("model") or r.get("alias"), 28) or "-",
                     _outcome_cell(it),
+                    _done_cell(newly_done[it.number]),
                     str(r.get("num_turns") if r.get("num_turns") is not None else "-"),
                     _cost(r.get("cost_usd")),
                     str(r.get("session_id") or "-")[:8],
@@ -224,6 +259,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                     "COMPONENT",
                     "MODEL",
                     "OUTCOME",
+                    "DONE",
                     "TURNS",
                     "COST",
                     "SESSION",
@@ -233,6 +269,9 @@ def cmd_show(args: argparse.Namespace) -> None:
                 rows,
             )
         )
+        for number, titles in newly_done.items():
+            if titles and len(titles) >= 2:
+                print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
     else:
         print("（反復の記録なし）")
 
@@ -247,6 +286,12 @@ def cmd_show(args: argparse.Namespace) -> None:
         for t in transcripts:
             how = t["command"] or "なし（--iteration N --events を見る）"
             print(f"  {t['session_id'][:8]} ({t['core']}): {how}")
+    if final_next:
+        lines = final_next.splitlines()
+        print("\n最後の NEXT.md:")
+        print("\n".join("  " + line for line in lines[:FINAL_NEXT_LINES]))
+        if len(lines) > FINAL_NEXT_LINES:
+            print(f"  …（残り {len(lines) - FINAL_NEXT_LINES} 行。--json で全文）")
     print(f"\n反復の詳細: uv run python runs.py show {run_id} --iteration N [--events] [--prompt]")
 
 

@@ -170,7 +170,7 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
 
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
     line = next(line for line in out.splitlines() if line.startswith("01 "))
-    assert "01234567 +3/-1" in line and line.endswith("fail")
+    assert "01234567 +3/-1" in line and line.endswith("fail (boom)")
 
     (it_dir / COMMIT_FILE).write_text("null", encoding="utf-8")
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
@@ -179,6 +179,57 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "1", "--log-file", str(log_file))
     assert "検証: fail" in out and "boom" in out
     assert "$ pytest -x  （終了コード 1、0.5 秒）" in out and "verify.log" in out
+
+
+def test_show_verify_summary_from_last_nonempty_tail_line(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    (recorder.iteration_dir(1) / VERIFY_FILE).write_text(
+        json.dumps({"ok": True, "tail": "...\n===== 185 passed, 1 skipped in 3.2s =====\n\n"}),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert line.endswith("pass (185 passed, 1 skipped in 3.2s)")
+
+
+def _write_todo(directory, statuses):
+    directory.mkdir(parents=True, exist_ok=True)
+    tasks = [{"id": i, "title": f"t{i}", "status": s} for i, s in enumerate(statuses)]
+    (directory / "todo.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+
+
+def test_show_done_column_warning_and_final_next(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    it1 = recorder.iteration_dir(1)
+    _write_todo(it1 / "before", ["pending", "pending", "pending"])
+    _write_todo(it1 / "after", ["done", "done", "pending"])
+    recorder.begin_iteration(2)
+    it2 = recorder.iteration_dir(2)
+    _write_todo(it2 / "before", ["done", "done", "pending"])
+    _write_todo(it2 / "after", ["done", "done", "done"])
+    (it2 / "after" / "NEXT.md").write_text(
+        "\n".join(f"line {n}" for n in range(25)) + "\n", encoding="utf-8"
+    )
+    recorder.begin_iteration(3)  # 古い all_done の記録: before/ だけの回
+    (recorder.iteration_dir(3) / "before").mkdir(parents=True, exist_ok=True)
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    header = next(line for line in out.splitlines() if line.startswith("# "))
+    assert "OUTCOME  DONE" in header
+    rows = {line[:2]: line.split() for line in out.splitlines() if line[:2] in ("01", "02", "03")}
+    assert [rows[n][4] for n in ("01", "02", "03")] == ["+2", "+1", "-"]
+    assert "警告: 反復 01 で 2 件まとめて done" in out
+    assert "反復 02 で" not in out
+    assert "最後の NEXT.md:\n  line 0\n" in out
+    assert "  line 19\n" in out and "line 20" not in out and "残り 5 行" in out
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file), "--json")
+    data = json.loads(out)
+    assert [it["newly_done"] for it in data["iterations"]] == [["t0", "t1"], ["t2"], None]
+    assert data["final_next"].splitlines()[-1] == "line 24"
 
 
 def test_show_stop_reason_for_prepare_stopped_iteration(tmp_path, capsys):

@@ -5,7 +5,8 @@
 - meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限）と終わり方（exit_code・stop_reason・合計）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
-  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log
+  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
+  prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
 """
@@ -52,6 +53,7 @@ RESULT_FILE = "result.json"
 COMMIT_FILE = "commit.json"  # Step3（--commit）で書く
 VERIFY_FILE = "verify.json"  # --verify のときだけ。要約（ok・コマンドごとの終了コード・出力の末尾）
 VERIFY_LOG_FILE = "verify.log"  # --verify のときだけ。全出力
+STOP_FILE = "stop.json"  # prepare が 0/1 を返して止めた回だけ。{"reason": ...}
 
 
 @dataclass(frozen=True)
@@ -264,6 +266,11 @@ class RunRecorder:
         _write_json(directory / VERIFY_FILE, verify.to_record())
         (directory / VERIFY_LOG_FILE).write_text(verify.log_text(), encoding="utf-8")
 
+    def save_stop(self, reason: StopReason) -> None:
+        """stop.json を書く（prepare がエージェントを呼ばずに止めた回だけ）。"""
+        assert self._iteration is not None, "begin_iteration の前には呼べません"
+        _write_json(self.iteration_dir(self._iteration) / STOP_FILE, {"reason": reason})
+
     def context(self) -> RunContext:
         return RunContext(self.run_id, self._iteration)
 
@@ -304,6 +311,7 @@ class IterationRecord:
     commit: dict[str, Any] | None
     verify: dict[str, Any] | None
     has_commit_file: bool  # commit.json があるか（中身が null = 差分なし、と区別する）
+    stop: dict[str, Any] | None = None  # stop.json（prepare で止まった回）。古い記録には無い
 
 
 def _read_json(path: Path) -> Any:
@@ -382,6 +390,7 @@ def read_iterations(run_dir: Path) -> list[IterationRecord]:
                 commit=opt(COMMIT_FILE),
                 verify=opt(VERIFY_FILE),
                 has_commit_file=(d / COMMIT_FILE).is_file(),
+                stop=opt(STOP_FILE),
             )
         )
     return sorted(records, key=lambda r: r.number)

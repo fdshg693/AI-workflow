@@ -53,6 +53,7 @@ async def run_loop(
     after_run: Callable[[AgentResult], PostRun],
     made_progress: Callable[[PostRun], bool],
     stagnant_message: Callable[[int], str],
+    finished: Callable[[], bool] | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     recorder: RunRecorder | None = None,
@@ -65,12 +66,14 @@ async def run_loop(
     prepare には 1 始まりの回数を渡す。終了時は表示を済ませて 0（完了）か
     1（中断）を返し、実行を続ける場合は IterationCall を返す。
     エージェントが成功した回だけ after_run を呼び、その戻り値を made_progress に渡す。
+    finished（省略可）は成功した回のコミットの後に呼び、真なら表示を済ませた扱いで 0（all_done）を返す。
+    これで上限の回に最後のタスクを終えても max_iterations にならず、確かめるだけの反復も作らない。
 
     1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
     結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
-    コミット（commit のとき）→ 異常終了なら中断 → 前進判定。
+    コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
-    渡さなければ記録はせず、写しや保存の手順も飛ばす。
+    渡さなければ記録はせず、写しや保存の手順も飛ばす。prepare が 0/1 を返した回は stop.json に理由を残す。
 
     commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（dogfood/ ブランチ・
     state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
@@ -89,6 +92,7 @@ async def run_loop(
         after_run=after_run,
         made_progress=made_progress,
         stagnant_message=stagnant_message,
+        finished=finished,
         log_file=log_file,
         commit=commit,
         verify=verify,
@@ -130,6 +134,7 @@ async def _iterate(
     after_run: Callable[[AgentResult], PostRun],
     made_progress: Callable[[PostRun], bool],
     stagnant_message: Callable[[int], str],
+    finished: Callable[[], bool] | None,
     on_event: Callable[[AgentEvent], None] | None,
     log_file: Path | None,
     recorder: RunRecorder | None,
@@ -145,7 +150,10 @@ async def _iterate(
             recorder.begin_iteration(iteration)
         call = prepare(iteration)
         if isinstance(call, int):
-            return call, "all_done" if call == 0 else "prepare_stopped"
+            reason: StopReason = "all_done" if call == 0 else "prepare_stopped"
+            if recorder is not None:
+                recorder.save_stop(reason)
+            return call, reason
         if last_failure is not None:
             call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{last_failure}")
         if recorder is not None:
@@ -196,6 +204,10 @@ async def _iterate(
                 flush=True,
             )
             return 1, "agent_failed"
+
+        # コミットの後（その回の差分を残す）、停滞判定の前（全部 done にした回を stagnant にしない）
+        if finished is not None and finished():
+            return 0, "all_done"
 
         if made_progress(post):  # type: ignore[arg-type]
             stagnant = 0

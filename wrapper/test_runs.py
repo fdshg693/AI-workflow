@@ -181,6 +181,27 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
     assert "$ pytest -x  （終了コード 1、0.5 秒）" in out and "verify.log" in out
 
 
+def test_show_stop_reason_for_prepare_stopped_iteration(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    recorder.begin_iteration(2)
+    recorder.save_stop("all_done")
+    recorder.begin_iteration(3)  # stop.json の無い古い記録（コアの例外など）は none のまま
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    rows = {line[:2]: line for line in out.splitlines() if line[:2] in ("01", "02", "03")}
+    assert "success" in rows["01"]
+    assert "stop: all_done" in rows["02"]
+    assert " none " in rows["03"]
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "2", "--log-file", str(log_file))
+    assert "結果: なし（stop: all_done。起動時点で全タスクが完了" in out
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file), "--json")
+    stops = [it["stop"] for it in json.loads(out)["iterations"]]
+    assert stops == [None, {"reason": "all_done"}, None]
+
+
 def test_show_iteration_detail(tmp_path, capsys):
     recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
     capsys.readouterr()

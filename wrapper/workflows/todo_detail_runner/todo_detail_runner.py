@@ -126,11 +126,18 @@ async def run(
 
     iteration_state: tuple[dict | None, dict | None, str]
 
+    def finished() -> bool:
+        """全タスクが done なら完了の行を出して真。prepare（起動時点）と run_loop（反復の後）で共有する。"""
+        state = load_todo_state(workdir)
+        if not is_all_done(state):
+            return False
+        print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
+        return True
+
     def prepare(iteration: int) -> IterationCall | Literal[0, 1]:
         nonlocal iteration_state
         state = load_todo_state(workdir)
-        if is_all_done(state):
-            print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
+        if finished():
             return 0
         if state and state.get("parse_error"):
             print(
@@ -262,6 +269,7 @@ async def run(
         after_run=after_run,
         made_progress=made_progress,
         stagnant_message=stagnant_message,
+        finished=finished,
         on_event=on_event,
         log_file=log_file,
         recorder=recorder,

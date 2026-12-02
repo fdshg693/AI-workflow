@@ -60,6 +60,8 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 
 実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `wrapper/logs/runs/`。gitignore 済み）。
 
+全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に最後のタスクを終えても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、todo_detail_runner の `prepare` が中断を返したときだけ。
+
 | ファイル                                       | 中身                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `meta.json`                                    | 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）・上限・使ったコンポーネントのエイリアスとコア・開始/終了時刻・`exit_code`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・`error`・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null） |
@@ -71,8 +73,9 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations）                                                                                                                                                                                                                                                                                                                                    |
 | `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                             |
 | `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                          |
+| `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                   |
 
-欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
+欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` と `stop.json` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
 
 ### 反復ごとのコミット（`--commit`）
 
@@ -111,7 +114,7 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
 - セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
-- 表の OUTCOME が `none` の回は `result.json` が無い回（`prepare` で止まった、またはコアが例外を投げた）
+- 表の OUTCOME が `stop: <reason>` の回は `prepare` がエージェントを呼ばずに止めた回（`stop.json`）。`none` の回は `result.json` も `stop.json` も無い回（コアが例外を投げた、またはこの機能より前の記録で `prepare` が止めた回）
 
 ## ドッグフーディング
 

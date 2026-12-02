@@ -6,7 +6,14 @@ from datetime import datetime, timezone
 import pytest
 
 from common.interface import AgentEvent, AgentResult
-from common.run_record import RunContext, RunRecorder, git_info, new_run_id, runs_dir
+from common.run_record import (
+    RunContext,
+    RunRecorder,
+    git_info,
+    new_run_id,
+    read_iterations,
+    runs_dir,
+)
 
 
 def make_recorder(tmp_path, **kw):
@@ -85,6 +92,19 @@ def test_iteration_files(tmp_path):
     assert result["session_id"] == "s1" and result["component"] == "worker"
     assert recorder.context() == RunContext(recorder.run_id, 1)
     assert recorder.meta["components"] == {"worker": {"alias": "m", "core": "fake"}}
+
+
+def test_stop_file_is_read_back(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    recorder.save_stop("prepare_stopped")
+    recorder.begin_iteration(2)
+
+    assert read_json(recorder.iteration_dir(1) / "stop.json") == {"reason": "prepare_stopped"}
+    first, second = read_iterations(recorder.run_dir)
+    assert first.stop == {"reason": "prepare_stopped"} and first.result is None
+    assert second.stop is None  # 古い記録・コアの例外の回
 
 
 @pytest.mark.parametrize(

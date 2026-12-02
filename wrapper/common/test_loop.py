@@ -257,6 +257,68 @@ def test_recorder_stop_reasons(tmp_path, loop_setup, steps, prepared, exit_code,
     assert (meta["exit_code"], meta["stop_reason"]) == (exit_code, stop_reason)
 
 
+@pytest.mark.parametrize(("prepared", "reason"), [(0, "all_done"), (1, "prepare_stopped")])
+def test_recorder_writes_stop_when_prepare_stops(tmp_path, loop_setup, prepared, reason):
+    recorder = make_recorder(tmp_path)
+
+    assert run_test_loop(tmp_path, lambda _: prepared, recorder=recorder) == prepared
+    stop = json.loads((recorder.iteration_dir(1) / "stop.json").read_text(encoding="utf-8"))
+    assert stop == {"reason": reason}
+
+
+def test_finished_on_last_iteration_ends_all_done(tmp_path, loop_setup, capsys):
+    """上限の回に全完了したら max_iterations ではなく all_done（exit 0）。次の反復は作らない。"""
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    recorder = make_recorder(tmp_path)
+    order = []
+
+    def finished():
+        order.append("finished")
+        return True
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        max_iterations=1,
+        after_run=lambda _: order.append("after_run"),
+        made_progress=unexpected_callback,
+        finished=finished,
+        recorder=recorder,
+    )
+
+    assert code == 0
+    assert order == ["after_run", "finished"]
+    assert read_meta(recorder)["stop_reason"] == "all_done"
+    assert not (recorder.iteration_dir(1) / "stop.json").exists()
+    assert not recorder.iteration_dir(2).exists()
+    assert "イテレーション上限" not in capsys.readouterr().out
+
+
+def test_finished_is_checked_before_stagnation(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        max_stagnant=1,
+        made_progress=lambda _: False,
+        finished=lambda: True,
+    )
+
+    assert code == 0
+
+
+def test_finished_is_not_checked_after_agent_failure(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep(result=AgentResult(status="failed")))
+
+    code = run_test_loop(tmp_path, lambda _: call, finished=lambda: pytest.fail("呼ばれない"))
+
+    assert code == 1
+
+
 def test_recorder_max_iterations(tmp_path, loop_setup):
     core, _, call = loop_setup
     core.steps.append(FakeStep())
@@ -390,6 +452,19 @@ def test_commit_each_iteration_with_trailers(tmp_path, loop_setup, capsys):
     assert git(workdir, "status", "--porcelain") == "?? todo.json"
     out = capsys.readouterr().out
     assert "コミット: 差分なし" in out
+
+
+def test_finished_runs_after_commit(tmp_path, loop_setup):
+    """完了の回の差分もコミットしてから all_done で終える。"""
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    core.steps.append(FakeStep(writes={"a.txt": "a\n"}))
+
+    assert run_commit_loop(workdir, recorder, lambda _: call, finished=lambda: True) == 0
+
+    commit = json.loads((recorder.iteration_dir(1) / "commit.json").read_text(encoding="utf-8"))
+    assert commit["hash"] == git(workdir, "rev-parse", "HEAD")
+    assert read_meta(recorder)["stop_reason"] == "all_done"
 
 
 def test_commit_failed_iteration_before_stopping(tmp_path, loop_setup):

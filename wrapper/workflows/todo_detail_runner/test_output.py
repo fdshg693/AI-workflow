@@ -11,6 +11,10 @@ _HEADER = """作業ディレクトリ: <workdir>
 _PLAN_TASK = FakeStep(writes={"RESULT.json": '{"action": "plan", "tasks": [{"title": "t1"}]}'})
 _FINISH_TASK = FakeStep(writes={"RESULT.json": '{"action": "complete"}'})
 _PENDING_TODO = '{"tasks": [{"id": 1, "title": "t1", "status": "pending"}]}'
+_TWO_PENDING_TODO = (
+    '{"tasks": [{"id": 1, "title": "t1", "status": "pending"},'
+    ' {"id": 2, "title": "t2", "status": "pending"}]}'
+)
 
 
 def test_completion_output(run_workflow, capture_stdout):
@@ -77,10 +81,36 @@ RESULT 不正: RESULT.json がない
 
 
 def test_iteration_limit_output(run_workflow, workdir, capture_stdout):
-    (workdir / "todo.json").write_text(_PENDING_TODO, encoding="utf-8")
+    (workdir / "todo.json").write_text(_TWO_PENDING_TODO, encoding="utf-8")
     code, _ = run_workflow("todo_detail_runner", run, [_FINISH_TASK], goal="goal", max_iterations=1)
 
     assert code == 1
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/2) ===
+現在の TODO:
+  - id=1 status=pending detail=false model=- t1
+  - id=2 status=pending detail=false model=- t2
+対象: id=1 detail=false component=execute model=standard core=claude t1
+更新後の TODO:
+  - id=1 status=done detail=false model=- t1
+  - id=2 status=pending detail=false model=- t2
+outcome=completed (detail=false, applied_by_app=True)
+
+イテレーション上限（1 回）に達しました。中断します。
+実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
+"""
+    )
+
+
+def test_all_done_on_last_iteration_output(run_workflow, workdir, capture_stdout):
+    """上限の回に最後のタスクを終えたら、上限ではなく全完了で終わる。"""
+    (workdir / "todo.json").write_text(_PENDING_TODO, encoding="utf-8")
+    code, _ = run_workflow("todo_detail_runner", run, [_FINISH_TASK], goal="goal", max_iterations=1)
+
+    assert code == 0
     assert (
         capture_stdout()
         == _HEADER
@@ -93,8 +123,8 @@ def test_iteration_limit_output(run_workflow, workdir, capture_stdout):
   - id=1 status=done detail=false model=- t1
 outcome=completed (detail=false, applied_by_app=True)
 
-イテレーション上限（1 回）に達しました。中断します。
-実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
+全タスクが完了しました（1 タスク）。
+実行 ID: <run_id> 終了（exit_code=0 stop_reason=all_done）
 """
     )
 

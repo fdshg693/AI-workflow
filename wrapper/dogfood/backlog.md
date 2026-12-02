@@ -10,8 +10,6 @@
 ## wrapper 自身の改善（findings から）
 
 - **1 反復で done になったタスク数の検査** — 「1 つだけ」の指示が 2 回とも守られなかった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md) は 1 反復で 3 件、[0acd](findings/20261202T143146Z-todo_runner-0acd.md) は 2 件）。反復ごとの記録に新しく done になった数を残し、2 以上なら `runs.py show` に警告を出す。止めるかどうかは数が溜まってから決める
-- **prepare で止まった理由の記録** — all_done で止まった回が `runs.py show` の表に `none` の行として出て、理由が分からない（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）。止まった回に理由を書き、表に `stop: all_done` と出す
-- **全完了を検出するのが次の反復の prepare** — 最後のタスクを終えた反復が上限の回だと `stop_reason=max_iterations`・exit 1 になる（スキル作成時の動作確認、`--max-iterations 1` で 1 タスクを完了した回）。`run_loop` で反復の後にも全完了を判定するか検討する
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）
@@ -23,3 +21,5 @@
 - automation の README とコードの食い違いを直す — 食い違いは無かった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）
 - runs.py の run_id が見つからないときの案内 — 0 件のとき新しい順に 5 件の候補を出す（複数件はもともと出していた）。整えて取り込み（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
 - `--verify` をプロンプトで伝える — 検証コマンドの一覧と「確認だけのタスクは作らない」をシステムプロンプトの末尾に足した（todo_runner / todo_detail_runner、`common/verify.py` の `verify_guidance`）。コミット「feat(wrapper): tell the agent in the system prompt that --verify runs checks」。効果は 2 周目の findings で見る（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
+- prepare で止まった理由の記録 — `prepare` が止めた回に `stop.json` を書き、`runs.py show` の表に `stop: all_done` と出す（`--iteration` の文・`--json` にも）。コミット「feat(wrapper): judge completion after each iteration and record why prepare stopped」（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）
+- 全完了を検出するのが次の反復の prepare — `run_loop` に `finished` を足し、成功した反復のコミットの後・停滞判定の前に全完了を判定する。上限の回の全完了も `all_done`・exit 0。同じコミット

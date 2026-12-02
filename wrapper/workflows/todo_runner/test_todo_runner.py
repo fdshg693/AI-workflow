@@ -167,4 +167,17 @@ def test_run_directory(tmp_path):
     assert "次は t2" in (second / "prompt.md").read_text(encoding="utf-8")
     assert json.loads((second / "result.json").read_text(encoding="utf-8"))["status"] == "success"
     assert (second / "after" / "todo.json").read_text(encoding="utf-8") == todo("done", "done")
-    assert (run_dir / "iterations" / "03" / "before" / "todo.json").exists()  # 全完了を確かめた回
+    # 全完了は 2 回目の後に判定するので、確かめるだけの 3 回目は作らない
+    assert sorted(d.name for d in (run_dir / "iterations").iterdir()) == ["01", "02"]
+
+
+def test_already_done_writes_stop_record(tmp_path):
+    config, _, workdir = setup(tmp_path, [])
+    workdir.mkdir()
+    (workdir / "todo.json").write_text(todo("done"), encoding="utf-8")
+    assert go(config, workdir, tmp_path) == 0
+
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    first = run_dir / "iterations" / "01"
+    assert json.loads((first / "stop.json").read_text(encoding="utf-8")) == {"reason": "all_done"}
+    assert not (first / "result.json").exists()

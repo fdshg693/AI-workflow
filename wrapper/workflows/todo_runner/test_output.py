@@ -53,7 +53,14 @@ def test_stagnation_output(run_workflow, capture_stdout):
 
 
 def test_iteration_limit_output(run_workflow, capture_stdout):
-    code, _ = run_workflow("todo_runner", run, [_FINISH_TASK], goal="goal", max_iterations=1)
+    half_done = FakeStep(
+        writes={
+            "todo.json": '{"tasks": [{"id": 1, "title": "t1", "status": "done"},'
+            ' {"id": 2, "title": "t2", "status": "pending"}]}'
+        },
+        events=[("text", "t1 を完了しました")],
+    )
+    code, _ = run_workflow("todo_runner", run, [half_done], goal="goal", max_iterations=1)
 
     assert code == 1
     assert (
@@ -65,6 +72,24 @@ def test_iteration_limit_output(run_workflow, capture_stdout):
 
 イテレーション上限（1 回）に達しました。中断します。
 実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
+"""
+    )
+
+
+def test_all_done_on_last_iteration_output(run_workflow, capture_stdout):
+    """上限の回に最後のタスクを終えたら、上限ではなく全完了で終わる。"""
+    code, _ = run_workflow("todo_runner", run, [_FINISH_TASK], goal="goal", max_iterations=1)
+
+    assert code == 0
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+  agent: t1 を完了しました
+
+全タスクが完了しました（1 タスク）。
+実行 ID: <run_id> 終了（exit_code=0 stop_reason=all_done）
 """
     )
 

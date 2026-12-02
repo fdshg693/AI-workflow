@@ -185,10 +185,17 @@ async def run(
     print(f"作業ディレクトリ: {workdir}", flush=True)
     print(f"モデル: {resolved.alias}（コア {resolved.core.name}）", flush=True)
 
+    def finished() -> bool:
+        """全タスクが done なら完了の行を出して真。prepare（起動時点）と run_loop（反復の後）で共有する。"""
+        state = load_todo_state(workdir)
+        if not is_all_done(state):
+            return False
+        print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
+        return True
+
     def prepare(iteration: int) -> IterationCall | Literal[0]:
         state = load_todo_state(workdir)
-        if is_all_done(state):
-            print(f"\n全タスクが完了しました（{count_done(state)} タスク）。", flush=True)
+        if finished():
             return 0
 
         # アプリ側で TODO 状態を検査してからエージェントを呼ぶ。
@@ -242,6 +249,7 @@ async def run(
         after_run=after_run,
         made_progress=made_progress,
         stagnant_message=stagnant_message,
+        finished=finished,
         on_event=on_event,
         log_file=log_file,
         recorder=recorder,

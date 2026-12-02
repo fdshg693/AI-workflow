@@ -81,6 +81,15 @@ def _verify_cell(it: IterationRecord) -> str:
     return "pass" if ok is True else "fail" if ok is False else "?"
 
 
+def _outcome_cell(it: IterationRecord) -> str:
+    """result.json の status。無い回は stop.json の理由（prepare で止まった回）、それも無ければ none。"""
+    if it.result is not None:
+        return it.result.get("status") or "-"
+    if it.stop is not None:
+        return f"stop: {it.stop.get('reason') or '?'}"
+    return "none"
+
+
 def _transcript(result: dict[str, Any] | None) -> dict[str, Any] | None:
     """session_id ごとの全文の開き方。session_id が無ければ None。"""
     if not result or not result.get("session_id"):
@@ -160,6 +169,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                     "commit": it.commit,
                     "has_commit_file": it.has_commit_file,
                     "verify": it.verify,
+                    "stop": it.stop,
                 }
                 for it in iterations
             ],
@@ -199,7 +209,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                     f"{it.number:02d}",
                     r.get("component") or "-",
                     _cut(r.get("model") or r.get("alias"), 28) or "-",
-                    r.get("status") or ("none" if it.result is None else "-"),
+                    _outcome_cell(it),
                     str(r.get("num_turns") if r.get("num_turns") is not None else "-"),
                     _cost(r.get("cost_usd")),
                     str(r.get("session_id") or "-")[:8],
@@ -291,6 +301,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             "commit": it.commit,
             "has_commit_file": it.has_commit_file,
             "verify": it.verify,
+            "stop": it.stop,
             "state_diffs": diffs,
             "events": events,
             "prompt": prompt,
@@ -302,10 +313,14 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
 
     print(f"実行 ID: {meta.get('run_id', run_dir.name)}  反復 {it.number:02d}")
     print(f"記録: {it.path}")
-    if it.result is None:
+    if it.result is None and it.stop is not None:
+        reason = it.stop.get("reason")
+        why = "起動時点で全タスクが完了" if reason == "all_done" else "prepare が中断を返した"
+        print(f"結果: なし（stop: {reason}。{why}ため、エージェントを呼ばずに止まった回）")
+    elif it.result is None:
         print("結果: なし（prepare で止まったか、コアが例外を投げた回）")
     else:
-        r = it.result
+        r = it.result or {}
         print(
             f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
             f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"

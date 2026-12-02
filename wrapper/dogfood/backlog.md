@@ -4,18 +4,22 @@
 
 ## ドッグフーディングで直させるネタ
 
-- **automation の README とコードの食い違いを直す** — `automation/README.md` のオプション・設定キーの説明を読み比べ、食い違いがあれば `automation/automation/cli.py` と設定の読み込みに合わせる。`--verify-preset automation`
 - **issue-to-pr のプロンプトの境界値テスト** — `issue-to-pr/issue_to_pr/prompts.py` に、空の本文・長い本文のテストを足す。`--verify-preset issue-to-pr`
-- **runs.py の run_id が見つからないときの案内** — 前方一致で 0 件・複数件のときに、近い run_id の候補を出す（`wrapper/runs.py` と `test_runs.py`）。`--verify-preset wrapper`
+- **コミットの件名を短くする** — `wrapper/common/git_step.py` の件名を「先頭のタスク名 ＋ ほか N 件」にして 72 字程度で切り、全タスク名は本文に書く（`test_git_step.py` にテスト）。`--verify-preset wrapper`
 
 ## wrapper 自身の改善（findings から）
 
+- **`--verify` をプロンプトで伝える** — `--verify` があるとき、システムプロンプトに「各反復の後にアプリが検証コマンドを実行し、失敗を次の反復に渡す。テストの実行・確認だけのタスクは作らない」を足す（`common/verify.py` で文を作り、todo_runner / todo_detail_runner の両方）。シェルの無いエージェントが「テストが通ることを確認」タスクを作り、読んだだけで done にした（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
+- **1 反復で done になったタスク数の検査** — 「1 つだけ」の指示が 2 回とも守られなかった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md) は 1 反復で 3 件、[0acd](findings/20261202T143146Z-todo_runner-0acd.md) は 2 件）。反復ごとの記録に新しく done になった数を残し、2 以上なら `runs.py show` に警告を出す。止めるかどうかは数が溜まってから決める
+- **prepare で止まった理由の記録** — all_done で止まった回が `runs.py show` の表に `none` の行として出て、理由が分からない（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）。止まった回に理由を書き、表に `stop: all_done` と出す
 - **全完了を検出するのが次の反復の prepare** — 最後のタスクを終えた反復が上限の回だと `stop_reason=max_iterations`・exit 1 になる（スキル作成時の動作確認、`--max-iterations 1` で 1 タスクを完了した回）。`run_loop` で反復の後にも全完了を判定するか検討する
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）
-- **検証の失敗の扱い** — 今は記録とプロンプトへの注入だけ。止めるか・前進判定に使うかを findings を見て決める
+- **検証の失敗の扱い** — 今は記録とプロンプトへの注入だけ。止めるか・前進判定に使うかを findings を見て決める。1 回目の 2 実行では検証の失敗が 1 度も起きず、判断材料が無い（保留のまま）
+- **最終の NEXT.md と検証の要約行を `runs.py show` に出す** — 最終報告の NEXT.md はコミットされず、`show` の表からも見えない（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）。検証は `pass` だけで何件通ったか分からない（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）。優先度は低い
 
 ## 済
 
-（まだ無い）
+- automation の README とコードの食い違いを直す — 食い違いは無かった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）
+- runs.py の run_id が見つからないときの案内 — 0 件のとき新しい順に 5 件の候補を出す（複数件はもともと出していた）。整えて取り込み（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）

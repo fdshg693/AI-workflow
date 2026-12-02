@@ -25,6 +25,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--verify-timeout`）
 - [`runs.py`](runs.py) — 実行記録を引く CLI（`list` / `show`）。[実行記録](#実行記録)
+- [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
 - [`cores/<name>/`](cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
 - [`workflows/<workflow>/`](workflows/AGENTS.md) — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
   - [minimal_agent](workflows/minimal_agent/AGENTS.md) — 1 回だけ問い合わせる動作確認。コンポーネント `agent`
@@ -110,6 +111,10 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 - セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の OUTCOME が `none` の回は `result.json` が無い回（`prepare` で止まった、またはコアが例外を投げた）
+
+## ドッグフーディング
+
+`todo_runner` にこのリポジトリのコード（wrapper 自身を含む）を直させ、ワークフローの改善点を集める。手順はスキル [`wrapper-dogfood`](../.claude/skills/wrapper-dogfood/SKILL.md)（`scripts/dogfood.py` が使い捨ての worktree `dogfood/<slug>` を作り、メインのチェックアウトの `todo_runner` を `--commit --verify` で起動する）。改善ネタと findings は [`dogfood/`](dogfood/README.md)。
 
 ## コアを足す手順
 

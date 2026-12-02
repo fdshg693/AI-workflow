@@ -26,6 +26,15 @@ links:
   - path: .claude/skills/cursor-sdk-use
     target: skills/plugins/ai-tools-knowledge/skills/cursor-sdk-use
     why: wrapper/cores/cursor uses the Cursor Python SDK (cursor-sdk)
+  - path: .claude/skills/agent-logs-cli
+    target: agent-compat/_plugin/agent-compat-tools/skills/agent-logs-cli
+    why: wrapper-dogfood reads the claude core's session transcripts with agent-logs
+  - path: .claude/skills/claude-logs-investigate
+    target: skills/plugins/cc-knowledge/skills/claude-logs-investigate
+    why: format reference for Claude Code transcripts when agent-logs output looks wrong
+  - path: .claude/skills/systematic-debugging
+    target: skills/plugins/coding/skills/systematic-debugging
+    why: wrapper-dogfood isolates the cause of a failed run before writing findings
   - path: _umbrella/maintenance-docs
     target: maintenance/docs
     why: repository conventions (repo-layout.md decides what belongs in workflow/)

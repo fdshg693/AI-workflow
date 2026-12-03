@@ -4,9 +4,18 @@
 
 ## ファイル
 
-- `core.py` — 本体（設定の検証、`run()` での `copilot` の解決）
-- `test_copilot_cli_core.py` — 単体テスト（本物の `copilot` は起動しない）
+- `core.py` — 本体。設定の検証、引数・環境変数の組み立て（`build_argv` / `build_env`）、子プロセスの起動と停止、stdout の JSONL の解釈（`_RunState`）、専用 home のセッションの記録からのトークン数の読み取り（`SessionUsage`）、結果の正規化
+- `test_copilot_cli_core.py` — 単体テスト。偽の CLI を子プロセスとして起動する（本物の `copilot` は起動しない）
+- `testdata/fake_copilot.py` — 偽の `copilot`。`FAKE_COPILOT_SCENARIO` の台本で JSONL を出し、`$COPILOT_HOME/session-state/<id>/events.jsonl` に usage を書き、受け取った引数・環境変数を `FAKE_COPILOT_RECORD` に残す
+- `testdata/read_only.jsonl` / `read_only.session.jsonl` — CLI 1.0.119 の実機の出力（stdout と、セッションの記録の `session.usage_record`）。パスを `/work` に置き換え、使わない中身を削ったもの。CLI を上げて形が変わったら取り直す
 - `__init__.py` — `CORE` の再公開
+
+## 出力の読み方（CLI 1.0.119 で確認）
+
+- stdout は 1 行 1 イベント。逐次のイベントは `data` の下、最後の `result` はトップレベルに `sessionId` / `exitCode` / `usage`（`premiumRequests` など）
+- ターンは `assistant.turn_start`、発話・モデル・出力トークンは `assistant.message`、ツールは `tool.execution_start` の `toolName`、CLI の版は `session.start` の `copilotVersion`
+- 入力トークンは stdout に出ない。`session.usage_record`（`inputTokens` / `outputTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens`）が専用 home のセッションの記録にだけ書かれるので、`assistant.message` を受けるたびに追いかけて読む
+- 知らないイベント・JSON でない行は無視する（JSON でない行は `extra.non_json_lines` に数だけ残す）
 
 ## 変更するとき
 

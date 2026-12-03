@@ -454,6 +454,60 @@ def test_commit_each_iteration_with_trailers(tmp_path, loop_setup, capsys):
     assert "コミット: 差分なし" in out
 
 
+def test_commit_subject_and_body_name_all_tasks_finished_in_one_iteration(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+    tasks = [
+        {"id": 1, "title": "設計する", "status": "done"},
+        {"id": 2, "title": "実装する", "status": "done"},
+        {"id": 3, "title": "テストを書く", "status": "done"},
+    ]
+    core.steps.append(
+        FakeStep(
+            writes={"a.txt": "a\n", "todo.json": json.dumps({"tasks": tasks}, ensure_ascii=False)}
+        )
+    )
+
+    assert run_commit_loop(workdir, recorder, lambda i: call if i == 1 else 0) == 0
+
+    assert (
+        git(workdir, "log", "-1", "--format=%s") == "dogfood(test_loop): iter 1 設計する ほか 2 件"
+    )
+    body = git(workdir, "log", "-1", "--format=%b")
+    assert body.startswith("完了タスク:\n- 設計する\n- 実装する\n- テストを書く")
+    assert f"Run-Id: {recorder.run_id}" in body
+
+
+def test_commit_names_only_tasks_newly_done_in_this_iteration(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    workdir, recorder = make_commit_setup(tmp_path)
+
+    def todo(*statuses):
+        tasks = [
+            {"id": i, "title": title, "status": status}
+            for i, (title, status) in enumerate(
+                zip(("設計する", "実装する", "テストを書く"), statuses), start=1
+            )
+        ]
+        return json.dumps({"tasks": tasks}, ensure_ascii=False)
+
+    core.steps.extend(
+        [
+            FakeStep(writes={"a.txt": "a\n", "todo.json": todo("done", "pending", "pending")}),
+            FakeStep(writes={"b.txt": "b\n", "todo.json": todo("done", "done", "done")}),
+        ]
+    )
+
+    assert run_commit_loop(workdir, recorder, lambda i: call if i <= 2 else 0) == 0
+
+    assert (
+        git(workdir, "log", "-1", "--format=%s") == "dogfood(test_loop): iter 2 実装する ほか 1 件"
+    )
+    body = git(workdir, "log", "-1", "--format=%b")
+    assert body.startswith("完了タスク:\n- 実装する\n- テストを書く")
+    assert "設計する" not in body
+
+
 def test_finished_runs_after_commit(tmp_path, loop_setup):
     """完了の回の差分もコミットしてから all_done で終える。"""
     core, _, call = loop_setup

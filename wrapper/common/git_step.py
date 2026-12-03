@@ -16,7 +16,7 @@ from typing import Any
 
 DOGFOOD_BRANCH_PREFIX = "dogfood/"
 GIT_TIMEOUT_SECONDS = 60
-SUBJECT_TASK_WIDTH = 60
+SUBJECT_WIDTH = 72  # コミット件名の目安の字数（超えたら末尾を … に置き換える）
 
 
 class GitStepError(RuntimeError):
@@ -99,14 +99,43 @@ def check_commit_ready(workdir: Path, exclude: Sequence[str] = ()) -> str | None
     return None
 
 
-def build_message(workflow: str, iteration: int, summary: str, trailers: Mapping[str, Any]) -> str:
-    """件名 `dogfood(<workflow>): iter <N> <summary>` と、値が None でないトレーラの本文。"""
-    summary = " ".join(summary.split())
-    if len(summary) > SUBJECT_TASK_WIDTH:
-        summary = summary[: SUBJECT_TASK_WIDTH - 1] + "…"
-    subject = f"dogfood({workflow}): iter {iteration} {summary}".rstrip()
+def _fit(text: str, width: int) -> str:
+    """width 字以内に収める（超えるなら末尾を … に置き換える）。"""
+    return text if len(text) <= width else text[: max(width - 1, 0)] + "…"
+
+
+def build_message(
+    workflow: str,
+    iteration: int,
+    summary: str,
+    trailers: Mapping[str, Any],
+    titles: Sequence[str] = (),
+) -> str:
+    """コミットメッセージを作る。
+
+    - titles があれば件名は `dogfood(<workflow>): iter <N> <先頭のタスク名> ほか <N-1> 件`（1件なら名前だけ）。
+      本文には全タスク名を箇条書きで書く。
+    - titles が空なら件名の要約は summary をそのまま使う。
+    件名は SUBJECT_WIDTH 字程度に収める。本文は（あれば）タスク名の箇条書き、続けてトレーラ
+    （値が None のものは省く）。
+    """
+    names = [n for n in (" ".join(t.split()) for t in titles) if n]
+    prefix = f"dogfood({workflow}): iter {iteration} "
+    if names:
+        rest = f" ほか {len(names) - 1} 件" if len(names) > 1 else ""
+        budget = max(SUBJECT_WIDTH - len(prefix) - len(rest), 1)
+        summary = _fit(names[0], budget) + rest
+    else:
+        summary = " ".join(summary.split())
+    subject = _fit(prefix + summary, SUBJECT_WIDTH).rstrip()
+
+    blocks: list[str] = []
+    if names:
+        blocks.append("\n".join(["完了タスク:", *(f"- {name}" for name in names)]))
     lines = [f"{key}: {value}" for key, value in trailers.items() if value is not None]
-    return subject + ("\n\n" + "\n".join(lines) if lines else "")
+    if lines:
+        blocks.append("\n".join(lines))
+    return subject + "".join("\n\n" + block for block in blocks)
 
 
 _SHORTSTAT = re.compile(r"(\d+) (file|insertion|deletion)")

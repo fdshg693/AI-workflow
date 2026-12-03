@@ -9,7 +9,7 @@ description: Runs one dogfooding cycle of workflow/wrapper — has todo_runner (
 meta:
   tag: []
   description: no description
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # wrapper のドッグフーディング
@@ -47,6 +47,7 @@ git -C <worktree> diff <base>..dogfood/<slug>                        # 成果物
 エージェントが何を見てどのツールを呼んだかは、`show` の末尾に出る `uv run --project <U> agent-logs show claude:<session_id>` で読む（使い方は agent-logs-cli スキル）。同じ失敗が前の実行にもあったかは `agent-logs search "<語>" --project <worktree>`。CLI の出力がおかしいときは claude-logs-investigate スキルで形式を確かめる。
 
 `agent.jsonl` や `logs/runs/` を直接 grep しない。`runs.py` で読めないことがあれば、それも findings（記録・観測の不足）にする。
+`runs.py show` の DONE 列で確認だけのタスクが作られていないか、複数 DONE の警告が必要かを見る。最後の NEXT.md が全完了を示しているか、VERIFY 列の要約で反復ごとの検証がすべて pass/fail かを確認する。
 
 ## 4. findings を書く
 

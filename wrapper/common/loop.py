@@ -229,7 +229,7 @@ def _commit(
     result: AgentResult,
     checked: VerifyResult | None,
 ) -> None:
-    """今回の差分をコミットし、commit.json に残す。件名は新しく done になったタスク名（無ければ outcome）。"""
+    """今回の差分をコミットし、commit.json に残す。新しく done になったタスク名は件名と本文に載せる（無ければ outcome を件名に）。"""
     directory = recorder.iteration_dir(iteration)
     titles = newly_done_titles(
         load_todo_state(directory / "before"), load_todo_state(directory / "after")
@@ -238,7 +238,7 @@ def _commit(
     message = build_message(
         recorder.workflow,
         iteration,
-        ", ".join(titles) or outcome,
+        outcome,
         {
             "Run-Id": recorder.run_id,
             "Iteration": iteration,
@@ -247,6 +247,7 @@ def _commit(
             "Outcome": outcome,
             "Verify": checked.trailer() if checked is not None else None,
         },
+        titles=titles,
     )
     info = commit_iteration(workdir, message, recorder.state_files)
     recorder.save_commit(info)

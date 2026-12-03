@@ -4,9 +4,6 @@
 
 ## ドッグフーディングで直させるネタ
 
-- **issue-to-pr のプロンプトの境界値テスト** — `issue-to-pr/issue_to_pr/prompts.py` に、空の本文・長い本文のテストを足す。`--verify-preset issue-to-pr`
-- **コミットの件名を短くする** — `wrapper/common/git_step.py` の件名を「先頭のタスク名 ＋ ほか N 件」にして 72 字程度で切り、全タスク名は本文に書く（`test_git_step.py` にテスト）。`--verify-preset wrapper`
-
 ## wrapper 自身の改善（findings から）
 
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
@@ -16,6 +13,8 @@
 
 ## 済
 
+- issue-to-pr のプロンプトの境界値テスト — 波括弧・区切り行・長い本文のテストを追加（[8472](findings/20261203T120918Z-todo_runner-8472.md)）
+- コミットの件名を短くする — 「先頭のタスク名 ＋ ほか N 件」にして全タスク名を本文に追加（[831f](findings/20261203T121428Z-todo_runner-831f.md)）
 - automation の README とコードの食い違いを直す — 食い違いは無かった（[af0b](findings/20261202T142934Z-todo_runner-af0b.md)）
 - runs.py の run_id が見つからないときの案内 — 0 件のとき新しい順に 5 件の候補を出す（複数件はもともと出していた）。整えて取り込み（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）
 - `--verify` をプロンプトで伝える — 検証コマンドの一覧と「確認だけのタスクは作らない」をシステムプロンプトの末尾に足した（todo_runner / todo_detail_runner、`common/verify.py` の `verify_guidance`）。コミット「feat(wrapper): tell the agent in the system prompt that --verify runs checks」。効果は 2 周目の findings で見る（[0acd](findings/20261202T143146Z-todo_runner-0acd.md)）

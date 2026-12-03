@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from common.git_step import (
+    SUBJECT_WIDTH,
     GitStepError,
     build_message,
     check_commit_ready,
@@ -138,3 +139,54 @@ def test_build_message_cuts_subject_and_skips_none():
     subject, _, body = message.partition("\n\n")
     assert subject.startswith("dogfood(w): iter 3 x") and subject.endswith("…")
     assert body == "Run-Id: r\nIteration: 3"
+
+
+def test_build_message_subject_names_first_task_and_counts_rest():
+    titles = ["タスクA", "タスクB", "タスクC"]
+    message = build_message("w", 2, "ignored", {}, titles=titles)
+    subject, _, body = message.partition("\n\n")
+    assert subject == "dogfood(w): iter 2 タスクA ほか 2 件"
+    assert body == "完了タスク:\n- タスクA\n- タスクB\n- タスクC"
+
+
+def test_build_message_single_title_has_no_count():
+    message = build_message("w", 2, "ignored", {}, titles=["タスクA"])
+    subject, _, body = message.partition("\n\n")
+    assert subject == "dogfood(w): iter 2 タスクA"
+    assert body == "完了タスク:\n- タスクA"
+
+
+def test_build_message_titles_override_summary():
+    message = build_message("w", 1, "要約", {}, titles=["タスクA", "タスクB"])
+    assert message.splitlines()[0] == "dogfood(w): iter 1 タスクA ほか 1 件"
+    assert "要約" not in message
+
+
+def test_build_message_long_first_title_keeps_count_within_width():
+    titles = ["x" * 100, "タスクB"]
+    subject = build_message("w", 2, "", {}, titles=titles).splitlines()[0]
+    assert len(subject) == SUBJECT_WIDTH
+    assert subject.startswith("dogfood(w): iter 2 x") and "…" in subject
+    assert subject.endswith(" ほか 1 件")
+
+
+def test_build_message_collapses_whitespace_in_titles():
+    message = build_message("w", 1, "", {}, titles=["タスク\nA  です", "   ", "B"])
+    subject, _, body = message.partition("\n\n")
+    assert subject == "dogfood(w): iter 1 タスク A です ほか 1 件"
+    assert body == "完了タスク:\n- タスク A です\n- B"
+
+
+def test_commit_message_body_lists_all_task_names(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    titles = ["最初のタスク", "二つ目のタスク", "三つ目のタスク"]
+    message = build_message("todo_runner", 4, "", {"Run-Id": "r9"}, titles=titles)
+
+    info = commit_iteration(repo, message, STATE)
+
+    assert info["subject"] == "dogfood(todo_runner): iter 4 最初のタスク ほか 2 件"
+    body = git(repo, "log", "-1", "--format=%B")
+    for title in titles:
+        assert f"- {title}" in body
+    assert "Run-Id: r9" in body

@@ -17,6 +17,7 @@ CORE_MODULES: dict[str, str] = {
     "codex": "cores.codex",
     "cursor": "cores.cursor",
     "copilot": "cores.copilot",
+    "copilot_cli": "cores.copilot_cli",
     "cline": "cores.cline",
 }
 

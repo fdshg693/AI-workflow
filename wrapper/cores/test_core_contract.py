@@ -1,12 +1,13 @@
 """全コア共通の契約テスト（common.interface.Core の docstring にある決まりのうち、SDK なしで確かめられるもの）。
 
-コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）か NODE_BRIDGES（Node のブリッジ）に足すだけで、
-このテストが新しいコアにもかかる。
+コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）・NODE_BRIDGES（Node のブリッジ）・
+CLI_BINARIES（子プロセスで起動する CLI のバイナリ）のどれか 1 つに足すだけで、このテストが新しいコアにもかかる。
 """
 
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 import sys
 import typing
@@ -31,6 +32,11 @@ SDK_MODULES = {
 NODE_BRIDGES = {
     "cline": "cores.cline.bridge_client",
 }
+# コア名 → 子プロセスとして起動する CLI のバイナリの既定名（`[cores.<name>] command` で変えられる）。
+# 依存は extra でも pnpm でもない手元の CLI なので、無いときのエラーにはインストール方法が入る
+CLI_BINARIES = {
+    "copilot_cli": "copilot",
+}
 NAMES = sorted(CORE_MODULES)
 checker = Checker(Path("config.toml"))
 
@@ -43,10 +49,11 @@ def core(request) -> Core:
 def test_registry_matches_folders():
     folders = {p.name for p in (WRAPPER / "cores").iterdir() if (p / "__init__.py").exists()}
     assert set(CORE_MODULES) == folders
-    assert set(SDK_MODULES) | set(NODE_BRIDGES) == folders, (
-        "SDK_MODULES か NODE_BRIDGES に新しいコアの SDK を足してください"
+    kinds = (set(SDK_MODULES), set(NODE_BRIDGES), set(CLI_BINARIES))
+    assert set().union(*kinds) == folders, (
+        "SDK_MODULES・NODE_BRIDGES・CLI_BINARIES のどれかに新しいコアの依存を足してください"
     )
-    assert not set(SDK_MODULES) & set(NODE_BRIDGES)
+    assert sum(len(k) for k in kinds) == len(folders), "コアは区分のどれか 1 つだけに入れてください"
     assert all(CORE_MODULES[n] == f"cores.{n}" for n in NAMES)
 
 
@@ -130,6 +137,37 @@ else:
     raise SystemExit("RuntimeError が出ませんでした")
 """
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("name", sorted(CLI_BINARIES))
+def test_cli_core_without_binary(name, tmp_path):
+    """CLI のバイナリが無くても import でき、run() はインストール方法を添えた RuntimeError にする。
+
+    PATH を空のディレクトリだけにし、command にも存在しない名前を入れるので、本物の CLI は決して起動しない
+    （起動すると API を呼んでクレジットを使う）。
+    """
+    code = f"""
+import sys, asyncio, os
+from pathlib import Path
+sys.path.insert(0, {str(WRAPPER)!r})
+from common.interface import AgentRequest
+from common.registry import Registry
+from common.validate import Checker
+core = Registry().get({name!r})
+missing = core.parse_config({{"command": "no-such-cli-xyz"}}, Checker(Path("c.toml")), "k")
+for config in (missing, None):  # None は既定のバイナリ名（PATH が空なので見つからない）
+    req = AgentRequest(prompt="p", system_prompt=None, workdir=Path("."), access="read-only",
+                       alias="a", model_id="m", limits=None, core_config=config)
+    try:
+        asyncio.run(core.run(req))
+    except RuntimeError as exc:
+        assert "インストール" in str(exc) or "入れてください" in str(exc), exc
+    else:
+        raise SystemExit("RuntimeError が出ませんでした")
+"""
+    env = {**os.environ, "PATH": str(tmp_path)}
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert proc.returncode == 0, proc.stderr
 
 

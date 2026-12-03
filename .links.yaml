@@ -10,22 +10,31 @@ links:
     why: commit procedure and lefthook wrapper (two-step submodule commit)
   - path: .claude/skills/claude-agent-sdk
     target: skills/plugins/cc-knowledge/skills/claude-agent-sdk
-    why: claude-wrapper, sandbox/orchestrator and schedule/issue-agent run agents through the Claude Agent SDK
+    why: wrapper/cores/claude, claude-docker and issue-to-pr run agents through the Claude Agent SDK
   - path: .claude/skills/claude-settings
     target: skills/plugins/cc-knowledge/skills/claude-settings
-    why: settings.json the SDK runs load (sandbox/docker/claude-settings, permissions, sandboxing)
+    why: settings.json the SDK runs load (claude-docker/managed-settings.json, permissions)
   - path: .claude/skills/cline-sdk-docs
     target: skills/plugins/ai-tools-knowledge/skills/cline-sdk-docs
     why: cline-wrapper is built on @cline/sdk
   - path: .claude/skills/codex-sdk-use
     target: skills/plugins/ai-tools-knowledge/skills/codex-sdk-use
-    why: codex-wrapper is built on the Codex Python SDK (openai_codex)
+    why: wrapper/cores/codex uses the Codex Python SDK (openai_codex)
   - path: .claude/skills/github-copilot-sdk-docs
     target: skills/plugins/ai-tools-knowledge/skills/github-copilot-sdk-docs
-    why: copilot-wrapper is built on @github/copilot-sdk
+    why: wrapper/cores/copilot uses the Copilot Python SDK (github-copilot-sdk)
   - path: .claude/skills/cursor-sdk-use
     target: skills/plugins/ai-tools-knowledge/skills/cursor-sdk-use
-    why: cursor-wrapper is built on cursor-sdk
+    why: wrapper/cores/cursor uses the Cursor Python SDK (cursor-sdk)
+  - path: .claude/skills/agent-logs-cli
+    target: agent-compat/_plugin/agent-compat-tools/skills/agent-logs-cli
+    why: wrapper-dogfood reads the claude core's session transcripts with agent-logs
+  - path: .claude/skills/claude-logs-investigate
+    target: skills/plugins/cc-knowledge/skills/claude-logs-investigate
+    why: format reference for Claude Code transcripts when agent-logs output looks wrong
+  - path: .claude/skills/systematic-debugging
+    target: skills/plugins/coding/skills/systematic-debugging
+    why: wrapper-dogfood isolates the cause of a failed run before writing findings
   - path: _umbrella/maintenance-docs
     target: maintenance/docs
     why: repository conventions (repo-layout.md decides what belongs in workflow/)

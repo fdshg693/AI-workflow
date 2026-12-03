@@ -1,0 +1,164 @@
+"""run() の公開インターフェースからワークフロー間の共通契約を確かめる。"""
+
+import json
+import shlex
+import sys
+from functools import partial
+
+import pytest
+
+import minimal_agent
+import todo_detail_runner
+import todo_runner
+from common.fake_core import FakeStep
+from common.interface import AgentResult
+from common.test_git_step import git, make_repo
+
+_LOOPS = [
+    pytest.param("todo_runner", partial(todo_runner.run, "goal"), id="todo_runner"),
+    pytest.param(
+        "todo_detail_runner", partial(todo_detail_runner.run, "goal"), id="todo_detail_runner"
+    ),
+]
+_WORKFLOWS = [
+    pytest.param("minimal_agent", minimal_agent.run, id="minimal_agent"),
+    *_LOOPS,
+]
+
+
+@pytest.mark.parametrize("workflow, run", _WORKFLOWS)
+def test_agent_failure(workflow, run, run_workflow):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    code, requests = run_workflow(workflow, run, [failed])
+
+    assert code == 1
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("workflow, run", _WORKFLOWS)
+def test_log_file(workflow, run, run_workflow, log_file):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    run_workflow(workflow, run, [failed])
+
+    (line,) = log_file.read_text(encoding="utf-8").splitlines()
+    record = json.loads(line)
+    assert record["workflow"] == workflow
+    assert record["outcome"] == "failed"
+    assert record["terminal_reason"] == "error"
+
+
+@pytest.mark.parametrize("workflow, run", _WORKFLOWS)
+def test_cli_model(workflow, run, run_workflow):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    _, requests = run_workflow(workflow, run, [failed], cli_model="override")
+
+    (request,) = requests
+    assert request.model_id == "fake-override"
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_max_turns(workflow, run, run_workflow):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    _, requests = run_workflow(workflow, run, [failed], max_turns=42)
+
+    (request,) = requests
+    assert request.limits["max_turns"] == 42
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize(
+    "options, expected_calls",
+    [
+        pytest.param({"max_stagnant": 2, "max_iterations": 5}, 2, id="stagnation"),
+        pytest.param({"max_stagnant": 5, "max_iterations": 3}, 3, id="iteration_limit"),
+    ],
+)
+def test_loop_stops(workflow, run, options, expected_calls, run_workflow):
+    # どちらの上限でも、予定回数より多く成功応答を用意して台本切れと区別する。
+    steps = [FakeStep() for _ in range(5)]
+
+    code, requests = run_workflow(workflow, run, steps, **options)
+
+    assert code == 1
+    assert len(requests) == expected_calls
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_run_record(workflow, run, run_workflow, log_file):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+
+    code, _ = run_workflow(workflow, run, [failed], argv=["prog", "goal"])
+
+    (line,) = log_file.read_text(encoding="utf-8").splitlines()
+    record = json.loads(line)
+    assert f"-{workflow}-" in record["run_id"]
+    assert record["iteration"] == 1
+    meta = json.loads(
+        (log_file.parent / "runs" / record["run_id"] / "meta.json").read_text(encoding="utf-8")
+    )
+    assert meta["run_id"] == record["run_id"]
+    assert meta["workflow"] == workflow
+    assert meta["argv"] == ["prog", "goal"]
+    assert (meta["exit_code"], meta["stop_reason"]) == (code, "agent_failed")
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_per_iteration(workflow, run, run_workflow, workdir, log_file):
+    make_repo(workdir)
+    steps = [FakeStep(writes={f"out{i}.txt": str(i)}) for i in range(5)]
+
+    run_workflow(workflow, run, steps, max_iterations=2, max_stagnant=5, commit=True)
+
+    run_id = json.loads(log_file.read_text(encoding="utf-8").splitlines()[0])["run_id"]
+    subjects = git(workdir, "log", "--format=%s", f"--grep=Run-Id: {run_id}").splitlines()
+    assert subjects == [
+        f"dogfood({workflow}): iter 2 success",
+        f"dogfood({workflow}): iter 1 success",
+    ]
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_refused_outside_dogfood_branch(workflow, run, run_workflow, workdir):
+    make_repo(workdir, branch="main")
+
+    code, requests = run_workflow(workflow, run, [FakeStep()], commit=True)
+
+    assert code == 1
+    assert requests == []
+
+
+_VERIFY_FAIL = shlex.join([sys.executable, "-c", "import sys; print('verify-boom'); sys.exit(1)"])
+_VERIFY_PASS = shlex.join([sys.executable, "-c", "print('verify-ok')"])
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize(
+    "command, injected",
+    [pytest.param(_VERIFY_FAIL, True, id="fail"), pytest.param(_VERIFY_PASS, False, id="pass")],
+)
+def test_verify_failure_injected_into_next_prompt(workflow, run, command, injected, run_workflow):
+    steps = [FakeStep() for _ in range(5)]
+
+    _, requests = run_workflow(
+        workflow, run, steps, max_iterations=2, max_stagnant=5, verify=(command,)
+    )
+
+    assert len(requests) == 2
+    assert "前回の検証結果（失敗）" not in requests[0].prompt
+    assert ("verify-boom" in requests[1].prompt) is injected
+    assert ("前回の検証結果（失敗）" in requests[1].prompt) is injected
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_verify_commands_in_system_prompt(workflow, run, run_workflow):
+    _, with_verify = run_workflow(
+        workflow, run, [FakeStep()], max_iterations=1, verify=(_VERIFY_PASS,)
+    )
+    _, without = run_workflow(workflow, run, [FakeStep()], max_iterations=1)
+
+    assert f"- `{_VERIFY_PASS}`" in with_verify[0].system_prompt
+    assert "検証（アプリが実行する）" not in without[0].system_prompt

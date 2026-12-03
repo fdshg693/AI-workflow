@@ -1,0 +1,26 @@
+# config.toml にコピーして編集。秘密情報は .env または環境変数に置く。
+# 対象リポジトリは起動引数（--repository）で渡すため、ここには書かない。
+[models]
+default = "sonnet"
+[models.haiku]
+id = "haiku"
+[models.sonnet]
+id = "sonnet"
+[models.opus]
+id = "opus"
+[models.fable]
+id = "fable"
+
+[limits]
+max_turns = 40
+max_budget_usd = 5.0
+# Docker の実行上限。Docker の回収時間を確保するため、起動時に全体の残り時間でも制限する。
+agent_timeout_seconds = 1100
+# 1 件の処理全体の上限（ISSUE の取得から PR の確認まで）。agent_timeout_seconds より長くする。
+# automation の route の timeout_seconds はこれより長くする（パッケージをまたぐため、起動時には検証しない）。
+total_timeout_seconds = 1200
+
+[paths]
+# 相対パスは issue-to-pr ディレクトリ基準。既定値は workflow/issue-to-pr から 3 つ上の ai-worktrees
+# （アンブレラの親、既定では /…/C/ai-worktrees）に解決する。対象 checkout の内側は指定できない。
+worktree_root = "../../../ai-worktrees"

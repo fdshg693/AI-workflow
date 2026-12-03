@@ -1,0 +1,232 @@
+import json
+
+import anyio
+import pytest
+
+from common.config import WORKFLOW_SPECS, load_config
+from common.fake_core import FakeCore, FakeStep
+from common.interface import AgentResult, CoreCapabilities
+from common.protect import restore_changes, snapshot
+from common.registry import Registry
+from common.run import run_agent
+from common.run_record import RunContext
+
+CONFIG = """
+[models]
+default = "m"
+[models.m]
+core = "fake"
+id = "fake-model"
+note = "テスト"
+[workflows.minimal_agent.components.agent]
+limits.timeout_seconds = {timeout}
+limits.fake = {{ max_turns = 3 }}
+"""
+
+
+def setup(tmp_path, steps, timeout=5, capabilities=None):
+    core = FakeCore(steps, capabilities=capabilities)
+    path = tmp_path / "config.toml"
+    path.write_text(CONFIG.format(timeout=timeout), encoding="utf-8")
+    config = load_config(
+        path,
+        registry=Registry(modules={}, cores={"fake": core}),
+        workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]},
+    )
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    return (
+        core,
+        config.resolve_component("minimal_agent", "agent"),
+        workdir,
+        tmp_path / "agent.jsonl",
+    )
+
+
+def go(resolved, workdir, log, *, prompt="p", system_prompt=None, access="read-only", **kw):
+    kw.setdefault("on_event", None)
+    return anyio.run(
+        lambda: run_agent(
+            resolved,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workdir=workdir,
+            access=access,
+            log_file=log,
+            **kw,
+        )
+    )
+
+
+def rows(log):
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def test_success_is_logged_and_events_flow(tmp_path):
+    result = AgentResult(
+        status="success",
+        terminal_reason="end_turn",
+        session_id="s1",
+        model="resolved",
+        num_turns=2,
+        usage={"total": 10},
+        extra={"k": 1},
+    )
+    core, resolved, workdir, log = setup(
+        tmp_path,
+        [
+            FakeStep(
+                writes={"out.txt": "hi"},
+                events=[("text", "hello"), ("tool", "write")],
+                result=result,
+            )
+        ],
+    )
+    events = []
+    got = go(
+        resolved,
+        workdir,
+        log,
+        system_prompt="sys",
+        access="workspace-write",
+        on_event=events.append,
+    )
+    assert got.status == "success" and got.violations == ()
+    assert (workdir / "out.txt").read_text() == "hi"
+    assert [(e.kind, e.text) for e in events] == [("text", "hello"), ("tool", "write")]
+    req = core.requests[0]
+    assert (req.prompt, req.system_prompt, req.model_id, req.limits, req.access) == (
+        "p",
+        "sys",
+        "fake-model",
+        {"max_turns": 3},
+        "workspace-write",
+    )
+    [row] = rows(log)
+    assert row["outcome"] == "success" and row["terminal_reason"] == "end_turn"
+    assert (
+        row["core"],
+        row["requested_alias"],
+        row["catalog_id"],
+        row["model"],
+        row["session_id"],
+    ) == ("fake", "m", "fake-model", "resolved", "s1")
+    assert row["usage"] == {"total": 10} and row["extra"] == {"k": 1} and row["duration_ms"] >= 0
+
+
+def test_prepend_system_prompt(tmp_path):
+    caps = CoreCapabilities(
+        can_disable_shell=True, protection="post-check", system_prompt="prepend"
+    )
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep()], capabilities=caps)
+    go(resolved, workdir, log, prompt="user", system_prompt="sys")
+    req = core.requests[0]
+    assert req.system_prompt is None
+    assert req.prompt.startswith(
+        "<system_instructions>\nsys\n</system_instructions>"
+    ) and req.prompt.endswith("user")
+
+
+def test_timeout(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=5)], timeout=0.05)
+    got = go(resolved, workdir, log)
+    assert got.status == "timeout"
+    assert rows(log)[0]["outcome"] == "timeout"
+
+
+def test_core_exception_is_logged_and_raised(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(raise_exc=RuntimeError("boom"))])
+    with pytest.raises(RuntimeError, match="boom"):
+        go(resolved, workdir, log)
+    [row] = rows(log)
+    assert row["outcome"] == "failed" and "boom" in row["error"]
+
+
+def test_inner_timeout_error_is_failure(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(raise_exc=TimeoutError("http"))])
+    with pytest.raises(TimeoutError):
+        go(resolved, workdir, log)
+    assert rows(log)[0]["outcome"] == "failed"
+
+
+def test_outer_cancel_is_logged_as_cancelled(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=5)])
+
+    async def main():
+        with anyio.move_on_after(0.05):
+            await run_agent(
+                resolved,
+                prompt="p",
+                system_prompt=None,
+                workdir=workdir,
+                access="read-only",
+                on_event=None,
+                log_file=log,
+            )
+
+    anyio.run(main)
+    [row] = rows(log)
+    assert row["outcome"] == "cancelled" and row["error"] is None
+
+
+def test_protected_file_is_restored(tmp_path):
+    steps = [FakeStep(writes={"todo.json": "tampered", "new.json": "x"})]
+    core, resolved, workdir, log = setup(tmp_path, steps)
+    (workdir / "todo.json").write_text("original", encoding="utf-8")
+    protected = (workdir / "todo.json", workdir / "new.json")
+    got = go(resolved, workdir, log, access="workspace-write", protected_paths=protected)
+    assert (workdir / "todo.json").read_text() == "original"
+    assert not (workdir / "new.json").exists()  # 実行前に無かったものは消す
+    assert got.status == "success"
+    assert sorted(got.violations) == sorted(str(p.resolve()) for p in protected)
+    assert len(rows(log)[0]["violations"]) == 2
+
+
+def test_protected_file_restored_even_when_core_raises(tmp_path):
+    steps = [FakeStep(writes={"todo.json": "tampered"}, raise_exc=RuntimeError("x"))]
+    core, resolved, workdir, log = setup(tmp_path, steps)
+    (workdir / "todo.json").write_text("original", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        go(
+            resolved,
+            workdir,
+            log,
+            access="workspace-write",
+            protected_paths=(workdir / "todo.json",),
+        )
+    assert (workdir / "todo.json").read_text() == "original"
+    assert rows(log)[0]["violations"] == [str((workdir / "todo.json").resolve())]
+
+
+def test_snapshot_unchanged(tmp_path):
+    f = tmp_path / "a"
+    f.write_bytes(b"1")
+    assert restore_changes(snapshot([f, tmp_path / "missing"])) == []
+
+
+def test_snapshot_rejects_directory(tmp_path):
+    with pytest.raises(IsADirectoryError):
+        snapshot([tmp_path])
+
+
+def test_fake_core_runs_out_of_steps(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [])
+    with pytest.raises(AssertionError, match="台本"):
+        go(resolved, workdir, log)
+
+
+def test_invalid_status():
+    with pytest.raises(ValueError):
+        AgentResult(status="done")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("run_context", "expected"),
+    [(None, (None, None)), (RunContext("rid", 3), ("rid", 3))],
+)
+def test_run_context_is_logged(tmp_path, run_context, expected):
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep()])
+    go(resolved, workdir, log, run_context=run_context)
+    (row,) = rows(log)
+    assert (row["run_id"], row["iteration"]) == expected
+    assert row["workdir"] == str(workdir.resolve())

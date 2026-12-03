@@ -1,0 +1,16 @@
+{
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true,
+  "permissions": {
+    "allow": ["Read", "Glob", "Grep", "Edit", "Write"],
+    "deny": [
+      "Read(//work/.git/**)",
+      "Edit(//work/.git/**)",
+      "Write(//work/.git/**)",
+      "Read(//tmp/**)",
+      "Edit(//tmp/**)",
+      "Write(//tmp/**)",
+      "Read(//proc/**)"
+    ]
+  }
+}

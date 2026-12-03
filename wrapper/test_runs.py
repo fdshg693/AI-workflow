@@ -1,0 +1,320 @@
+import json
+import subprocess
+
+import pytest
+
+import runs
+from common.interface import AgentResult
+from common.run_record import (
+    COMMIT_FILE,
+    VERIFY_FILE,
+    RunNotFound,
+    RunRecorder,
+    agent_records,
+    find_commits,
+    list_run_dirs,
+    resolve_run_dir,
+)
+
+
+def make_run(tmp_path, run_id, *, workflow="todo_runner", goal="goal", session_id="sess-1234-abcd"):
+    """RunRecorder で 1 反復分の実行ディレクトリと agent.jsonl の行を作る。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    workdir = tmp_path / f"work-{run_id}"
+    workdir.mkdir()
+    (workdir / "todo.json").write_text('{"tasks": [{"done": false}]}\n', encoding="utf-8")
+    recorder = RunRecorder(
+        workflow,
+        goal=goal,
+        workdir=workdir,
+        state_files=("todo.json", "NEXT.md"),
+        log_file=log_file,
+        run_id=run_id,
+    )
+    recorder.start(max_iterations=3)
+    recorder.begin_iteration(1)
+    recorder.save_call(
+        prompt="PROMPT", system_prompt="SYS", component="worker", alias="haiku", core="claude"
+    )
+    recorder.wrap_on_event(None)(type("E", (), {"kind": "text", "text": "hello"})())
+    (workdir / "todo.json").write_text('{"tasks": [{"done": true}]}\n', encoding="utf-8")
+    recorder.snapshot("agent")
+    (workdir / "NEXT.md").write_text("next\n", encoding="utf-8")
+    recorder.snapshot("after")
+    recorder.save_result(
+        AgentResult(
+            status="success",
+            terminal_reason="completed",
+            model="claude-haiku",
+            session_id=session_id,
+            num_turns=3,
+            usage={"total_tokens": 10},
+            cost_usd=0.01,
+        )
+    )
+    recorder.finish(0, "all_done")
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    with log_file.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"run_id": run_id, "iteration": 1, "session_id": session_id}) + "\n")
+    return recorder, log_file
+
+
+def run_cli(capsys, *argv):
+    code = runs.main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_list_newest_first_and_filters(tmp_path, capsys):
+    _, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    make_run(tmp_path, "20261202T000000Z-todo_detail_runner-bbbb", workflow="todo_detail_runner")
+    capsys.readouterr()
+
+    assert [d.name for d in list_run_dirs(log_file)] == [
+        "20261202T000000Z-todo_detail_runner-bbbb",
+        "20261201T000000Z-todo_runner-aaaa",
+    ]
+    code, out, _ = run_cli(capsys, "list", "--log-file", str(log_file), "--json")
+    rows = json.loads(out)
+    assert code == 0
+    assert rows[0]["run_id"].endswith("bbbb") and rows[0]["iterations"] == 1
+    assert rows[1]["stop_reason"] == "all_done" and rows[1]["cost_usd"] == 0.01
+
+    _, out, _ = run_cli(
+        capsys, "list", "--log-file", str(log_file), "--workflow", "todo_runner", "--json"
+    )
+    assert [r["run_id"] for r in json.loads(out)] == ["20261201T000000Z-todo_runner-aaaa"]
+
+    _, out, _ = run_cli(capsys, "list", "--log-file", str(log_file), "--limit", "1")
+    assert "bbbb" in out and "aaaa" not in out
+
+
+def test_list_empty(tmp_path, capsys):
+    code, out, _ = run_cli(capsys, "list", "--log-file", str(tmp_path / "agent.jsonl"))
+    assert code == 0 and "実行記録がありません" in out
+
+
+def test_resolve_prefix(tmp_path, capsys):
+    _, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    make_run(tmp_path, "20261201T000000Z-todo_runner-aabb")
+    capsys.readouterr()
+
+    assert resolve_run_dir("20261201T000000Z-todo_runner-aaaa", log_file).name.endswith("aaaa")
+    with pytest.raises(RunNotFound, match="複数"):
+        resolve_run_dir("20261201T000000Z-todo_runner-aa", log_file)
+    assert resolve_run_dir("aabb", log_file).name.endswith("aabb")  # 末尾の 16 進
+    with pytest.raises(RunNotFound, match="見つかりません"):
+        resolve_run_dir("nope", log_file)
+
+    code, _, err = run_cli(capsys, "show", "20261201", "--log-file", str(log_file))
+    assert code == 1 and "aaaa" in err and "aabb" in err
+
+
+def test_resolve_not_found_lists_newest_five(tmp_path):
+    for day in range(1, 8):
+        _, log_file = make_run(tmp_path, f"202612{day:02d}T000000Z-todo_runner-{day:04x}")
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", log_file)
+    msg = str(exc_info.value)
+    assert "実行が見つかりません: nope" in msg
+    listed = [line.strip() for line in msg.splitlines()[2:]]
+    assert listed == [f"202612{day:02d}T000000Z-todo_runner-{day:04x}" for day in range(7, 2, -1)]
+
+
+def test_resolve_not_found_without_runs_has_no_candidates(tmp_path):
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", tmp_path / "logs" / "agent.jsonl")
+    assert "候補" not in str(exc_info.value)
+
+
+def test_show_table_and_transcript(tmp_path, capsys):
+    run_id = "20261201T000000Z-todo_runner-aaaa"
+    _, log_file = make_run(tmp_path, run_id)
+    capsys.readouterr()
+
+    code, out, _ = run_cli(capsys, "show", "20261201", "--log-file", str(log_file))
+    assert code == 0
+    assert f"実行 ID: {run_id}" in out
+    assert "stop_reason: all_done" in out
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert "worker" in line and "success" in line and "sess-123" in line
+    assert "agent-logs show claude:sess-1234-abcd" in out
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file), "--json")
+    data = json.loads(out)
+    assert data["iterations"][0]["result"]["session_id"] == "sess-1234-abcd"
+    assert data["agent_records"] == [
+        {"run_id": run_id, "iteration": 1, "session_id": "sess-1234-abcd"}
+    ]
+    assert data["transcripts"][0]["command"].endswith("agent-logs show claude:sess-1234-abcd")
+
+
+def test_show_commit_and_verify_columns(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    it_dir = recorder.iteration_dir(1)
+    (it_dir / COMMIT_FILE).write_text(
+        json.dumps({"hash": "0123456789abcdef", "subject": "s", "insertions": 3, "deletions": 1}),
+        encoding="utf-8",
+    )
+    (it_dir / VERIFY_FILE).write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "tail": "boom",
+                "commands": [{"command": "pytest -x", "exit_code": 1, "duration_s": 0.5}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert "01234567 +3/-1" in line and line.endswith("fail (boom)")
+
+    (it_dir / COMMIT_FILE).write_text("null", encoding="utf-8")
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    assert "差分なし" in out
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "1", "--log-file", str(log_file))
+    assert "検証: fail" in out and "boom" in out
+    assert "$ pytest -x  （終了コード 1、0.5 秒）" in out and "verify.log" in out
+
+
+def test_show_verify_summary_from_last_nonempty_tail_line(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    (recorder.iteration_dir(1) / VERIFY_FILE).write_text(
+        json.dumps({"ok": True, "tail": "...\n===== 185 passed, 1 skipped in 3.2s =====\n\n"}),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert line.endswith("pass (185 passed, 1 skipped in 3.2s)")
+
+
+def _write_todo(directory, statuses):
+    directory.mkdir(parents=True, exist_ok=True)
+    tasks = [{"id": i, "title": f"t{i}", "status": s} for i, s in enumerate(statuses)]
+    (directory / "todo.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+
+
+def test_show_done_column_warning_and_final_next(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    it1 = recorder.iteration_dir(1)
+    _write_todo(it1 / "before", ["pending", "pending", "pending"])
+    _write_todo(it1 / "after", ["done", "done", "pending"])
+    recorder.begin_iteration(2)
+    it2 = recorder.iteration_dir(2)
+    _write_todo(it2 / "before", ["done", "done", "pending"])
+    _write_todo(it2 / "after", ["done", "done", "done"])
+    (it2 / "after" / "NEXT.md").write_text(
+        "\n".join(f"line {n}" for n in range(25)) + "\n", encoding="utf-8"
+    )
+    recorder.begin_iteration(3)  # 古い all_done の記録: before/ だけの回
+    (recorder.iteration_dir(3) / "before").mkdir(parents=True, exist_ok=True)
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    header = next(line for line in out.splitlines() if line.startswith("# "))
+    assert "OUTCOME  DONE" in header
+    rows = {line[:2]: line.split() for line in out.splitlines() if line[:2] in ("01", "02", "03")}
+    assert [rows[n][4] for n in ("01", "02", "03")] == ["+2", "+1", "-"]
+    assert "警告: 反復 01 で 2 件まとめて done" in out
+    assert "反復 02 で" not in out
+    assert "最後の NEXT.md:\n  line 0\n" in out
+    assert "  line 19\n" in out and "line 20" not in out and "残り 5 行" in out
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file), "--json")
+    data = json.loads(out)
+    assert [it["newly_done"] for it in data["iterations"]] == [["t0", "t1"], ["t2"], None]
+    assert data["final_next"].splitlines()[-1] == "line 24"
+
+
+def test_show_stop_reason_for_prepare_stopped_iteration(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    recorder.begin_iteration(2)
+    recorder.save_stop("all_done")
+    recorder.begin_iteration(3)  # stop.json の無い古い記録（コアの例外など）は none のまま
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    rows = {line[:2]: line for line in out.splitlines() if line[:2] in ("01", "02", "03")}
+    assert "success" in rows["01"]
+    assert "stop: all_done" in rows["02"]
+    assert " none " in rows["03"]
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "2", "--log-file", str(log_file))
+    assert "結果: なし（stop: all_done。起動時点で全タスクが完了" in out
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file), "--json")
+    stops = [it["stop"] for it in json.loads(out)["iterations"]]
+    assert stops == [None, {"reason": "all_done"}, None]
+
+
+def test_show_iteration_detail(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    capsys.readouterr()
+
+    code, out, _ = run_cli(
+        capsys,
+        "show",
+        recorder.run_id,
+        "-i",
+        "1",
+        "--events",
+        "--prompt",
+        "--log-file",
+        str(log_file),
+    )
+    assert code == 0
+    assert "結果: success (completed)" in out
+    assert "todo.json（エージェント）" in out and '+{"tasks": [{"done": true}]}' in out
+    assert "NEXT.md（after_run）" in out and "+next" in out
+    assert "[text] hello" in out
+    assert "=== system_prompt.md ===\nSYS" in out and "=== prompt.md ===\nPROMPT" in out
+
+    _, out, _ = run_cli(
+        capsys, "show", recorder.run_id, "-i", "1", "--log-file", str(log_file), "--json"
+    )
+    data = json.loads(out)
+    assert data["prompt"] == "PROMPT" and data["events"][0]["text"] == "hello"
+    assert {d["file"] for d in data["state_diffs"]} == {"todo.json", "NEXT.md"}
+
+    code, _, err = run_cli(capsys, "show", recorder.run_id, "-i", "9", "--log-file", str(log_file))
+    assert code == 1 and "反復 9" in err
+
+
+def test_events_requires_iteration(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        runs.main(["show", "x", "--events", "--log-file", str(tmp_path / "a.jsonl")])
+
+
+def test_agent_records_skips_old_and_broken_lines(tmp_path):
+    log_file = tmp_path / "agent.jsonl"
+    log_file.write_text(
+        '{"workflow": "todo_runner"}\n{broken\n{"run_id": "r1", "iteration": 1}\n{"run_id": "r2"}\n',
+        encoding="utf-8",
+    )
+    assert agent_records("r1", log_file) == [{"run_id": "r1", "iteration": 1}]
+
+
+def test_find_commits_by_trailer(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("commit", "-q", "--allow-empty", "-m", "dogfood: iter 1\n\nRun-Id: r1\nIteration: 1")
+    git("commit", "-q", "--allow-empty", "-m", "feat: merged\n\nDogfood-Run: r1")
+    git("commit", "-q", "--allow-empty", "-m", "other\n\nRun-Id: r2")
+
+    found = find_commits("r1", repo / ".git")
+    assert sorted(c["kind"] for c in found) == ["iteration", "merged"]
+    assert find_commits("r1", tmp_path / "missing") == []
+    assert find_commits("r1", None) == []

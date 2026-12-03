@@ -1,0 +1,16 @@
+{
+  "name": "wrapper-cline-bridge",
+  "private": true,
+  "type": "module",
+  "description": "workflow/wrapper の cline コアが子プロセスとして起動する Node ブリッジ（stdin/stdout の JSON Lines）",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test-*.mjs"
+  },
+  "dependencies": {
+    "@cline/agents": "0.2.0",
+    "zod": "4.4.3"
+  }
+}

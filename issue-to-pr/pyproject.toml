@@ -1,0 +1,20 @@
+[project]
+name = "issue-to-pr"
+version = "0.1.0"
+description = "認可済みの GitHub ISSUE 1 件を Docker 内の Claude Code で処理し、ホストが検証して PR にする単体のアクション（ISSUE の検知は automation）"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2",
+    "claude-docker",
+    "python-dotenv",
+]
+
+[tool.uv.sources]
+claude-docker = { path = "../claude-docker", editable = true }
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["issue_to_pr*"]

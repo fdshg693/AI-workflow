@@ -1,0 +1,151 @@
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+
+import pytest
+
+from common.interface import AgentEvent, AgentResult
+from common.run_record import (
+    RunContext,
+    RunRecorder,
+    git_info,
+    new_run_id,
+    read_iterations,
+    runs_dir,
+)
+
+
+def make_recorder(tmp_path, **kw):
+    workdir = tmp_path / "work"
+    workdir.mkdir(exist_ok=True)
+    options = {
+        "goal": "goal",
+        "workdir": workdir,
+        "state_files": ("todo.json", "NEXT.md"),
+        "log_file": tmp_path / "logs" / "agent.jsonl",
+    }
+    options.update(kw)
+    return RunRecorder("wf", **options)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_new_run_id_format():
+    now = datetime(2026, 12, 2, 3, 4, 5, tzinfo=timezone.utc)
+    run_id = new_run_id("todo_runner", now)
+    assert re.fullmatch(r"20261202T030405Z-todo_runner-[0-9a-f]{4}", run_id)
+
+
+def test_runs_dir_follows_log_file(tmp_path):
+    assert runs_dir(tmp_path / "logs" / "agent.jsonl") == tmp_path / "logs" / "runs"
+
+
+def test_start_and_finish_write_meta(tmp_path, capsys):
+    config = tmp_path / "config.toml"
+    config.write_text("x = 1\n", encoding="utf-8")
+    recorder = make_recorder(tmp_path, config_path=config, argv=["todo_runner.py", "goal"])
+
+    recorder.start(max_iterations=3, max_stagnant=2)
+    meta = read_json(recorder.run_dir / "meta.json")
+    assert recorder.run_dir == tmp_path / "logs" / "runs" / recorder.run_id
+    assert meta["run_id"] == recorder.run_id
+    assert meta["argv"] == ["todo_runner.py", "goal"]
+    assert meta["limits"] == {"max_iterations": 3, "max_stagnant": 2}
+    assert meta["config"]["sha256"] and len(meta["config"]["sha256"]) == 64
+    assert meta["started_at"] and meta["finished_at"] is None
+    assert meta["exit_code"] is None and meta["stop_reason"] is None
+
+    recorder.finish(1, "stagnant")
+    meta = read_json(recorder.run_dir / "meta.json")
+    assert meta["exit_code"] == 1 and meta["stop_reason"] == "stagnant"
+    assert meta["finished_at"]
+    out = capsys.readouterr().out
+    assert f"実行 ID: {recorder.run_id}（記録: {recorder.run_dir}）" in out
+    assert f"実行 ID: {recorder.run_id} 終了（exit_code=1 stop_reason=stagnant）" in out
+
+
+def test_iteration_files(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    workdir = recorder.workdir
+    (workdir / "NEXT.md").write_text("handoff", encoding="utf-8")
+
+    recorder.begin_iteration(1)
+    (workdir / "NEXT.md").write_text("", encoding="utf-8")
+    recorder.save_call(prompt="p", system_prompt="s", component="worker", alias="m", core="fake")
+    (workdir / "todo.json").write_text("{}", encoding="utf-8")
+    recorder.save_result(
+        AgentResult(status="success", session_id="s1", usage={"total": 5}, cost_usd=0.1)
+    )
+    recorder.snapshot("after")
+
+    directory = recorder.run_dir / "iterations" / "01"
+    assert (directory / "before" / "NEXT.md").read_text(encoding="utf-8") == "handoff"
+    assert not (directory / "before" / "todo.json").exists()
+    assert (directory / "after" / "todo.json").read_text(encoding="utf-8") == "{}"
+    assert (directory / "prompt.md").read_text(encoding="utf-8") == "p"
+    assert (directory / "system_prompt.md").read_text(encoding="utf-8") == "s"
+    result = read_json(directory / "result.json")
+    assert result["session_id"] == "s1" and result["component"] == "worker"
+    assert recorder.context() == RunContext(recorder.run_id, 1)
+    assert recorder.meta["components"] == {"worker": {"alias": "m", "core": "fake"}}
+
+
+def test_stop_file_is_read_back(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    recorder.save_stop("prepare_stopped")
+    recorder.begin_iteration(2)
+
+    assert read_json(recorder.iteration_dir(1) / "stop.json") == {"reason": "prepare_stopped"}
+    first, second = read_iterations(recorder.run_dir)
+    assert first.stop == {"reason": "prepare_stopped"} and first.result is None
+    assert second.stop is None  # 古い記録・コアの例外の回
+
+
+@pytest.mark.parametrize(
+    ("costs", "expected"),
+    [([0.1, 0.2], 0.3), ([0.1, None], None), ([None, 0.2], None)],
+)
+def test_totals(tmp_path, costs, expected):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    for i, cost in enumerate(costs, start=1):
+        recorder.begin_iteration(i)
+        recorder.save_result(AgentResult(status="success", usage={"total": 5}, cost_usd=cost))
+    assert recorder.meta["totals"] == {
+        "iterations": 2,
+        "cost_usd": expected,
+        "usage": {"total": 10},
+    }
+
+
+def test_events_are_recorded_even_without_display(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    shown = []
+
+    recorder.wrap_on_event(None)(AgentEvent("text", "hello"))
+    recorder.wrap_on_event(shown.append)(AgentEvent("tool", "Write"))
+
+    lines = (recorder.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line) for line in lines]
+    assert [(e["iteration"], e["kind"], e["text"]) for e in events] == [
+        (1, "text", "hello"),
+        (1, "tool", "Write"),
+    ]
+    assert shown == [AgentEvent("tool", "Write")]
+
+
+def test_git_info(tmp_path):
+    assert git_info(tmp_path) is None
+    subprocess.run(["git", "init", "-q", "-b", "dogfood/x", str(tmp_path)], check=True)
+    info = git_info(tmp_path)
+    assert info["head"] is None  # まだコミットが無い
+    assert info["branch"] == "dogfood/x"
+    assert info["common_dir"] == str((tmp_path / ".git").resolve())

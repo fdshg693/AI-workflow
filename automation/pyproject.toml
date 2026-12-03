@@ -1,0 +1,20 @@
+[project]
+name = "automation"
+version = "0.1.0"
+description = "トリガー（時刻など）を契機に、設定したコマンドを共通ランナーで実行する自動実行基盤"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12",
+    "pyyaml>=6.0",
+    "pydantic>=2",
+]
+
+[project.scripts]
+automation = "automation.cli:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["automation*"]

@@ -1,0 +1,70 @@
+# 時刻トリガーの設定サンプル。コピーして使う:
+#   cp config/timer.example.yaml config/timer.yaml
+#
+# 同期に使う YAML には、その環境で管理する全ジョブを入れる。
+# enabled: false にしたジョブや設定から外したジョブは、次の sync で登録解除される。
+# command は Windows と macOS に対応。OS に合わせて実行ファイルの絶対パスを指定する。
+jobs:
+  - name: example-daily-job
+    enabled: false
+    # Windows の例
+    command: ['C:\path with spaces\python.exe', '-c', 'print("定期ジョブ")']
+    # macOS では上の command を次の例に差し替え、インストール先に合わせる。
+    # command: ['/opt/homebrew/bin/python3', '-c', 'print("定期ジョブ")']
+    schedule:
+      type: daily
+      time: "09:30"
+
+  - name: example-weekly-powershell
+    enabled: false
+    # PowerShell スクリプトも command の配列で起動する。macOS では pwsh の絶対パスを使う。
+    command:
+      - 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+      - '-NoProfile'
+      - '-ExecutionPolicy'
+      - 'Bypass'
+      - '-File'
+      - 'C:\path\to\weekly-script.ps1'
+      - '-Verbose'
+    schedule:
+      type: weekly
+      time: "22:30"
+      days: [MON, WED, FRI]
+
+  - name: example-trigger-arguments
+    enabled: false
+    command:
+      - 'C:\path with spaces\python.exe'
+      - '-c'
+      - 'import sys; print(sys.argv[1:])'
+      - {trigger: job_name}
+      - {trigger: started_at}
+    # macOS では先頭の実行ファイルと cwd を macOS のパスに変更する。
+    # cwd を省略すると設定 YAML のディレクトリ。相対パスもそこを基準に解決。
+    cwd: 'C:\作業 フォルダ'
+    # 省略時はランナーによる時間制限なし。
+    timeout_seconds: 60
+    schedule:
+      type: interval
+      minutes: 30
+
+  # ISSUE 監視の設定例。1 周期ごとに起動し、1 周期分だけ処理して終了する。
+  # 設定は config/github-issue.yaml（見本は github-issue.example.yaml）を使う。
+  # timeout_seconds は、最も長い route の timeout_seconds × max_issues_per_cycle より長くし、
+  # gh の呼び出しの分も余裕として足す。短いと route の結果が記録されないまま打ち切られる。
+  - name: github-issue-poll
+    enabled: false
+    command:
+      - 'C:\path with spaces\repo\.venv\Scripts\python.exe'
+      - '-I'
+      - '-m'
+      - 'automation.cli'
+      - 'issue'
+      - 'poll'
+      - '--config'
+      - 'C:\path with spaces\repo\workflow\automation\config\github-issue.yaml'
+    # macOS では上の実行ファイルをアンブレラの .venv/bin/python の絶対パスに、設定ファイルのパスを macOS のパスに変える。
+    timeout_seconds: 3000
+    schedule:
+      type: interval
+      minutes: 15

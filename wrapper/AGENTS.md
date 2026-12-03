@@ -1,6 +1,6 @@
 # wrapper/ — AI エージェント非依存のワークフロー基盤
 
-`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot / Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
 
 各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
 
@@ -126,20 +126,22 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 ## コアを足す手順
 
 1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
-2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES` に足す。契約テストが新しいコアにもかかる
+2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の依存の区分のどれか 1 つに足す。Python の SDK は `SDK_MODULES`、Node のブリッジは `NODE_BRIDGES`、CLI のバイナリを子プロセスで起動するコアは `CLI_BINARIES`。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
+   - 手元の CLI を子プロセスで起動するコア（例: copilot_cli）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
 
 ## コア一覧
 
-| コア                             | extra     | 状態                                                                                   |
-| -------------------------------- | --------- | -------------------------------------------------------------------------------------- |
-| [claude](cores/claude/core.py)   | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
-| [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
-| [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
-| [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
-| [cline](cores/cline/core.py)     | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
+| コア                                     | extra     | 状態                                                                                   |
+| ---------------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| [claude](cores/claude/core.py)           | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
+| [codex](cores/codex/core.py)             | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
+| [cursor](cores/cursor/core.py)           | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
+| [copilot](cores/copilot/core.py)         | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
+| [copilot_cli](cores/copilot_cli/core.py) | （CLI）   | 偽の CLI で確認済み。実 API は未確認                                                   |
+| [cline](cores/cline/core.py)             | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
 
 ### cores/claude
 
@@ -181,6 +183,21 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 - シェルを除外し、保護パスへのアクセスを PreToolUse フックで拒否する（`protection = pre-deny`）。権限コールバックは作業ディレクトリ内への書き込みのみ許可し、読み取り専用の場合は書き込みを拒否する。
 - ターン開始の通知数と usage 通知の累計トークンを監視し、セッションの中断 API で上限を適用する。
 
+### cores/copilot_cli
+
+- 手元の `copilot` コマンド（GitHub Copilot CLI。CLI 1.0.119 で確認）を、`run()` のたびに `--prompt=<text> --output-format json` の非対話モードで 1 回起動し、stdout の JSONL を読んで結果を正規化する。コマンドは `[cores.copilot_cli] command`（既定 `copilot`）。ファイルの役割と出力の読み方は [cores/copilot_cli/AGENTS.md](cores/copilot_cli/AGENTS.md)
+- SDK コア `copilot` との選び分け: extra を入れず、手で使っている CLI とその認証・バージョンで動かしたいなら `copilot_cli`。SDK のフック・権限コールバックでツール呼び出しごとに判定したいなら `copilot`
+- 実行ごとに新しい uuid4 を `--session-id` に渡す（resume しない）。`-C` と子プロセスの cwd を作業ディレクトリにし、`--add-dir` / `--allow-all` / `--allow-all-paths` / `--allow-all-urls` / 共有系のフラグは使わない
+- ツール: `--allow-all-tools` と `--available-tools` の組み合わせで、モデルに見せるツールを絞る（read-only: `view` / `grep` / `glob`、workspace-write: ＋`create` / `edit`）。shell・Web・ask_user・サブエージェントは見せない
+- 保護: `protected_paths` を `--deny-tool` の `read(<path>)` / `write(<path>)` で事前に拒否する（`protection = pre-deny`）。作業ディレクトリ内は相対パスで書く（macOS の `/tmp` → `/private/tmp` で絶対パスが一致しないため）。さらに共通層の事後検査が重なる
+- システムプロンプトは CLI に専用のフラグが無いので、共通層がプロンプトの先頭に前置する（`system_prompt = "prepend"`）
+- ユーザー設定から切り離す: 専用の `COPILOT_HOME`（`wrapper/logs/copilot_cli_home`。gitignore 済み）で動かし、`--no-custom-instructions` / `--disable-builtin-mcps` / `--no-auto-update` / `--sync-session=off` / `--no-ask-user` を付ける。親の環境から `COPILOT_HOME` / `COPILOT_ALLOW_ALL` / `COPILOT_MODEL` / `COPILOT_PROVIDER_*` などを外し、名前が `KEY` / `TOKEN` / `SECRET` / `PASSWORD` で終わる環境変数を `--secret-env-vars` に入れる。`--log-dir` は `<home>/wrapper-logs/<session_id>`
+- `limits.copilot_cli`: `max_turns`（`assistant.turn_start` の数）/ `max_total_tokens`（入力＋出力の累計）が必須。入力トークンは stdout に出ないので、専用 home の `session-state/<id>/events.jsonl` の `session.usage_record` を `assistant.message` ごとに読み足す。超えたら子プロセスを止めて `limit_exceeded`。`--max-ai-credits`（最小 30 のソフト上限）は使わない
+- 停止: キャンセル（タイムアウトを含む）・上限超過では SIGTERM を送り、5 秒で終わらなければプロセスグループごと kill する（Windows は `CREATE_NEW_PROCESS_GROUP`）。stdin は渡さない（パイプの stdin はプロンプトに足されるため）
+- 結果: `result` イベントの `exitCode` が 0 なら `success`、それ以外は `failed`（`exit_code_<N>`）、`result` が来なければ `failed`（`no_result`。stderr の末尾と認証の案内を `extra` に残す）。`cost_usd` は常に null。`extra` に `cli_version` / `premium_requests` / `session_events`（CLI のネイティブの記録）/ `log_dir` / `copilot_home`
+- 認証: `COPILOT_GITHUB_TOKEN` → `GH_TOKEN` → `GITHUB_TOKEN` → GitHub CLI のログイン（`gh auth login`）→ 専用 home 内の `copilot login`。ユーザーの `~/.copilot` のログインは引き継がない。BYOK はエイリアスの `provider` で `[providers.<p>]` の `type`（openai / azure / anthropic / google）・`base_url`・`api_key_env`・`wire_api`・`azure_api_version` を `COPILOT_PROVIDER_*` に渡す（BYOK の実 API は未確認）
+- プロンプトはコマンドライン引数で渡すので、プロセス一覧から見える。OS の引数長の上限を超えたら文字数入りの `RuntimeError` にする
+
 ### cores/cline
 
 - SDK（`@cline/agents@0.2.0`）が Node 専用なので、`run()` のたびに Node のブリッジ（`cores/cline/bridge/bridge.mjs`）を子プロセスとして起動し、stdin/stdout の JSON Lines で 1 回分の要求を送る。プロトコルは [cores/cline/AGENTS.md](cores/cline/AGENTS.md)。Node は `[cores.cline] node`（既定 `node`、22 以上）
@@ -219,6 +236,8 @@ pnpm install                         # cline を使うとき（アンブレラ�
 ```
 
 Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
+
+Copilot CLI のコア（`copilot_cli`）は extra が要らない。`copilot` を入れ（`brew install --cask copilot-cli` または `pnpm add -g @github/copilot`）、トークン（`.env` の `COPILOT_GITHUB_TOKEN` など）か `gh auth login` を用意する。どちらも無いときは `wrapper/` で `COPILOT_HOME=logs/copilot_cli_home copilot login` を実行する。このログインは専用 home に保存されるので、`logs/` を消すと消える。
 
 Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得する。事前取得は `uv run --package workflow-wrapper --extra copilot --locked python -m copilot download-runtime`、既存の CLI バイナリを使う場合は `COPILOT_CLI_PATH` で指定する。
 

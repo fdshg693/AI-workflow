@@ -1,7 +1,7 @@
 [project]
 name = "workflow-wrapper"
 version = "0.1.0"
-description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot / Cline のコアを差し替えて使う）"
+description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline のコアを差し替えて使う）"
 requires-python = ">=3.11" # Copilot SDK の下限
 dependencies = [
     "anyio",

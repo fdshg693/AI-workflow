@@ -134,14 +134,14 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 
 ## コア一覧
 
-| コア                                     | extra     | 状態                                                                                   |
-| ---------------------------------------- | --------- | -------------------------------------------------------------------------------------- |
-| [claude](cores/claude/core.py)           | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
-| [codex](cores/codex/core.py)             | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
-| [cursor](cores/cursor/core.py)           | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
-| [copilot](cores/copilot/core.py)         | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
-| [copilot_cli](cores/copilot_cli/core.py) | （CLI）   | 偽の CLI で確認済み。実 API は未確認                                                   |
-| [cline](cores/cline/core.py)             | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
+| コア                                     | extra     | 状態                                                                                                                          |
+| ---------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [claude](cores/claude/core.py)           | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                                                            |
+| [codex](cores/codex/core.py)             | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査）                                        |
+| [cursor](cores/cursor/core.py)           | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                                                         |
+| [copilot](cores/copilot/core.py)         | `copilot` | SDK スタブで確認済み。実 API は未確認                                                                                         |
+| [copilot_cli](cores/copilot_cli/core.py) | （CLI）   | 実 API で確認済み（2026-12-04。CLI 1.0.119。3 ワークフロー・Claude との混在・todo.json の読み書きの拒否・上限・タイムアウト） |
+| [cline](cores/cline/core.py)             | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）                                            |
 
 ### cores/claude
 
@@ -192,11 +192,25 @@ uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.t
 - 保護: `protected_paths` を `--deny-tool` の `read(<path>)` / `write(<path>)` で事前に拒否する（`protection = pre-deny`）。作業ディレクトリ内は相対パスで書く（macOS の `/tmp` → `/private/tmp` で絶対パスが一致しないため）。さらに共通層の事後検査が重なる
 - システムプロンプトは CLI に専用のフラグが無いので、共通層がプロンプトの先頭に前置する（`system_prompt = "prepend"`）
 - ユーザー設定から切り離す: 専用の `COPILOT_HOME`（`wrapper/logs/copilot_cli_home`。gitignore 済み）で動かし、`--no-custom-instructions` / `--disable-builtin-mcps` / `--no-auto-update` / `--sync-session=off` / `--no-ask-user` を付ける。親の環境から `COPILOT_HOME` / `COPILOT_ALLOW_ALL` / `COPILOT_MODEL` / `COPILOT_PROVIDER_*` などを外し、名前が `KEY` / `TOKEN` / `SECRET` / `PASSWORD` で終わる環境変数を `--secret-env-vars` に入れる。`--log-dir` は `<home>/wrapper-logs/<session_id>`
-- `limits.copilot_cli`: `max_turns`（`assistant.turn_start` の数）/ `max_total_tokens`（入力＋出力の累計）が必須。入力トークンは stdout に出ないので、専用 home の `session-state/<id>/events.jsonl` の `session.usage_record` を `assistant.message` ごとに読み足す。超えたら子プロセスを止めて `limit_exceeded`。`--max-ai-credits`（最小 30 のソフト上限）は使わない
+- `limits.copilot_cli`: `max_turns`（`assistant.turn_start` の数。ツールを 1 回呼ぶたびに 1 ターン増えるので、Claude の `max_turns` より大きめにする。`minimal_agent` でも 5〜6）/ `max_total_tokens`（入力＋出力の累計）が必須。入力トークンは stdout に出ないので、専用 home の `session-state/<id>/events.jsonl` の `session.usage_record` を `assistant.message` ごとに読み足す。超えたら子プロセスを止めて `limit_exceeded`。`--max-ai-credits`（最小 30 のソフト上限）は使わない
 - 停止: キャンセル（タイムアウトを含む）・上限超過では SIGTERM を送り、5 秒で終わらなければプロセスグループごと kill する（Windows は `CREATE_NEW_PROCESS_GROUP`）。stdin は渡さない（パイプの stdin はプロンプトに足されるため）
 - 結果: `result` イベントの `exitCode` が 0 なら `success`、それ以外は `failed`（`exit_code_<N>`）、`result` が来なければ `failed`（`no_result`。stderr の末尾と認証の案内を `extra` に残す）。`cost_usd` は常に null。`extra` に `cli_version` / `premium_requests` / `session_events`（CLI のネイティブの記録）/ `log_dir` / `copilot_home`
 - 認証: `COPILOT_GITHUB_TOKEN` → `GH_TOKEN` → `GITHUB_TOKEN` → GitHub CLI のログイン（`gh auth login`）→ 専用 home 内の `copilot login`。ユーザーの `~/.copilot` のログインは引き継がない。BYOK はエイリアスの `provider` で `[providers.<p>]` の `type`（openai / azure / anthropic / google）・`base_url`・`api_key_env`・`wire_api`・`azure_api_version` を `COPILOT_PROVIDER_*` に渡す（BYOK の実 API は未確認）
 - プロンプトはコマンドライン引数で渡すので、プロセス一覧から見える。OS の引数長の上限を超えたら文字数入りの `RuntimeError` にする
+
+実 API での確認（2026-12-04、macOS・CLI 1.0.119・`claude-haiku-4.5`・認証は GitHub CLI のログイン）。`copilot-haiku` を Copilot CLI のエイリアスにし、`todo_detail_runner` は `allowed_models = ["haiku", "copilot-haiku"]`、plan は Claude の `haiku`、execute は `copilot-haiku` にした。以下は `wrapper/` から実行する（`minimal_agent` は cwd が作業ディレクトリ）。
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py --model copilot-haiku "input.txt を読んで答え、hello.txt を作って"
+uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model copilot-haiku
+uv run python workflows/todo_detail_runner/todo_detail_runner.py "タスクを1件だけ作る: todo.json を読んで要約し hello.txt に書く。detail は false、model は copilot-haiku" --workdir "$(mktemp -d)"
+```
+
+- 3 ワークフローとも `success`（todo_runner は 3 反復で `all_done`）。入力トークンはセッションの記録から読めた
+- 読み取り専用では `view` / `grep` / `glob` しか呼ばれず、`hello.txt` は作られなかった。ただしモデルが「作成した」と架空のシェル出力付きで答えることがある（結果の文面ではなくファイルで確かめる）
+- `todo.json` は `read(todo.json)` / `write(todo.json)` の両方で拒否された（`view` / `edit` が `denied`。ツールは `/private/var/...` の絶対パスを渡したが、相対の規則が効いた）。`violations` は空
+- `max_turns` 超過と `max_total_tokens` 超過はどちらも `limit_exceeded`（前者は SIGTERM で止まり returncode 143）。タイムアウト（8 秒）は CLI 側に `abort` が記録されて止まり、`copilot` のプロセスは残らなかった
+- 止めた実行は `result` が来ないので `premium_requests` は null。Windows・BYOK は未確認
 
 ### cores/cline
 

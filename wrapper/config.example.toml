@@ -138,7 +138,7 @@ note = "長いコンテキスト"
 #               4〜8 倍が目安（例: max_turns = 15 なら max_items = 60〜120）。どちらも通知単位の判定なので少し超えうる
 #       cursor : max_turns（usage 通知数）/ max_total_tokens（run のトークン累計）
 #       copilot: max_turns（ターン開始数）/ max_total_tokens（usage 通知のトークン累計）
-#       copilot_cli: max_turns（assistant.turn_start の数）/ max_total_tokens（セッションの記録の入力＋出力トークンの累計）。
+#       copilot_cli: max_turns（assistant.turn_start の数。ツール呼び出しごとに増える）/ max_total_tokens（セッションの記録の入力＋出力トークンの累計）。
 #                超えたら子プロセスを止めて limit_exceeded。トークンは応答ごとの判定なので少し超えうる
 #       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
 #                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
@@ -158,7 +158,7 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 1, max_total_tokens = 200000 }
 # options.cursor.variant = { effort = "medium" }
 # limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
-# limits.copilot_cli = { max_turns = 1, max_total_tokens = 200000 }
+# limits.copilot_cli = { max_turns = 6, max_total_tokens = 200000 } # ツールを呼ぶたびに 1 ターン増える
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。

@@ -9,6 +9,7 @@
 | [cursor](cursor/AGENTS.md)   | Cursor SDK                      |
 | [copilot](copilot/AGENTS.md) | GitHub Copilot SDK              |
 | [cline](cline/AGENTS.md)     | Cline SDK（Node。ブリッジ経由） |
+| [agy](agy/AGENTS.md)         | Antigravity CLI（外部 CLI）     |
 
 各コアの挙動（権限・保護・上限・認証）と確認状況は [`../AGENTS.md` のコア一覧](../AGENTS.md#コア一覧)、コアを足す手順は [同・コアを足す手順](../AGENTS.md#コアを足す手順)。
 
@@ -16,13 +17,16 @@
 
 コアが守ること（parse_* の戻り値と検証、run() の権限・保護・上限・キャンセル・結果）は [`common/interface.py`](../common/interface.py) の `Core` の docstring が正。3 段で破れを検出する。
 
-| いつ                      | 何を                                                                                                                                       | どこで                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| クラス定義時（import 時） | 契約メソッドの引数名・種類、`run` が `async def` か                                                                                        | `Core.__init_subclass__`                         |
-| インスタンス化・登録時    | 抽象メソッドの実装漏れ、`Core` の継承、`name`（登録名と一致）、`capabilities` の型                                                         | ABC、`check_core()`（`Registry` が呼ぶ）         |
-| テスト                    | 未知キーの拒否、上限の必須、limits の型、SDK 無しでの import と extra 名（Node コアは `pnpm install`）入りのエラー、登録表とフォルダの一致 | [`test_core_contract.py`](test_core_contract.py) |
+| いつ                      | 何を                                                                                                                                                                        | どこで                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| クラス定義時（import 時） | 契約メソッドの引数名・種類、`run` が `async def` か                                                                                                                         | `Core.__init_subclass__`                         |
+| インスタンス化・登録時    | 抽象メソッドの実装漏れ、`Core` の継承、`name`（登録名と一致）、`capabilities` の型                                                                                          | ABC、`check_core()`（`Registry` が呼ぶ）         |
+| テスト                    | 未知キーの拒否、上限の必須、limits の型、SDK 無しでの import と extra 名（Node コアは `pnpm install`、外部 CLI コアはインストール案内）入りのエラー、登録表とフォルダの一致 | [`test_core_contract.py`](test_core_contract.py) |
 
-例外: SDK が Node 専用のコア（cline）は、SDK を遅延 import する代わりに `run()` の中で Node のブリッジを子プロセスとして起動する。依存は extra ではなく pnpm のパッケージ（`cores/<name>/bridge/`）で、契約テストは `NODE_BRIDGES` に載せて「依存が無いときのエラーに `pnpm install` が入る」ことを確かめる。
+例外:
+
+- SDK が Node 専用のコア（cline）は、SDK を遅延 import する代わりに `run()` の中で Node のブリッジを子プロセスとして起動する。依存は extra ではなく pnpm のパッケージ（`cores/<name>/bridge/`）で、契約テストは `NODE_BRIDGES` に載せて「依存が無いときのエラーに `pnpm install` が入る」ことを確かめる。
+- 外部 CLI バイナリを子プロセス実行するコア（agy）は、追加の Python extra や pnpm 依存を持たず、`run()` の冒頭でコマンドの存在を検査する。契約テストは `CLI_CORES` に載せて「コマンドが無いときのエラーにインストール案内が入る」ことを確かめる。
 
 型引数（`Core[Config, Provider, Limits, Options]`）は parse_* の戻り値の型で、同じ値が `AgentRequest[...]` の同名フィールドで run() に届く。プロバイダに対応しないコアは Provider を `NoReturn` にし、parse_provider で `checker.fail` する。
 

@@ -1,6 +1,6 @@
 # wrapper/ — AI エージェント非依存のワークフロー基盤
 
-`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot / Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot / Cline / Antigravity CLI（`agy`）のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
 
 各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
 
@@ -112,7 +112,7 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
-- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`、agy コアは `uv run --project <アンブレラ> agent-logs show antigravity:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
 - 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
@@ -126,20 +126,22 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 ## コアを足す手順
 
 1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
-2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES` に足す。契約テストが新しいコアにもかかる
+2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES`（Node ブリッジは `NODE_BRIDGES`、外部 CLI は `CLI_CORES`）に足す。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
+   - 外部 CLI バイナリを子プロセス実行するとき（例: agy）は extra も pnpm 依存も不要。契約テストでは `CLI_CORES` に足し、コマンドが見つからないときのエラーにインストール案内を入れる
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
 
 ## コア一覧
 
-| コア                             | extra     | 状態                                                                                   |
-| -------------------------------- | --------- | -------------------------------------------------------------------------------------- |
-| [claude](cores/claude/core.py)   | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
-| [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
-| [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
-| [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
-| [cline](cores/cline/core.py)     | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
+| コア                             | extra        | 状態                                                                                                           |
+| -------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------- |
+| [claude](cores/claude/core.py)   | `claude`     | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                                             |
+| [codex](cores/codex/core.py)     | `codex`      | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査）                         |
+| [cursor](cores/cursor/core.py)   | `cursor`     | SDK スタブで確認済み。実 API は未確認                                                                          |
+| [copilot](cores/copilot/core.py) | `copilot`    | SDK スタブで確認済み。実 API は未確認                                                                          |
+| [cline](cores/cline/core.py)     | （pnpm）     | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）                             |
+| [agy](cores/agy/core.py)         | （外部 CLI） | 実 CLI で確認済み（2026-12-04。Windows・3 ワークフロー・Claude との混在・保護・上限・タイムアウト・`runs.py`） |
 
 ### cores/claude
 
@@ -208,6 +210,27 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に 
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
 
+### cores/agy
+
+- Antigravity CLI バイナリ（`agy`、`[cores.agy] command` で差し替え可、既定 `agy`）を子プロセス実行する（追加の Python extra・pnpm 依存は不要）。`--input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> [--effort <effort>] --settings <一時 JSON>` で起動し、プロンプトは `stdin` に 1 行の JSON（`{"event":"user","message":{"content": ...}}`）として渡してすぐ閉じる（Windows のコマンドライン長・改行・先頭 `-` の問題を回避）。一時 JSON は終了時に削除する
+- `--system-prompt` フラグが無いため `system_prompt = "prepend"` とし、共通層がプロンプト先頭へ付与する
+- 権限・保護は一時 `--settings` JSON の `permissions.deny`（常に `Deny > Ask > Allow`）で事前に拒否する（`can_disable_shell = true`、`protection = "pre-deny"`）。常時 `command(*)`・`mcp(*)`・`read_url(*)`・`execute_url(*)` を拒否し、`read-only` では `agentMode = ""` と `write_file(*)` 拒否、`workspace-write` では `agentMode = "accept-edits"`・`toolPermission = "request-review"`・`allowNonWorkspaceAccess = false`・`enableTerminalSandbox = false`・`artifactReviewPolicy = "always-proceed"`・`disableSlashCommands = true` を設定する。`protected_paths` は `workdir` 配下なら相対 POSIX パス、外なら絶対 POSIX パスに変換し、`read_file(<path>)` と `write_file(<path>)` の両方を `deny` に入れる（`write_file(<path>)` ルールは `write_file` だけでなく `edit_file` も事前拒否することを実 CLI で確認済み）。さらに共通層の事後検査が重なる
+- 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）
+- `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` 累計および `result.usage` の `total_tokens`）が必須。上限を超えたら子プロセスを終了して `limit_exceeded` を返す。`cost_usd` は取得できないため常に null
+- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-4-hydrogen-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
+- ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `runs.py show` が出す `agent-logs show antigravity:<session_id>` で参照できる
+
+実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。以下は `wrapper/` から実行する。
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py --model agy-hydrogen
+uv run python workflows/todo_runner/todo_runner.py "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-hydrogen
+uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-hydrogen" --workdir <dir> --model haiku
+```
+
+読み取り専用の確認では `write_file(*)` が事前拒否されてファイルは生成されず、保護ファイル（`todo.json`）では `read_file`・`write_file`・`edit_file` のいずれも事前拒否されて `violations` は空だった。極小の `max_steps` / `max_total_tokens` で `limit_exceeded`、短い `timeout_seconds` で `timeout` となり子プロセス `agy.exe` が残留しないこと、`options.agy.effort = "low"`（ベーススラッグ `gemini-4-hydrogen`）および `runs.py` / `agent-logs show antigravity:<session_id>` も確認済み。
+
 ## セットアップ
 
 ```sh
@@ -216,6 +239,7 @@ cp .env.example .env                 # 使うコアの API キーだけ埋める
 uv sync --package workflow-wrapper --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
 codex login                          # codex を使うとき
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
+agy auth login                       # agy を使うとき（事前に https://antigravity.google/docs/install から導入。GEMINI_API_KEY 等でも可）
 ```
 
 Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。

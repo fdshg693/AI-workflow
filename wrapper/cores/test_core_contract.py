@@ -1,7 +1,7 @@
 """全コア共通の契約テスト（common.interface.Core の docstring にある決まりのうち、SDK なしで確かめられるもの）。
 
-コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）か NODE_BRIDGES（Node のブリッジ）に足すだけで、
-このテストが新しいコアにもかかる。
+コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）・NODE_BRIDGES（Node のブリッジ）・
+CLI_CORES（外部 CLI バイナリ）のいずれかに足すだけで、このテストが新しいコアにもかかる。
 """
 
 from __future__ import annotations
@@ -31,6 +31,10 @@ SDK_MODULES = {
 NODE_BRIDGES = {
     "cline": "cores.cline.bridge_client",
 }
+# コア名 → 外部 CLI バイナリを子プロセス実行するコア（値は未導入時のエラーに含まれるべきインストール案内の文字列）。
+CLI_CORES = {
+    "agy": "https://antigravity.google/docs/install",
+}
 NAMES = sorted(CORE_MODULES)
 checker = Checker(Path("config.toml"))
 
@@ -43,10 +47,11 @@ def core(request) -> Core:
 def test_registry_matches_folders():
     folders = {p.name for p in (WRAPPER / "cores").iterdir() if (p / "__init__.py").exists()}
     assert set(CORE_MODULES) == folders
-    assert set(SDK_MODULES) | set(NODE_BRIDGES) == folders, (
-        "SDK_MODULES か NODE_BRIDGES に新しいコアの SDK を足してください"
+    all_categories = set(SDK_MODULES) | set(NODE_BRIDGES) | set(CLI_CORES)
+    assert all_categories == folders, (
+        "SDK_MODULES / NODE_BRIDGES / CLI_CORES のいずれかに新しいコアを足してください"
     )
-    assert not set(SDK_MODULES) & set(NODE_BRIDGES)
+    assert len(SDK_MODULES) + len(NODE_BRIDGES) + len(CLI_CORES) == len(all_categories)
     assert all(CORE_MODULES[n] == f"cores.{n}" for n in NAMES)
 
 
@@ -126,6 +131,30 @@ try:
     asyncio.run(core.run(req))
 except RuntimeError as exc:
     assert "pnpm install" in str(exc), exc
+else:
+    raise SystemExit("RuntimeError が出ませんでした")
+"""
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("name", sorted(CLI_CORES))
+def test_cli_core_without_binary(name):
+    """外部 CLI バイナリが無くても import でき、run() はインストール案内入りの RuntimeError にする。"""
+    code = f"""
+import sys, asyncio, shutil
+from pathlib import Path
+sys.path.insert(0, {str(WRAPPER)!r})
+shutil.which = lambda *a, **kw: None
+from common.interface import AgentRequest
+from common.registry import Registry
+core = Registry().get({name!r})
+req = AgentRequest(prompt="p", system_prompt=None, workdir=Path("."), access="read-only",
+                   alias="a", model_id="m", limits=None)
+try:
+    asyncio.run(core.run(req))
+except RuntimeError as exc:
+    assert {CLI_CORES[name]!r} in str(exc), exc
 else:
     raise SystemExit("RuntimeError が出ませんでした")
 """

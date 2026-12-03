@@ -39,7 +39,7 @@ from common.todo import load_todo_state, newly_done_titles
 
 UMBRELLA_ROOT = WRAPPER_ROOT.parents[1]
 # ネイティブのセッション記録を agent-logs で開けるコア
-TRANSCRIPT_CORES = {"claude": "claude"}
+TRANSCRIPT_CORES = {"claude": "claude", "agy": "antigravity"}
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
 FINAL_NEXT_LINES = 20

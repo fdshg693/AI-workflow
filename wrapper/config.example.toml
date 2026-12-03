@@ -1,10 +1,10 @@
 # cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
 # 秘密情報（API キー・トークン）はここに書かず .env へ（*_key / *_token / *_secret のキーは読み込み時にエラー）。
-# このままコピーすれば Claude を使う。Codex / Cursor / Copilot / Cline の例はコメントで併記している。
+# このままコピーすれば Claude を使う。Codex / Cursor / Copilot / Cline / Antigravity CLI (agy) の例はコメントで併記している。
 
 # ---------------------------------------------------------------------------
 # モデルカタログ。ワークフロー・todo.json・CLI の --model はエイリアス（[models.<alias>] の名前）で指す。
-#   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot / cline
+#   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot / cline / agy
 #   id       : SDK に渡す実 ID
 #   note     : 用途の説明（todo_detail_runner の planner に見せる）
 #   role     : 省略可。planner に見せる区分（simple / daily / complex など）
@@ -73,6 +73,14 @@ note = "長いコンテキスト"
 # note = "通常の作業（Copilot BYOK）"
 # provider = "copilot-openai"
 
+# Antigravity CLI（agy）を使う例。事前に agy CLI のインストール（https://antigravity.google/docs/install）と
+# `agy auth login`（または GEMINI_API_KEY 等の環境変数）が必要。実 CLI で確認済み（Windows）。
+# agy のエイリアスは provider を持てない。options.agy.effort を使う場合は effort 無しのベーススラッグを指定する。
+# [models.agy-hydrogen]
+# core = "agy"
+# id = "gemini-4-hydrogen"
+# note = "通常の作業（Antigravity CLI）"
+
 # ---------------------------------------------------------------------------
 # コア固有の設定。キーは各コアが検証する（未知のキーはエラー）。テーブルを省略すると空として扱う。
 # ---------------------------------------------------------------------------
@@ -89,6 +97,9 @@ note = "長いコンテキスト"
 # cline: node（ブリッジを起動する Node のコマンドかパス。既定 "node"）
 # [cores.cline]
 # node = "node"
+# agy: command（Antigravity CLI のコマンドかパス。既定 "agy"）
+# [cores.agy]
+# command = "agy"
 
 # ---------------------------------------------------------------------------
 # プロバイダ。provider = "<name>" で参照しているエイリアスのコアが検証する。参照されていないプロバイダはエラー。
@@ -98,7 +109,7 @@ note = "長いコンテキスト"
 # provider を省略したエイリアスは、環境変数（.env を含む）の ANTHROPIC_API_KEY をそのまま使う。
 # [providers.example]
 # api_key_env = "EXAMPLE_API_KEY"
-# cursor のエイリアスは provider を持てない。
+# cursor / agy のエイリアスは provider を持てない。
 # copilot の BYOK 例。GitHub Copilot を直接使うモデルでは provider を省略する。
 # type = "azure" の場合は base_url にリソースのホスト（パスなし）を指定する。
 # azure_api_version も指定できる（例: "2024-10-21"）。
@@ -128,11 +139,15 @@ note = "長いコンテキスト"
 #       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
 #                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
 #                費用だけでは止まらない。トークンの上限は usage 通知ごとの判定なので少し超えうる
+#       agy    : max_steps（完了した応答・ツールステップ数）/ max_total_tokens（トークン累計）が必須。
+#                ステップ数・トークン数は step_update / result 通知ごとの判定なので少し超えうる
 #     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
 #   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）
 #       claude: effort（low / medium / high / xhigh / max）
 #       codex : effort（none / minimal / low / medium / high / xhigh / max / ultra）
 #       cursor: variant（SDK へ渡す名前と文字列値の表。利用できる値はモデルによる）
+#       agy   : effort（low / medium / high / xhigh / max。ベーススラッグ専用。
+#               gemini-4-hydrogen-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
 # モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default
 # ---------------------------------------------------------------------------
 
@@ -144,6 +159,8 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # options.cursor.variant = { effort = "medium" }
 # limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
+# limits.agy = { max_steps = 3, max_total_tokens = 200000 }
+# options.agy = { effort = "low" }
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
 # worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。
@@ -156,6 +173,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
 
 # タスクごとに detail と model を持つ反復ランナー。todo.json はアプリだけが書く。
 #   plan    : todo.json が無いときの初回のタスク分割
@@ -173,6 +191,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.execute]
 # Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする
 # model = "luna"
@@ -182,9 +201,11 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.split]
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+# limits.agy = { max_steps = 30, max_total_tokens = 200000 }

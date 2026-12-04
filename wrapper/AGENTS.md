@@ -70,10 +70,12 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                                              |
 | `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations）                                                                                                                                                                                                                                                                                                                                    |
+| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）                                                                                                                                                                                                                                                                                                                             |
 | `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                             |
 | `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                          |
 | `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                   |
+
+ID を通知するコアでは、タイムアウト時も判明済みの `session_id` を `agent.jsonl` と `result.json` に残す。
 
 欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` と `stop.json` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
 
@@ -112,7 +114,7 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
-- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl` のパスを出す。codex・cline など記録の案内が未対応のコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
 - 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
@@ -130,7 +132,7 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
    - 手元の CLI を子プロセスで起動するコア（例: copilot_cli）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
-4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方を決める
 
 ## コア一覧
 

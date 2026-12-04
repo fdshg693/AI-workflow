@@ -15,6 +15,8 @@
 
 ## 契約
 
+セッション ID が分かったコアは `request.emit("session", "", session_id=...)` で通知する。ID が変われば再通知し、共通層はタイムアウト時にも最後の ID を記録する。
+
 コアが守ること（parse_* の戻り値と検証、run() の権限・保護・上限・キャンセル・結果）は [`common/interface.py`](../common/interface.py) の `Core` の docstring が正。3 段で破れを検出する。
 
 | いつ                      | 何を                                                                                                                                                                   | どこで                                           |

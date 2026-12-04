@@ -179,3 +179,97 @@ def test_workflow_main_passes_log_dir_and_recorded_argv(tmp_path, monkeypatch):
     assert seen["config_path"] == EXAMPLE_CONFIG.resolve()
     assert seen["log_file"] == tmp_path / "agent.jsonl"
     assert seen["argv"] == ["agentflow", *argv]
+
+
+# --- 受け入れ: 別のリポジトリで `agentflow todo_runner --commit` ---
+def _accept_config() -> str:
+    """FakeCore（claude の名前）だけで全ワークフローを読める config.toml。"""
+    from agentflow.common.config import WORKFLOW_SPECS
+
+    lines = [
+        "[models]",
+        'default = "m"',
+        "[models.m]",
+        'core = "claude"',
+        'id = "fake-model"',
+        'note = "受け入れテスト"',
+    ]
+    settings = {"max_iterations": 3, "max_stagnant": 2}
+    for name, spec in sorted(WORKFLOW_SPECS.items()):
+        lines.append(f"[workflows.{name}]")
+        lines += [f"{key} = {settings[key]}" for key in sorted(spec.settings)]
+        for component in sorted(spec.components):
+            lines += [
+                f"[workflows.{name}.components.{component}]",
+                "limits.timeout_seconds = 5",
+                "limits.claude.max_turns = 3",
+            ]
+    return "\n".join(lines) + "\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def test_accept_commit_run_in_another_repository(tmp_path, monkeypatch, capsys):
+    """作業先の .agentflow/config.toml だけを置いたリポジトリで、--commit 付きの todo_runner を回す。
+
+    (1) 記録が <repo>/.agentflow/logs/runs/ に残る (2) .agentflow/ はコミットされず、state ファイル以外の
+    差分も残らない (3) `agentflow runs list` にその実行が出る。
+    """
+    import json
+
+    from agentflow.common import config as config_module
+    from agentflow.common.fake_core import FakeCore, FakeStep
+    from agentflow.common.registry import Registry
+
+    repo = tmp_path / "other-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "test")
+    (repo / "README.md").write_text("# other\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-q", "-m", "init")
+    _git(repo, "switch", "-q", "-c", "dogfood/accept")
+    # 利用者が手で置く設定。.agentflow/.gitignore はまだ無い（agentflow が作る）
+    (repo / ".agentflow").mkdir()
+    (repo / ".agentflow" / "config.toml").write_text(_accept_config(), encoding="utf-8")
+
+    monkeypatch.chdir(repo)
+    for name in ("AGENTFLOW_CONFIG", "AGENTFLOW_LOG_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    tasks = {"tasks": [{"id": 1, "title": "hello を書く", "status": "done"}]}
+    core = FakeCore(
+        [FakeStep(writes={"todo.json": json.dumps(tasks), "hello.txt": "hello\n"})], name="claude"
+    )
+    monkeypatch.setattr(
+        config_module, "default_registry", lambda: Registry(modules={}, cores={"claude": core})
+    )
+
+    assert cli.main(["todo_runner", "hello を書く", "--workdir", ".", "--commit"]) == 0
+    capsys.readouterr()
+
+    # (1) 作業先の .agentflow/logs/ に記録され、.agentflow/ は自分を ignore する
+    state = repo.resolve() / ".agentflow"
+    run_dirs = sorted((state / "logs" / "runs").iterdir())
+    assert len(run_dirs) == 1
+    run_id = run_dirs[0].name
+    assert (state / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert len(core.requests) == 1
+
+    # (2) 成果物はコミットされ、.agentflow/ は入らない。残るのは state ファイル（todo.json）だけ
+    committed = _git(repo, "log", "--name-only", "--format=", "main..dogfood/accept").split()
+    assert committed == ["hello.txt"]
+    leftovers = {line[3:] for line in _git(repo, "status", "--porcelain").splitlines()}
+    assert leftovers <= {"todo.json", "NEXT.md"}
+    assert f"Run-Id: {run_id}" in _git(repo, "log", "-1", "--format=%B")
+
+    # (3) `agentflow runs list` が既定（作業先の .agentflow/logs/）でその実行を出す
+    assert cli.main(["runs", "list"]) == 0
+    assert run_id in capsys.readouterr().out

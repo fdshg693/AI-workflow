@@ -15,10 +15,12 @@ from agentflow.common.env import load_dotenv
 from agentflow.common.paths import (
     CONFIG_ENV,
     LOG_DIR_ENV,
+    ensure_state_dir,
     env_files,
     log_file_in,
     resolve_config_path,
     resolve_log_dir,
+    state_dir,
 )
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
 
@@ -77,10 +79,14 @@ def preparse_path_args(argv: Sequence[str]) -> PathArgs:
     本体のパーサは config から --model の許可一覧やループ上限の既定値を作るので、config を先に決める必要がある。
     ほかの引数（--help を含む）は読み飛ばし、本体のパーサに任せる。省略形（--conf など）は本体のパーサと同じく受ける。
     未指定のものは common/paths.py の解決順で決める。設定がどこにも無ければ、探した場所を添えて終了する。
+    利用者が手で作った作業先の `.agentflow/`（config.toml や .env だけ）にも、ここで `.gitignore` を書く。
+    ログディレクトリより先に `--commit` の起動時検査が走り、未追跡の差分として数えられるため。
     """
     pre = argparse.ArgumentParser(add_help=False)
     add_path_args(pre)
     args, _ = pre.parse_known_args(list(argv))
+    if state_dir().is_dir():
+        ensure_state_dir()
     try:
         config = resolve_config_path(args.config)
     except FileNotFoundError as exc:

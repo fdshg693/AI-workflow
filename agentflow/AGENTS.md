@@ -15,10 +15,10 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES`
   - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`（モデル・上限の確定）、`allowed_catalog()`（planner への提示とタスクの `model` の検証）
   - `run.py` — `run_agent()`。コアの 1 回実行を、システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。ワークフローはコアの `run()` を直接呼ばずにこれを使う
-  - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
+  - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`agent.jsonl`、検証の小道具、設定・`.env`・ログの場所の解決（[設定とログの場所](#設定とログの場所)）
   - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定
   - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
-  - `run_record.py` — 反復ワークフローの実行記録（`run_id`・`logs/runs/<run_id>/`）。[実行記録](#実行記録)
+  - `run_record.py` — 反復ワークフローの実行記録（`run_id`・`<ログディレクトリ>/runs/<run_id>/`）。[実行記録](#実行記録)
   - `git_step.py` — `--commit` の反復ごとのコミット（起動時の検査・トレーラ付きメッセージ・`git commit --no-verify`）。[反復ごとのコミット](#反復ごとのコミット--commit)
   - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
   - `handoff.py` — `NEXT.md` の読み取りと消去
@@ -57,30 +57,46 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 
 複数のワークフローで同じ振る舞いを共有するときは `common/` に実装し、各ワークフローから使う。
 
+## 設定とログの場所
+
+設定・`.env`・ログは作業先（cwd の Git トップレベル。Git の外なら cwd。以下 `<project_root>`）単位で持てる。解決は [`common/paths.py`](src/agentflow/common/paths.py)。workdir ではなく cwd を基準にするので、`--workdir ./todo` でも `.agentflow/` は 1 か所にまとまる。
+
+| 何            | 解決順（最初に見つかったもの。`.env` だけは全部読む）                                                                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config.toml` | `--config` → `AGENTFLOW_CONFIG` → `<project_root>/.agentflow/config.toml` → `$XDG_CONFIG_HOME/agentflow/config.toml`（既定 `~/.config/agentflow/`）→ `workflow/agentflow/config.toml`。どれも無ければ探した場所を並べて止まる |
+| `.env`        | `<project_root>/.agentflow/.env` → `$XDG_CONFIG_HOME/agentflow/.env` → `workflow/agentflow/.env` のうち、あるものを全部。先に読んだ値が優先（設定済みの環境変数は上書きしない）                                               |
+| ログ          | `--log-dir` → `AGENTFLOW_LOG_DIR` → `<project_root>/.agentflow/logs/`。`agent.jsonl`・`runs/`・コアの専用 home（`codex_home`・`copilot_cli_home`・`cline_home`）はすべてこの下                                                |
+
+- 起動時に `設定: … ／ .env: …（読んだもの） ／ ログ: …` を 1 行出す。`meta.json` には `config.path` に加えて `log_dir` を残す
+- `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、自分で自分を ignore する。作業先の `.gitignore` は触らず、`--commit` の起動時検査にも数えられない。守りはこの `.gitignore` だけ（作業先には secretlint も `registry/local-configs.yaml` の検査も効かない）
+- workdir と `<project_root>` のどちらかがもう一方を含むとき、`run_agent()` が `.agentflow/config.toml`・`.env`・`.gitignore` を `protected_paths` に足す。pre-deny のコアは読み取りも拒否するが、post-check のコア（codex・cursor）は読み取りを防げない。**API キーは作業先の `.agentflow/.env` ではなく、ユーザー共通の `.env` か環境変数に置く**
+- コアの専用 home もログディレクトリの下に移った。codex・copilot_cli の専用 home へのログイン（`codex login` / `copilot login`）は、ログディレクトリごとに要る。作業先をまたいで 1 つの home を使うなら `AGENTFLOW_LOG_DIR` で共通のディレクトリを指す
+- 旧既定の `workflow/agentflow/logs/` は移さない。古い記録は `agentflow runs list --log-dir workflow/agentflow/logs` で引ける。この `workflow/` サブモジュールの中で動かすと記録は `workflow/.agentflow/logs/`、アンブレラのルートで動かすとアンブレラの `.agentflow/logs/` になる
+
 ## 実行記録
 
-反復するワークフロー（`todo_runner` / `todo_detail_runner`）は、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`logs/agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` と、この機能より前の行では `run_id` は null か欠けている）。
+反復するワークフロー（`todo_runner` / `todo_detail_runner`）は、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` と、この機能より前の行では `run_id` は null か欠けている）。
 
-実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `agentflow/logs/runs/`。gitignore 済み）。
+実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `<project_root>/.agentflow/logs/runs/`。[設定とログの場所](#設定とログの場所)）。
 
 全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に最後のタスクを終えても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、todo_detail_runner の `prepare` が中断を返したときだけ。
 
-| ファイル                                       | 中身                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meta.json`                                    | 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）・上限・使ったコンポーネントのエイリアスとコア・開始/終了時刻・`exit_code`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・`error`・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null） |
-| `events.jsonl`                                 | エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `iterations/NN/before/`                        | `prepare` の前の state ファイル（todo_runner は `NEXT.md` が `prepare` で消えるので、その前の中身が残る）                                                                                                                                                                                                                                                                                                                                                                       |
-| `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                                              |
-| `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）                                                                                                                                                                                                                                                                                                                             |
-| `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                             |
-| `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                          |
-| `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                   |
+| ファイル                                       | 中身                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `meta.json`                                    | 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・`log_dir`・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）・上限・使ったコンポーネントのエイリアスとコア・開始/終了時刻・`exit_code`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・`error`・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null） |
+| `events.jsonl`                                 | エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `iterations/NN/before/`                        | `prepare` の前の state ファイル（todo_runner は `NEXT.md` が `prepare` で消えるので、その前の中身が残る）                                                                                                                                                                                                                                                                                                                                                                                  |
+| `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                                                         |
+| `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）                                                                                                                                                                                                                                                                                                                                        |
+| `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                                        |
+| `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                                     |
+| `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                              |
 
 ID を通知するコアでは、タイムアウト時も判明済みの `session_id` を `agent.jsonl` と `result.json` に残す。
 
-欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` と `stop.json` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
+欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` と `stop.json` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（ログディレクトリの `runs/` ごと消せばよい）。
 
 ### 反復ごとのコミット（`--commit`）
 
@@ -116,8 +132,8 @@ agentflow runs show <run_id|前方一致|末尾の16進>              # meta の
 agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
 ```
 
-- どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の agentflow のログなど）を読める
-- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex は `AGENT_LOGS_CODEX_DIR=<専用 home> uv run --project <アンブレラ> agent-logs show codex:<session_id>` を出す（実データの読み出しを確認済み。思考は記録される範囲のみ）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl`、cline は `logs/cline_home/<session_id>.jsonl` のパスを出す。未対応のコアは `--iteration N --events` を見る
+- どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-dir`（ワークフローと同じ解決順）か `--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の agentflow のログなど）を読める
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex は `AGENT_LOGS_CODEX_DIR=<専用 home> uv run --project <アンブレラ> agent-logs show codex:<session_id>` を出す（実データの読み出しを確認済み。思考は記録される範囲のみ）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl`、cline は `<ログディレクトリ>/cline_home/<session_id>.jsonl` のパスを出す。未対応のコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
 - 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
@@ -165,7 +181,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 - `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
 - タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
 - `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
-- 専用の `agentflow/logs/codex_home` に rollout を保存し、`CODEX_HOME` と `CODEX_SQLITE_HOME` を子プロセスに指定する。`extra.codex_home` に場所を記録する。プロンプトやツール結果を含むため取り扱いに注意する
+- 専用の `<ログディレクトリ>/codex_home` に rollout を保存し、`CODEX_HOME` と `CODEX_SQLITE_HOME` を子プロセスに指定する。`extra.codex_home` に場所を記録する。プロンプトやツール結果を含むため取り扱いに注意する
 - 認証は専用 home で独立して `codex login` を行う。`provider` を付けたエイリアスは起動時にエラー
 
 実 API での確認（課金あり）:
@@ -197,7 +213,7 @@ uv run python -m agentflow.workflows.todo_runner.todo_runner "俳句を3つ作�
 - ツール: `--allow-all-tools` と `--available-tools` の組み合わせで、モデルに見せるツールを絞る（read-only: `view` / `grep` / `glob`、workspace-write: ＋`create` / `edit`）。shell・Web・ask_user・サブエージェントは見せない
 - 保護: `protected_paths` を `--deny-tool` の `read(<path>)` / `write(<path>)` で事前に拒否する（`protection = pre-deny`）。作業ディレクトリ内は相対パスで書く（macOS の `/tmp` → `/private/tmp` で絶対パスが一致しないため）。さらに共通層の事後検査が重なる
 - システムプロンプトは CLI に専用のフラグが無いので、共通層がプロンプトの先頭に前置する（`system_prompt = "prepend"`）
-- ユーザー設定から切り離す: 専用の `COPILOT_HOME`（`agentflow/logs/copilot_cli_home`。gitignore 済み）で動かし、`--no-custom-instructions` / `--disable-builtin-mcps` / `--no-auto-update` / `--sync-session=off` / `--no-ask-user` を付ける。親の環境から `COPILOT_HOME` / `COPILOT_ALLOW_ALL` / `COPILOT_MODEL` / `COPILOT_PROVIDER_*` などを外し、名前が `KEY` / `TOKEN` / `SECRET` / `PASSWORD` で終わる環境変数を `--secret-env-vars` に入れる。`--log-dir` は `<home>/agentflow-logs/<session_id>`
+- ユーザー設定から切り離す: 専用の `COPILOT_HOME`（`<ログディレクトリ>/copilot_cli_home`）で動かし、`--no-custom-instructions` / `--disable-builtin-mcps` / `--no-auto-update` / `--sync-session=off` / `--no-ask-user` を付ける。親の環境から `COPILOT_HOME` / `COPILOT_ALLOW_ALL` / `COPILOT_MODEL` / `COPILOT_PROVIDER_*` などを外し、名前が `KEY` / `TOKEN` / `SECRET` / `PASSWORD` で終わる環境変数を `--secret-env-vars` に入れる。`--log-dir` は `<home>/agentflow-logs/<session_id>`
 - `limits.copilot_cli`: `max_turns`（`assistant.turn_start` の数。ツールを 1 回呼ぶたびに 1 ターン増えるので、Claude の `max_turns` より大きめにする。`minimal_agent` でも 5〜6）/ `max_total_tokens`（入力＋出力の累計）が必須。入力トークンは stdout に出ないので、専用 home の `session-state/<id>/events.jsonl` の `session.usage_record` を `assistant.message` ごとに読み足す。超えたら子プロセスを止めて `limit_exceeded`。`--max-ai-credits`（最小 30 のソフト上限）は使わない
 - 停止: キャンセル（タイムアウトを含む）・上限超過では SIGTERM を送り、5 秒で終わらなければプロセスグループごと kill する（Windows は `CREATE_NEW_PROCESS_GROUP`）。stdin は渡さない（パイプの stdin はプロンプトに足されるため）
 - 結果: `result` イベントの `exitCode` が 0 なら `success`、それ以外は `failed`（`exit_code_<N>`）、`result` が来なければ `failed`（`no_result`。stderr の末尾と認証の案内を `extra` に残す）。`cost_usd` は常に null。`extra` に `cli_version` / `premium_requests` / `session_events`（CLI のネイティブの記録）/ `log_dir` / `copilot_home`
@@ -230,7 +246,7 @@ uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "タ�
 - `completed` → `success`、`failed`・結果が来ない・ブリッジの異常終了 → `failed`。キャンセル時は遮蔽したスコープで `abort` を送り、最大 5 秒 `result` を待ってから stdin を閉じ、終わらなければ kill する
 - SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
 - ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
-- 全文記録は `logs/cline_home/<session_id>.jsonl` に保存し、開始時に ID を通知する。ツール結果や prompt を含むため取り扱いに注意する。思考はプロバイダが提供した分だけ記録し、提供されなかった場合は終了行に `reasoningAvailable: false` を残す。`~/.cline` は使わない。
+- 全文記録は `<ログディレクトリ>/cline_home/<session_id>.jsonl` に保存し、開始時に ID を通知する。ツール結果や prompt を含むため取り扱いに注意する。思考はプロバイダが提供した分だけ記録し、提供されなかった場合は終了行に `reasoningAvailable: false` を残す。`~/.cline` は使わない。
 - 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
 - 起動モードは単発起動だけ（常駐モードは作らない）。再計測（2026-12-04、`cores/cline/bench_startup.py --with-mock --count 5`）: 起動→`ready` は p50 283 ms / p95 319 ms、初回実行の上乗せは 22 ms。基準の 1.5 秒を下回る。実 API では TLS の接続確立が加わる。
 
@@ -249,18 +265,18 @@ uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "hell
 ## セットアップ
 
 ```sh
-cp config.example.toml config.toml   # 設定キーの説明は config.example.toml のコメントが正
-cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）
+cp config.example.toml config.toml   # または ~/.config/agentflow/ か作業先の .agentflow/ に置く。設定キーの説明は config.example.toml のコメントが正
+cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）。~/.config/agentflow/.env でもよい
 uv sync --package agentflow --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
-CODEX_HOME="$(pwd)/workflow/agentflow/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき
+CODEX_HOME="$(pwd)/.agentflow/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき（ログディレクトリごとに要る）
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
 ```
 
-Codex の専用 home はユーザーの設定・認証を引き継がない。`logs/` を消すと認証と rollout も消える。
+Codex の専用 home はユーザーの設定・認証を引き継がない。ログディレクトリを消すと認証と rollout も消える。
 
 Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package agentflow --extra cursor` / `uv sync --package agentflow --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
 
-Copilot CLI のコア（`copilot_cli`）は extra が要らない。`copilot` を入れ（`brew install --cask copilot-cli` または `pnpm add -g @github/copilot`）、トークン（`.env` の `COPILOT_GITHUB_TOKEN` など）か `gh auth login` を用意する。どちらも無いときは `workflow/agentflow/` で `COPILOT_HOME=logs/copilot_cli_home copilot login` を実行する。このログインは専用 home に保存されるので、`logs/` を消すと消える。
+Copilot CLI のコア（`copilot_cli`）は extra が要らない。`copilot` を入れ（`brew install --cask copilot-cli` または `pnpm add -g @github/copilot`）、トークン（`.env` の `COPILOT_GITHUB_TOKEN` など）か `gh auth login` を用意する。どちらも無いときは 作業先のルートで `COPILOT_HOME=.agentflow/logs/copilot_cli_home copilot login` を実行する。このログインは専用 home に保存されるので、ログディレクトリを消すと消える。
 
 Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得する。事前取得は `uv run --package agentflow --extra copilot --locked python -m copilot download-runtime`、既存の CLI バイナリを使う場合は `COPILOT_CLI_PATH` で指定する。
 
@@ -270,7 +286,7 @@ Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得�
 2. 旧 `config.toml` の `[models]` の `default` と、各エイリアスの `id`・`note`・`role` を移し、各エイリアスに `core = "claude"` を追加する。既存の `todo.json` で使うエイリアス名を維持する。
 3. Claude CLI のログインを使う場合は、エイリアスの `provider` と対応する空の `[providers.<name>]` を省略する。API キーや独自エンドポイントを指定する場合は、見本のプロバイダ設定に従い、キーの値を `agentflow/.env` または環境変数に置く。
 4. 旧 `[limits.<workflow>]` の `timeout_seconds` をコンポーネントの `limits.timeout_seconds` に、`max_turns` と `max_budget_usd` を `limits.claude` に移す。コンポーネントは `minimal_agent` の `agent`、`todo_runner` の `worker`、`todo_detail_runner` の `plan`・`execute`・`split`。`max_iterations` と `max_stagnant` は `[workflows.<workflow>]` に置く。
-5. 各ワークフローの手順に沿って `python -m agentflow.workflows.<workflow>.<workflow>` を実行する。新しい実行ログは `agentflow/logs/agent.jsonl` に書かれる。
+5. 各ワークフローの手順に沿って `python -m agentflow.workflows.<workflow>.<workflow>` を実行する。新しい実行ログは `<project_root>/.agentflow/logs/agent.jsonl` に書かれる（[設定とログの場所](#設定とログの場所)）。
 
 ### 旧 Cline CLI の設定を移行する
 

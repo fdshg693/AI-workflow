@@ -68,7 +68,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | ログ          | `--log-dir` → `AGENTFLOW_LOG_DIR` → `<project_root>/.agentflow/logs/`。`agent.jsonl`・`runs/`・コアの専用 home（`codex_home`・`copilot_cli_home`・`cline_home`）はすべてこの下                                                |
 
 - 起動時に `設定: … ／ .env: …（読んだもの） ／ ログ: …` を 1 行出す。`meta.json` には `config.path` に加えて `log_dir` を残す
-- `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、自分で自分を ignore する。作業先の `.gitignore` は触らず、`--commit` の起動時検査にも数えられない。守りはこの `.gitignore` だけ（作業先には secretlint も `registry/local-configs.yaml` の検査も効かない）
+- `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、自分で自分を ignore する。利用者が手で作った `.agentflow/`（`config.toml` だけを置いた場合など）にも、起動時（`preparse_path_args()`）に書く。作業先の `.gitignore` は触らず、`--commit` の起動時検査にも数えられない。守りはこの `.gitignore` だけ（作業先には secretlint も `registry/local-configs.yaml` の検査も効かない）
 - workdir と `<project_root>` のどちらかがもう一方を含むとき、`run_agent()` が `.agentflow/config.toml`・`.env`・`.gitignore` を `protected_paths` に足す。pre-deny のコアは読み取りも拒否するが、post-check のコア（codex・cursor）は読み取りを防げない。**API キーは作業先の `.agentflow/.env` ではなく、ユーザー共通の `.env` か環境変数に置く**
 - コアの専用 home もログディレクトリの下に移った。codex・copilot_cli の専用 home へのログイン（`codex login` / `copilot login`）は、ログディレクトリごとに要る。作業先をまたいで 1 つの home を使うなら `AGENTFLOW_LOG_DIR` で共通のディレクトリを指す
 - 旧既定の `workflow/agentflow/logs/` は移さない。古い記録は `agentflow runs list --log-dir workflow/agentflow/logs` で引ける。この `workflow/` サブモジュールの中で動かすと記録は `workflow/.agentflow/logs/`、アンブレラのルートで動かすとアンブレラの `.agentflow/logs/` になる
@@ -187,8 +187,8 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 実 API での確認（課金あり）:
 
 ```sh
-uv run python -m agentflow.workflows.minimal_agent.minimal_agent
-uv run python -m agentflow.workflows.todo_runner.todo_runner "俳句を3つ作り haiku1.txt〜haiku3.txt に書く" --workdir <dir>
+agentflow minimal_agent
+agentflow todo_runner "俳句を3つ作り haiku1.txt〜haiku3.txt に書く" --workdir <dir>
 ```
 
 ### cores/cursor
@@ -223,9 +223,9 @@ uv run python -m agentflow.workflows.todo_runner.todo_runner "俳句を3つ作�
 実 API での確認（2026-12-04、macOS・CLI 1.0.119・`claude-haiku-4.5`・認証は GitHub CLI のログイン）。`copilot-haiku` を Copilot CLI のエイリアスにし、`todo_detail_runner` は `allowed_models = ["haiku", "copilot-haiku"]`、plan は Claude の `haiku`、execute は `copilot-haiku` にした。以下は `workflow/agentflow/` から実行する（`minimal_agent` は cwd が作業ディレクトリ）。
 
 ```sh
-uv run python -m agentflow.workflows.minimal_agent.minimal_agent --model copilot-haiku "input.txt を読んで答え、hello.txt を作って"
-uv run python -m agentflow.workflows.todo_runner.todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model copilot-haiku
-uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "タスクを1件だけ作る: todo.json を読んで要約し hello.txt に書く。detail は false、model は copilot-haiku" --workdir "$(mktemp -d)"
+agentflow minimal_agent --model copilot-haiku "input.txt を読んで答え、hello.txt を作って"
+agentflow todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model copilot-haiku
+agentflow todo_detail_runner "タスクを1件だけ作る: todo.json を読んで要約し hello.txt に書く。detail は false、model は copilot-haiku" --workdir "$(mktemp -d)"
 ```
 
 - 3 ワークフローとも `success`（todo_runner は 3 反復で `all_done`）。入力トークンはセッションの記録から読めた
@@ -255,9 +255,9 @@ uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "タ�
 実 API の確認では `minimax` を ClinePass のエイリアスにし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
 
 ```sh
-uv run python -m agentflow.workflows.minimal_agent.minimal_agent --model minimax
-uv run python -m agentflow.workflows.todo_runner.todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model minimax
-uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は minimax" --workdir "$(mktemp -d)"
+agentflow minimal_agent --model minimax
+agentflow todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model minimax
+agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は minimax" --workdir "$(mktemp -d)"
 ```
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
@@ -280,13 +280,27 @@ Copilot CLI のコア（`copilot_cli`）は extra が要らない。`copilot` �
 
 Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得する。事前取得は `uv run --package agentflow --extra copilot --locked python -m copilot download-runtime`、既存の CLI バイナリを使う場合は `COPILOT_CLI_PATH` で指定する。
 
+### 他のリポジトリで使う
+
+```sh
+uv tool install --editable '<AI>/workflow/agentflow[claude,codex,cursor,copilot]'  # 使うコアの extra だけでよい
+agentflow list                                                                      # 登録済みワークフロー
+mkdir -p ~/.config/agentflow && cp <AI>/workflow/agentflow/config.example.toml ~/.config/agentflow/config.toml
+cd <別のリポジトリ> && agentflow minimal_agent --model <エイリアス>
+```
+
+- 作業先だけ設定を変えるなら `<project_root>/.agentflow/config.toml` に置く（手で作ってよい。`.agentflow/.gitignore` は agentflow が書く）。API キーは `~/.config/agentflow/.env` か環境変数に置く（[設定とログの場所](#設定とログの場所)）
+- editable なのでワークフローを足しても入れ直しは要らない（`workflows/registry.py` に 1 行足すだけ）。extra を変えたときだけ `uv tool install --editable ... --reinstall`
+- cline コアは editable インストールでだけ動く（bridge の `node_modules` はアンブレラで `pnpm install` したソースツリーにある）
+- アンブレラの中で CLI を入れずに使うなら `uv run agentflow <workflow>`
+
 ### 旧 `claude-wrapper` の設定を移行する
 
 1. [`config.example.toml`](config.example.toml) を `agentflow/config.toml` にコピーする。既に作成済みの場合はそのファイルを編集する。
 2. 旧 `config.toml` の `[models]` の `default` と、各エイリアスの `id`・`note`・`role` を移し、各エイリアスに `core = "claude"` を追加する。既存の `todo.json` で使うエイリアス名を維持する。
 3. Claude CLI のログインを使う場合は、エイリアスの `provider` と対応する空の `[providers.<name>]` を省略する。API キーや独自エンドポイントを指定する場合は、見本のプロバイダ設定に従い、キーの値を `agentflow/.env` または環境変数に置く。
 4. 旧 `[limits.<workflow>]` の `timeout_seconds` をコンポーネントの `limits.timeout_seconds` に、`max_turns` と `max_budget_usd` を `limits.claude` に移す。コンポーネントは `minimal_agent` の `agent`、`todo_runner` の `worker`、`todo_detail_runner` の `plan`・`execute`・`split`。`max_iterations` と `max_stagnant` は `[workflows.<workflow>]` に置く。
-5. 各ワークフローの手順に沿って `python -m agentflow.workflows.<workflow>.<workflow>` を実行する。新しい実行ログは `<project_root>/.agentflow/logs/agent.jsonl` に書かれる（[設定とログの場所](#設定とログの場所)）。
+5. 各ワークフローの手順に沿って `agentflow <workflow>` を実行する。新しい実行ログは `<project_root>/.agentflow/logs/agent.jsonl` に書かれる（[設定とログの場所](#設定とログの場所)）。
 
 ### 旧 Cline CLI の設定を移行する
 
@@ -294,7 +308,7 @@ Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得�
 2. 旧 `[models.<alias>]` の `id`・`provider`・任意の `note` を移し、各エイリアスに `core = "cline"` を追加する。単発問い合わせだけの既定モデルにする場合は `[workflows.minimal_agent.components.agent]` の `model` に旧 `[models]` の `default` を指定する。
 3. 対応する `[providers.<name>]` に旧設定の `api_key_env` と、旧 `provider` と同じ値の `provider_id` を指定する。API キーは `agentflow/.env` または環境変数に置く。
 4. 旧 `[limits]` の `timeout_seconds` を使うコンポーネントの `limits.timeout_seconds` に移す。単発問い合わせでは `[workflows.minimal_agent.components.agent]` の `limits.cline` に、旧 `main_max_iterations` を `max_iterations` として、`max_total_tokens` と任意の `max_cost_usd` を同名で移す。旧検索の `explorer_max_iterations` と `answerer_max_iterations` に対応する設定はない。
-5. アンブレラのルートで `pnpm install` を実行し、`workflow/agentflow/` から `uv run python -m agentflow.workflows.minimal_agent.minimal_agent --model <alias>` で確認する。
+5. アンブレラのルートで `pnpm install` を実行し、`agentflow minimal_agent --model <alias>` で確認する。
 
 ## テスト
 

@@ -62,11 +62,10 @@
 ## 実行
 
 ```sh
-cd workflow/agentflow
-uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "達成したい目標" [--model <エイリアス>]
+agentflow todo_detail_runner "達成したい目標" [--model <エイリアス>]
 ```
 
-`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果は `logs/agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
+`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
 `--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
 

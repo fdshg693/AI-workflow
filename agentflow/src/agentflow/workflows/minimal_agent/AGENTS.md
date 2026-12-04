@@ -18,8 +18,7 @@
 ## 実行
 
 ```sh
-cd workflow/agentflow
-uv run python -m agentflow.workflows.minimal_agent.minimal_agent ["プロンプト"] [--model <エイリアス>]
+agentflow minimal_agent ["プロンプト"] [--model <エイリアス>]
 ```
 
-既定のプロンプトは「自己紹介を1文でお願いします。」。進捗は `agent:` / `[tool]` / `result:` の行で表示し、実行結果は `logs/agent.jsonl` に 1 行記録する。成功で exit 0、それ以外の status で exit 1。
+既定のプロンプトは「自己紹介を1文でお願いします。」。進捗は `agent:` / `[tool]` / `result:` の行で表示し、実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 行記録する。成功で exit 0、それ以外の status で exit 1。

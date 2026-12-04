@@ -52,6 +52,21 @@ async def run_agent(
     core = resolved.core
     if system_prompt and core.capabilities.system_prompt == "prepend":
         prompt, system_prompt = prepend_system_prompt(system_prompt, prompt), None
+    session_id: str | None = None
+    session_extra: dict = {}
+
+    def handle_event(event: AgentEvent) -> None:
+        nonlocal session_id
+        if event.kind == "session":
+            value = event.data.get("session_id")
+            if isinstance(value, str) and value:
+                session_id = value
+            home = event.data.get("copilot_home")
+            if isinstance(home, str) and home:
+                session_extra["copilot_home"] = home
+        elif on_event is not None:
+            on_event(event)
+
     request = AgentRequest(
         prompt=prompt,
         system_prompt=system_prompt,
@@ -65,7 +80,7 @@ async def run_agent(
         provider=resolved.provider,
         protected_paths=tuple(Path(p).resolve() for p in protected_paths),
         timeout_seconds=resolved.timeout_seconds,
-        on_event=on_event,
+        on_event=handle_event,
     )
     record = run_log.build_record(
         workflow=resolved.workflow,
@@ -89,7 +104,12 @@ async def run_agent(
         except TimeoutError:
             if scope is None or not scope.cancel_called:
                 raise  # コア内部の TimeoutError（HTTP など）は失敗として扱う
-            result = AgentResult(status="timeout", terminal_reason="timeout")
+            result = AgentResult(
+                status="timeout",
+                terminal_reason="timeout",
+                session_id=session_id,
+                extra=session_extra,
+            )
     except BaseException as exc:
         cancelled = isinstance(exc, (anyio.get_cancelled_exc_class(), KeyboardInterrupt))
         record["outcome"] = record["terminal_reason"] = "cancelled" if cancelled else "failed"

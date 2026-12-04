@@ -230,3 +230,18 @@ def test_run_context_is_logged(tmp_path, run_context, expected):
     (row,) = rows(log)
     assert (row["run_id"], row["iteration"]) == expected
     assert row["workdir"] == str(workdir.resolve())
+
+
+def test_timeout_preserves_latest_session_and_hides_internal_events(tmp_path):
+    def notify(request):
+        request.emit("session", "", session_id="first", copilot_home="/custom/home")
+        request.emit("session", "", session_id="second")
+        request.emit("text", "progress")
+
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(action=notify, delay=5)], timeout=0.05)
+    events = []
+    got = go(resolved, workdir, log, on_event=events.append)
+    assert got.status == "timeout" and got.session_id == "second"
+    assert got.extra == {"copilot_home": "/custom/home"}
+    assert rows(log)[0]["session_id"] == "second"
+    assert [(e.kind, e.text) for e in events] == [("text", "progress")]

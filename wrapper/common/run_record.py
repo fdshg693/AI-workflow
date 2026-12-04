@@ -237,6 +237,7 @@ class RunRecorder:
             "terminal_reason": result.terminal_reason,
             "model": result.model,
             "session_id": result.session_id,
+            "extra": dict(result.extra),
             "num_turns": result.num_turns,
             "usage": dict(result.usage),
             "cost_usd": result.cost_usd,

@@ -277,6 +277,8 @@ class _RunState:
         if kind == "session.start":
             self.cli_version = data.get("copilotVersion") or self.cli_version
             self.started_session_id = data.get("sessionId")
+            if self.started_session_id:
+                self.request.emit("session", "", session_id=self.started_session_id)
             self.already_in_use = data.get("alreadyInUse")
         elif kind == "session.model_change":
             self.model = data.get("newModel") or self.model
@@ -453,6 +455,7 @@ class CopilotCliCore(Core[CopilotCliConfig, CopilotCliProvider, CopilotCliLimits
         provider: CopilotCliProvider | None = request.provider
         home = HOME_DIR
         session_id = str(uuid.uuid4())  # 既存 ID と一致すると resume になるので、毎回新しく作る
+        request.emit("session", "", session_id=session_id, copilot_home=str(home))
         log_dir = home / "wrapper-logs" / session_id
         log_dir.mkdir(parents=True, exist_ok=True)
         env = build_env(home, provider)

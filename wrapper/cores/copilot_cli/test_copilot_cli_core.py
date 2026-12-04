@@ -265,7 +265,8 @@ def test_run_real_output(fake):
     assert Path(record["cwd"]).resolve() == fake.workdir.resolve()
     assert record["env"]["COPILOT_HOME"] == str(fake.home)
     assert record["stdin"] == ""  # stdin はパイプにしない（プロンプトに足されるため）
-    kinds = [(e.kind, e.text) for e in fake.events]
+    assert [e.data["session_id"] for e in fake.events if e.kind == "session"] == [sent, sent]
+    kinds = [(e.kind, e.text) for e in fake.events if e.kind != "session"]
     assert kinds[:2] == [("tool", "view"), ("text", "alpha")]
     assert kinds[-1][0] == "result" and kinds[-1][1].startswith("success turns=2")
 

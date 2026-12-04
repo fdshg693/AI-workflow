@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
-EventKind = Literal["text", "tool", "result"]
+EventKind = Literal["text", "tool", "result", "session"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
 ACCESSES: frozenset[str] = frozenset({"read-only", "workspace-write"})
 
@@ -141,6 +141,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
     - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う
     - 進捗は request.emit で流す（発話は "text"、ツール呼び出しは "tool" でツール名、終了の要約を流すなら "result"）
+    - session ID が分かれば request.emit("session", "", session_id=ID) で通知する（任意、変更時は再通知）
     - AgentResult.violations は設定しない（共通層が事後検査で入れる）。SDK 固有の情報は terminal_reason / extra に入れる
     - SDK の異常（結果が来ないなど）は status="failed" で返す。設定・認証の不備は例外でよい
     """

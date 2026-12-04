@@ -219,8 +219,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         flush=True,
     )
 
+    # --package/--extra: アンブレラの venv に claude コアの SDK が無くても入れる（uv run は他のパッケージを消さない）
     cmd = [
-        "uv", "run", "--project", str(UMBRELLA), "python", "-m", TODO_RUNNER_MODULE, args.goal,
+        "uv", "run", "--project", str(UMBRELLA), "--package", "agentflow", "--extra", "claude",
+        "python", "-m", TODO_RUNNER_MODULE, args.goal,
         "--config", str(CONFIG_FILE),
         "--log-dir", str(LOG_DIR),
         "--workdir", str(worktree),

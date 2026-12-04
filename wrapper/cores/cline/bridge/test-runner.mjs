@@ -115,6 +115,29 @@ test("イベントを text / tool / notice に変換する", async () => {
   ])
 })
 
+test("全文ログはセッション開始時に作られ、必要なイベントだけを追記する", async () => {
+  const { FakeAgent, state } = fakeAgentClass()
+  const dir = mkdtempSync(join(tmpdir(), "cline-log-"))
+  const events = []
+  const { promise } = startRun({ ...baseRequest, sessionLogDir: dir }, { tools: [], AgentClass: FakeAgent, onEvent: (e) => events.push(e) })
+  const id = events[0].sessionId
+  const path = join(dir, `${id}.jsonl`)
+  assert.equal(JSON.parse(readFileSync(path, "utf8").split("\n")[1]).text, "p")
+  state.agent.emit({ type: "assistant-reasoning-delta", text: "thinking", snapshot: { secret: "secret" } })
+  state.agent.emit({ type: "assistant-text-delta", text: "duplicate" })
+  state.agent.emit({ type: "assistant-message", message: { content: [{ type: "text", text: "answer" }] } })
+  state.agent.emit({ type: "tool-started", toolCall: { toolName: "read_file", input: { path: "a" } } })
+  state.agent.emit({ type: "tool-finished", message: { content: [{ type: "tool-result", output: "contents" }] } })
+  state.agent.finish({ status: "completed", outputText: "answer", usage: {}, iterations: 1 })
+  assert.equal((await promise).sessionId, id)
+  const raw = readFileSync(path, "utf8")
+  const records = raw.trim().split("\n").map(JSON.parse)
+  assert.deepEqual(records.map((r) => r.type), ["session", "user-message", "assistant-reasoning-delta", "assistant-message", "tool-started", "tool-finished", "session-end"])
+  assert.equal(records.at(-1).reasoningAvailable, true)
+  assert.match(raw, /contents/)
+  assert.doesNotMatch(raw, /secret|duplicate/)
+})
+
 test("終了理由の判別", () => {
   assert.equal(terminalReason({ result: { status: "completed" } }), "completed")
   assert.equal(terminalReason({ result: { status: "aborted" } }), "aborted")

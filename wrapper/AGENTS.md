@@ -114,7 +114,7 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
-- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl` のパスを出す。codex・cline など記録の案内が未対応のコアは `--iteration N --events` を見る
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex は `AGENT_LOGS_CODEX_DIR=<専用 home> uv run --project <アンブレラ> agent-logs show codex:<session_id>` を出す（実データの読み出しを確認済み。思考は記録される範囲のみ）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl`、cline は `logs/cline_home/<session_id>.jsonl` のパスを出す。未対応のコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
 - 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
@@ -155,14 +155,15 @@ uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state
 
 ### cores/codex
 
-- `thread_start(cwd=workdir, sandbox=read_only|workspace_write, approval_mode=deny_all, developer_instructions=system_prompt, ephemeral=True, config=...)`。`config` で `/tmp`・`$TMPDIR` への書き込みとネットワークを外し、ユーザーの `~/.codex/config.toml` から入るフック・アプリ（MCP コネクタ）・プラグイン・画像生成・goal・ブラウザ・Web 検索を切る（Claude の `setting_sources = []` に当たる）。`multi_agent_v1__*`（サブエージェント）は切れずに残るが、同じサンドボックスの中で動く
+- `thread_start(cwd=workdir, sandbox=read_only|workspace_write, approval_mode=deny_all, developer_instructions=system_prompt, ephemeral=False, config=...)`。`config` で `/tmp`・`$TMPDIR` への書き込みとネットワークを外し、専用 home の `config.toml` から入るフック・アプリ（MCP コネクタ）・プラグイン・画像生成・goal・ブラウザ・Web 検索を切る（Claude の `setting_sources = []` に当たる）。`multi_agent_v1__*`（サブエージェント）は切れずに残るが、同じサンドボックスの中で動く
 - `approval_mode = deny_all` は必須。既定の `auto_review` はサンドボックス外への昇格（`/tmp` への書き込みなど）を自動で承認してしまう
 - シェルは外せない（`can_disable_shell = false`）。`features.shell_tool = false` で `exec_command` は消えるが、読み取りツールが無くなりファイルを読めなくなる。`tool_guidance` で「読み取り専用のコマンドに限り可、作成・編集は apply_patch」と補う。書き込みはサンドボックスで作業ディレクトリに限られる
 - 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
 - `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
 - タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
 - `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
-- 認証は `codex login` のログイン状態だけ。`provider` を付けたエイリアスは起動時にエラー
+- 専用の `wrapper/logs/codex_home` に rollout を保存し、`CODEX_HOME` と `CODEX_SQLITE_HOME` を子プロセスに指定する。`extra.codex_home` に場所を記録する。プロンプトやツール結果を含むため取り扱いに注意する
+- 認証は専用 home で独立して `codex login` を行う。`provider` を付けたエイリアスは起動時にエラー
 
 実 API での確認（課金あり）:
 
@@ -226,8 +227,9 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "タスクを1�
 - `completed` → `success`、`failed`・結果が来ない・ブリッジの異常終了 → `failed`。キャンセル時は遮蔽したスコープで `abort` を送り、最大 5 秒 `result` を待ってから stdin を閉じ、終わらなければ kill する
 - SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
 - ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
+- 全文記録は `logs/cline_home/<session_id>.jsonl` に保存し、開始時に ID を通知する。ツール結果や prompt を含むため取り扱いに注意する。思考はプロバイダが提供した分だけ記録し、提供されなかった場合は終了行に `reasoningAvailable: false` を残す。`~/.cline` は使わない。
 - 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
-- 起動モードは単発起動だけ（常駐モードは作らない）。計測（2026-11-26、Apple M4 Pro・Node 26.12.1・`@cline/agents@0.2.0`、`cores/cline/bench_startup.py --with-mock`）: 起動→`ready` は p50 265 ms / p95 269 ms、新しいブリッジでの初回実行の上乗せは約 23 ms（ローカルのモック。実 API では TLS の接続確立が加わる）。1 回あたり約 0.3 秒で、基準（1.5 秒、または 1 回の実行時間の中央値 約 22 秒の 5%）を下回る。プロトコルの `id` は残してあるので、要るようになれば常駐に切り替えられる
+- 起動モードは単発起動だけ（常駐モードは作らない）。再計測（2026-12-04、`cores/cline/bench_startup.py --with-mock --count 5`）: 起動→`ready` は p50 283 ms / p95 319 ms、初回実行の上乗せは 22 ms。基準の 1.5 秒を下回る。実 API では TLS の接続確立が加わる。
 
 - 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
 
@@ -247,9 +249,11 @@ uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に 
 cp config.example.toml config.toml   # 設定キーの説明は config.example.toml のコメントが正
 cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）
 uv sync --package workflow-wrapper --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
-codex login                          # codex を使うとき
+CODEX_HOME="$(pwd)/workflow/wrapper/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
 ```
+
+Codex の専用 home はユーザーの設定・認証を引き継がない。`logs/` を消すと認証と rollout も消える。
 
 Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
 

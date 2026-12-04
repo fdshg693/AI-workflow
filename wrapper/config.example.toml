@@ -42,7 +42,7 @@ core = "claude"
 id = "opus[1m]"
 note = "長いコンテキスト"
 
-# Codex を使う例（`uv sync --package workflow-wrapper --extra codex` と `codex login` が必要）。
+# Codex を使う例（`uv sync --package workflow-wrapper --extra codex` と 専用 home での `codex login` が必要）。
 # 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
 # codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
 # [models.luna]
@@ -87,7 +87,7 @@ note = "長いコンテキスト"
 [cores.claude]
 # claude: キーは無い（setting_sources は再現性のため常に [] で、ユーザー・プロジェクトの設定やフックを読まない）
 # [cores.codex]
-# codex: キーは無い。~/.codex/config.toml のフック・アプリ・プラグイン・画像生成・Web 検索などは常に切る（再現性のため）。
+# codex: キーは無い。専用 home の config.toml のフック・アプリ・プラグイン・画像生成・Web 検索などは常に切る（再現性のため）。
 #        モデルの既定・承認・サンドボックスもコアが決める（承認は deny_all、書き込みは作業ディレクトリだけ）
 # [cores.cursor]
 # cursor: キーは無い。認証には CURSOR_API_KEY を使う。

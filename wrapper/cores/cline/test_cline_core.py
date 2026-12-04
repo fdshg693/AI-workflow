@@ -44,6 +44,7 @@ FAKE_BRIDGE = textwrap.dedent(
     rid = run["id"]
     if scenario == "crash":
         sys.exit(3)
+    send({"type": "event", "id": rid, "kind": "session", "sessionId": "ss", "text": ""})
     send({"type": "error", "id": None, "message": "noise"})
     send({"type": "event", "id": "other", "kind": "text", "text": "not mine"})
     send({"type": "event", "id": rid, "kind": "tool", "text": "read_file"})
@@ -244,6 +245,7 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     assert run_msg["workdir"] == str(tmp_path)
     assert run_msg["access"] == "workspace-write"
     assert run_msg["protectedPaths"] == [str(tmp_path / "todo.json")]
+    assert run_msg["sessionLogDir"].endswith("logs/cline_home")
     assert run_msg["limits"] == {"maxIterations": 5, "maxTotalTokens": 1000, "maxCostUsd": None}
 
 
@@ -288,6 +290,7 @@ def test_cancel_sends_abort_and_reraises(tmp_path, bridge):
     assert anyio.run(main) is True  # キャンセルを握りつぶさず再送出した
     assert [m["type"] for m in received()] == ["run", "abort", "<eof>"]
     assert ("text", "hello") in [(e.kind, e.text) for e in events]
+    assert any(e.kind == "session" and e.data.get("session_id") == "ss" for e in events)
 
 
 def test_cancel_kills_unresponsive_bridge(tmp_path, bridge, monkeypatch):

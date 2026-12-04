@@ -254,13 +254,17 @@ class FakeThread:
         return self.handle
 
 
-def install_fake_codex(monkeypatch, handle):
+def install_fake_codex(monkeypatch, handle, home):
     import openai_codex as sdk
+    import cores.codex.core as codex_core
 
+    monkeypatch.setattr(codex_core, "HOME_DIR", home)
+    monkeypatch.setenv("CODEX_SQLITE_HOME", "/unwanted")
     captured: dict = {"closed": 0}
 
     class FakeAsyncCodex:
         def __init__(self, *a, **k):
+            captured["config"] = a[0]
             self.thread = FakeThread(handle)
             captured["codex"] = self
 
@@ -278,7 +282,7 @@ def install_fake_codex(monkeypatch, handle):
 @needs_sdk
 def test_run_passes_options(tmp_path, monkeypatch):
     sdk, captured = install_fake_codex(
-        monkeypatch, FakeHandle([item_done(message("done")), completed()])
+        monkeypatch, FakeHandle([item_done(message("done")), completed()]), tmp_path / "home"
     )
     r = asyncio.run(CORE.run(request(tmp_path, access="read-only", options=CodexOptions("low"))))
     kw = captured["thread_kwargs"]
@@ -289,8 +293,12 @@ def test_run_passes_options(tmp_path, monkeypatch):
         str(tmp_path),
         "sys",
         "gpt-5.6-luna",
-        True,
+        False,
     )
+    assert captured["config"].env == {
+        "CODEX_HOME": r.extra["codex_home"],
+        "CODEX_SQLITE_HOME": r.extra["codex_home"],
+    }
     prompt, turn_kw = captured["codex"].thread.turns[0]
     assert prompt == "p" and turn_kw["effort"].value == "low"
     assert (r.status, r.model, r.session_id, r.text) == (
@@ -306,7 +314,7 @@ def test_run_passes_options(tmp_path, monkeypatch):
 def test_timeout_interrupts_and_closes(tmp_path, monkeypatch):
     """共通層のタイムアウトでキャンセルされても、interrupt と close を行い timeout として記録する。"""
     handle = FakeHandle([], hang=True)
-    _, captured = install_fake_codex(monkeypatch, handle)
+    _, captured = install_fake_codex(monkeypatch, handle, tmp_path / "home")
     path = tmp_path / "config.toml"
     path.write_text(
         CONFIG.replace("timeout_seconds = 5", "timeout_seconds = 0.05"), encoding="utf-8"
@@ -327,6 +335,8 @@ def test_timeout_interrupts_and_closes(tmp_path, monkeypatch):
         )
     )
     assert r.status == "timeout" and handle.interrupts == 1 and captured["closed"] == 1
+    assert r.session_id == "thread-1"
+    assert r.extra["codex_home"] == str(tmp_path / "home")
     row = json.loads(log.read_text().splitlines()[0])
     assert row["core"] == "codex" and row["outcome"] == "timeout"
 
@@ -343,7 +353,7 @@ def test_post_check_restores_protected_file(tmp_path, monkeypatch):
             async for e in super().stream():
                 yield e
 
-    install_fake_codex(monkeypatch, WritingHandle([completed()]))
+    install_fake_codex(monkeypatch, WritingHandle([completed()]), tmp_path / "home")
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
     resolved = load_config(

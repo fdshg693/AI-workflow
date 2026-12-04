@@ -1,7 +1,7 @@
 """Codex SDK（openai-codex）をラップするコア。
 
 - SDK は run() の中で遅延 import する（extra `codex` が無くても設定の読み込みやテストはできる）
-- 1 回の run() は常に新しいスレッド（thread_start。ephemeral で履歴を残さない）
+- 1 回の run() は常に新しいスレッド（thread_start。専用 home に rollout を残す）
 - 上限（limits.codex）は item/completed の数とトークン累計を監視し、超えたら interrupt() で止める
 - 保護ファイルは事前に拒否できない（セッション設定で入れたフックは「未信頼」として実行されない）。
   共通層（common.run）の事後検査だけに頼る（post-check）
@@ -20,6 +20,7 @@ from typing import Any, NoReturn
 import anyio
 
 from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
+from common.paths import WRAPPER_ROOT
 from common.validate import Checker
 
 INSTALL_HINT = (
@@ -30,7 +31,7 @@ INSTALL_HINT = (
 # thread.turn(effort=) に渡せる値（openai_codex.generated.v2_all.ReasoningEffort）。
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
-# ユーザーの ~/.codex/config.toml から入ってくる機能のうち、ワークフローの再現性を崩すものを切る
+# 専用 home の config.toml から入ってくる機能のうち、ワークフローの再現性を崩すものを切る
 # （ユーザーのフック・アプリ（MCP コネクタ）・プラグイン・画像生成・ブラウザ・goal など）。
 # Claude コアの setting_sources = [] に当たる。shell_tool は切らない（切ると読み取りの手段が無くなる）。
 DISABLED_FEATURES = (
@@ -45,6 +46,7 @@ DISABLED_FEATURES = (
 )
 # interrupt と app-server の終了に使う上限秒数（キャンセル後も遮蔽して実行する）。
 CLEANUP_SECONDS = 10
+HOME_DIR = WRAPPER_ROOT / "logs" / "codex_home"
 
 
 @dataclass(frozen=True)
@@ -285,7 +287,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             # 既定の auto_review はサンドボックス外への昇格（/tmp への書き込みなど）を自動承認してしまう
             approval_mode=sdk.ApprovalMode.deny_all,
             developer_instructions=request.system_prompt,
-            ephemeral=True,
+            ephemeral=False,
             config=thread_config(request.access),
         )
 
@@ -297,7 +299,11 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
 
         limits: CodexLimits = request.limits
         options: CodexOptions = request.options or CodexOptions()
-        codex = sdk.AsyncCodex()
+        home = HOME_DIR.resolve()
+        home.mkdir(parents=True, exist_ok=True)
+        codex = sdk.AsyncCodex(
+            sdk.CodexConfig(env={"CODEX_HOME": str(home), "CODEX_SQLITE_HOME": str(home)})
+        )
         thread_id = turn_id = model = None
         handle = None
         state: TurnState | None = None
@@ -305,7 +311,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             thread = await codex.thread_start(**self.thread_kwargs(request, sdk))
             thread_id = thread.id
             if thread_id:
-                request.emit("session", "", session_id=thread_id)
+                request.emit("session", "", session_id=thread_id, codex_home=str(home))
             model = (await thread.read()).thread.model
             turn_kwargs: dict[str, Any] = {}
             if options.effort:
@@ -324,7 +330,11 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
                     except Exception:
                         pass
                 await codex.close()
-        return to_result(state, thread_id=thread_id, turn_id=turn_id, model=model, request=request)
+        result = to_result(
+            state, thread_id=thread_id, turn_id=turn_id, model=model, request=request
+        )
+        result.extra["codex_home"] = str(home)
+        return result
 
 
 CORE = CodexCore()

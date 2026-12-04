@@ -21,15 +21,16 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 | 向き    | type       | 中身                                                                                                                                                                                                                 |
 | ------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 子 → 親 | `ready`    | 起動直後に 1 回。`sdkVersion` / `startupMs`（Node の起動から SDK の import までの ms）/ `pid`                                                                                                                        |
-| 子 → 親 | `event`    | `id` / `kind`（`text` = assistant のメッセージ 1 つ分、`tool` = ツール名、`tool_error` = ツール名と失敗メッセージ、`notice` = `status-notice`。`noticeKind` にプロバイダのリトライなど）/ `text`                     |
+| 子 → 親 | `event`    | `id` / `kind`（`session` = 開始時の `sessionId`、`text` = assistant のメッセージ、`tool` = ツール名、`tool_error` = 失敗メッセージ、`notice` = `status-notice`）/ `text`                                             |
 | 子 → 親 | `result`   | `id` / `reason`（`completed` / `max_iterations` / `max_total_tokens` / `max_cost_usd` / `aborted` / `failed`）/ `sdkStatus` / `error` / `iterations` / `usage` / `cost` / `text` / `agentId` / `runId` / `sessionId` |
 | 子 → 親 | `error`    | `id`（壊れた行・未知の type には `null`）/ `message`。ブリッジは落ちずに次の行を読む                                                                                                                                 |
-| 親 → 子 | `run`      | `id` / `prompt` / `systemPrompt` / `workdir` / `access` / `providerId` / `modelId` / `apiKey` / `baseUrl` / `limits`（`maxIterations` / `maxTotalTokens` / `maxCostUsd`）/ `protectedPaths`                          |
+| 親 → 子 | `run`      | `id` / `prompt` / `systemPrompt` / `workdir` / `access` / `providerId` / `modelId` / `apiKey` / `baseUrl` / `limits`（`maxIterations` / `maxTotalTokens` / `maxCostUsd`）/ `protectedPaths` / `sessionLogDir`        |
 | 親 → 子 | `abort`    | `id`。`run-started` より前でも覚えておき、`run-started` で改めて abort する（SDK はその前の abort を無視する）                                                                                                       |
 | 親 → 子 | `shutdown` | 実行中の run を abort し、最大 5 秒待って終わる。stdin が閉じたときも同じ                                                                                                                                            |
 
 - `id` は親が付ける。同じブリッジで複数の `run` を並べられる（常駐モード向け）。同じ `id` の重複は `error`
 - API キーは `run` の中だけで渡す（argv・子の環境変数には載せない）
+- `sessionLogDir/<sessionId>.jsonl` に prompt・完成した発話・提供された思考デルタ・ツールの入力と結果を追記する。要求全体や snapshot は保存しない。終了行の `reasoningAvailable` は思考デルタの有無。中断時は終了行がない場合があり、壊れた最終行は無視する。
 - `reason` → `status` の対応は Python 側（`core.py` の `status_for`）: `completed` → success、`max_*` → limit_exceeded、ほかは failed
 
 ## 変更するとき

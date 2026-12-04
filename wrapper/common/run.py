@@ -61,9 +61,10 @@ async def run_agent(
             value = event.data.get("session_id")
             if isinstance(value, str) and value:
                 session_id = value
-            home = event.data.get("copilot_home")
-            if isinstance(home, str) and home:
-                session_extra["copilot_home"] = home
+            for key in ("copilot_home", "codex_home"):
+                home = event.data.get(key)
+                if isinstance(home, str) and home:
+                    session_extra[key] = home
         elif on_event is not None:
             on_event(event)
 

@@ -2,6 +2,8 @@
 // 進捗はコールバック（onEvent）、結果は戻り値で返す。AgentClass を差し替えれば SDK を呼ばずにテストできる。
 
 import { randomUUID } from "node:crypto"
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 const MAX_ITERATIONS_RE = /exceeded maxIterations/i
 
@@ -37,6 +39,19 @@ function assistantText(message) {
 export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
   const limits = request.limits ?? {}
   const sessionId = randomUUID()
+  let logPath
+  let hasReasoning = false
+  if (request.sessionLogDir) {
+    mkdirSync(request.sessionLogDir, { recursive: true, mode: 0o700 })
+    logPath = join(request.sessionLogDir, `${sessionId}.jsonl`)
+    writeFileSync(logPath, "", { flag: "wx", mode: 0o600 })
+  }
+  const log = (record) => {
+    if (logPath) appendFileSync(logPath, JSON.stringify(record) + "\n")
+  }
+  log({ type: "session", sessionId })
+  log({ type: "user-message", text: request.prompt })
+  if (logPath) onEvent({ kind: "session", text: "", sessionId })
   const config = {
     providerId: request.providerId,
     modelId: request.modelId,
@@ -67,13 +82,16 @@ export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
         break
       case "assistant-message": {
         const text = assistantText(event.message)
+        if (text) log({ type: "assistant-message", text })
         if (text) onEvent({ kind: "text", text })
         break
       }
       case "tool-started":
+        log({ type: "tool-started", toolCall: { toolCallId: event.toolCall?.toolCallId, toolName: event.toolCall?.toolName, input: event.toolCall?.input } })
         onEvent({ kind: "tool", text: event.toolCall?.toolName ?? "" })
         break
       case "tool-finished": {
+        log({ type: "tool-finished", content: event.message?.content?.filter((part) => part.type === "tool-result") })
         const failure = event.message?.content.find((part) => part.type === "tool-result" && part.isError)
         if (failure) {
           const message = failure.output?.error ?? "tool failed"
@@ -81,6 +99,12 @@ export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
         }
         break
       }
+      case "assistant-reasoning-delta":
+        if (event.text) {
+          hasReasoning = true
+          log({ type: "assistant-reasoning-delta", text: event.text })
+        }
+        break
       case "status-notice":
         onEvent({ kind: "notice", text: event.message ?? "", noticeKind: event.metadata?.kind ?? null })
         break
@@ -104,6 +128,7 @@ export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
       unsubscribe()
     }
     const usage = result?.usage ?? latestUsage ?? null
+    log({ type: "session-end", reason: terminalReason({ abortReason, result, thrown }), reasoningAvailable: hasReasoning })
     return {
       reason: terminalReason({ abortReason, result, thrown }),
       sdkStatus: result?.status ?? null,

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import shlex
 import sys
 from pathlib import Path
 from collections.abc import Callable
@@ -147,8 +148,22 @@ def _copilot_cli_transcript(result: dict[str, Any]) -> dict[str, str]:
     return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
 
 
+def _codex_transcript(result: dict[str, Any]) -> dict[str, str]:
+    home = (result.get("extra") or {}).get("codex_home") or WRAPPER_ROOT / "logs" / "codex_home"
+    return {
+        "command": f"AGENT_LOGS_CODEX_DIR={shlex.quote(str(home))} uv run --project {shlex.quote(str(UMBRELLA_ROOT))} agent-logs show {shlex.quote('codex:' + result['session_id'])}"
+    }
+
+
+def _cline_transcript(result: dict[str, Any]) -> dict[str, str]:
+    home = (result.get("extra") or {}).get("cline_home") or WRAPPER_ROOT / "logs" / "cline_home"
+    return {"path": str(Path(home) / f"{result['session_id']}.jsonl")}
+
+
 TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
     "claude": _claude_transcript,
+    "codex": _codex_transcript,
+    "cline": _cline_transcript,
     "copilot_cli": _copilot_cli_transcript,
 }
 

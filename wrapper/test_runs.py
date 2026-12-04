@@ -338,6 +338,16 @@ def test_copilot_cli_transcript_paths(tmp_path):
     )
 
 
+def test_cline_transcript_paths(tmp_path):
+    from runs import _transcript
+    from common.paths import WRAPPER_ROOT
+
+    result = {"core": "cline", "session_id": "session-1", "extra": {"cline_home": str(tmp_path)}}
+    assert _transcript(result)["path"] == str(tmp_path / "session-1.jsonl")
+    result.pop("extra")
+    assert _transcript(result)["path"] == str(WRAPPER_ROOT / "logs/cline_home/session-1.jsonl")
+
+
 def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
     run_id = "20261201T000000Z-todo_runner-aaaa"
     recorder, log_file = make_run(tmp_path, run_id)
@@ -355,3 +365,27 @@ def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
         data = json.loads(out)
         transcript = data["transcript"] if args else data["transcripts"][0]
         assert transcript["path"] == expected
+
+
+def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
+    import shlex
+    from common.paths import WRAPPER_ROOT
+
+    home = tmp_path / "home with spaces"
+    result = {"core": "codex", "session_id": "thread-1", "extra": {"codex_home": str(home)}}
+    command = runs._transcript(result)["command"]
+    assert shlex.split(command) == [
+        f"AGENT_LOGS_CODEX_DIR={home}",
+        "uv",
+        "run",
+        "--project",
+        str(runs.UMBRELLA_ROOT),
+        "agent-logs",
+        "show",
+        "codex:thread-1",
+    ]
+    result.pop("extra")
+    assert (
+        shlex.split(runs._transcript(result)["command"])[0]
+        == f"AGENT_LOGS_CODEX_DIR={WRAPPER_ROOT / 'logs/codex_home'}"
+    )

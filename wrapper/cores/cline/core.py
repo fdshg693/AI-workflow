@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import anyio
 
 from common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
-from common.paths import ENV_FILE
+from common.paths import ENV_FILE, WRAPPER_ROOT
 from common.validate import Checker
 from cores.cline.bridge_client import BridgeClient, BridgeError, bridge_argv
 
@@ -104,6 +104,7 @@ def run_message(request: AgentRequest, run_id: str) -> dict[str, Any]:
             "maxCostUsd": limits.max_cost_usd,
         },
         "protectedPaths": [str(p) for p in request.protected_paths],
+        "sessionLogDir": str(WRAPPER_ROOT / "logs" / "cline_home"),
     }
 
 
@@ -178,6 +179,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         result: dict[str, Any] | None = None
         failure: str | None = None
         tool_errors: list[str] = []
+        session_id: str | None = None
         try:
             # 起動中にキャンセルされても子プロセスの参照を失わないよう、起動だけは遮蔽する
             try:
@@ -197,6 +199,11 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
                 elif received.get("id") != run_id:
                     continue  # id の無い error（壊れた行への応答など）は無視する
                 elif received.get("type") == "event":
+                    if received.get("kind") == "session" and isinstance(
+                        received.get("sessionId"), str
+                    ):
+                        session_id = received["sessionId"]
+                        request.emit("session", "", session_id=session_id)
                     if received.get("kind") == "tool_error" and isinstance(
                         received.get("text"), str
                     ):
@@ -219,6 +226,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             "bridge_startup_ms": ready.get("startupMs"),
             "sdk_version": ready.get("sdkVersion"),
             "provider_id": message["providerId"],
+            "cline_home": message["sessionLogDir"],
         }
         if tool_errors:
             extra["tool_errors"] = tool_errors
@@ -228,10 +236,11 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             return AgentResult(
                 status="failed",
                 terminal_reason=reason,
+                session_id=session_id,
                 extra={**extra, "returncode": bridge.process.returncode if bridge else None},
             )
 
-        if result.get("sessionId"):
+        if result.get("sessionId") and result["sessionId"] != session_id:
             request.emit("session", "", session_id=result["sessionId"])
         reason = str(result.get("reason") or "failed")
         status = status_for(reason)

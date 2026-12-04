@@ -1,6 +1,6 @@
 # cores/codex — Codex SDK のコア
 
-Codex SDK を包み、`CORE` を公開する。挙動（権限・保護・上限・認証）は [`../../AGENTS.md` の cores/codex](../../AGENTS.md#corescodex)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
+Codex SDK を包み、`CORE` を公開する。挙動（権限・保護・上限・認証）は [`../../AGENTS.md` の cores/codex](../../../../AGENTS.md#corescodex)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
 
 ## ファイル
 
@@ -12,8 +12,8 @@ Codex SDK を包み、`CORE` を公開する。挙動（権限・保護・上限
 
 - 挙動を変えたら `../../AGENTS.md` の該当節とコア一覧の状態を更新する
 - 設定キー（`limits.codex` / `options.codex` など）を変えたら `../../config.example.toml` のコメントも更新する
-- SDK は extra `codex` で入る（アンブレラのルートで `uv sync --package workflow-wrapper --extra codex`）
+- SDK は extra `codex` で入る（アンブレラのルートで `uv sync --package agentflow --extra codex`）
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/wrapper/cores/codex`（実 API は呼ばない）。
+アンブレラのルートで `uv run pytest workflow/agentflow/src/agentflow/cores/codex`（実 API は呼ばない）。

@@ -11,7 +11,7 @@
 | [copilot_cli](copilot_cli/AGENTS.md) | GitHub Copilot CLI（SDK ではなく `copilot` コマンドを子プロセスで起動） |
 | [cline](cline/AGENTS.md)             | Cline SDK（Node。ブリッジ経由）                                         |
 
-各コアの挙動（権限・保護・上限・認証）と確認状況は [`../AGENTS.md` のコア一覧](../AGENTS.md#コア一覧)、コアを足す手順は [同・コアを足す手順](../AGENTS.md#コアを足す手順)。
+各コアの挙動（権限・保護・上限・認証）と確認状況は [`../AGENTS.md` のコア一覧](../../../AGENTS.md#コア一覧)、コアを足す手順は [同・コアを足す手順](../../../AGENTS.md#コアを足す手順)。
 
 ## 契約
 
@@ -39,4 +39,4 @@
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/wrapper/cores`（1 つだけなら `workflow/wrapper/cores/<name>`）。
+アンブレラのルートで `uv run pytest workflow/agentflow/src/agentflow/cores`（1 つだけなら `workflow/agentflow/src/agentflow/cores/<name>`）。

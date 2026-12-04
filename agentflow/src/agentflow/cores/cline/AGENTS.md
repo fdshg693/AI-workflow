@@ -1,12 +1,12 @@
 # cores/cline — Cline SDK のコア（Node ブリッジ経由）
 
-Cline SDK は Node 専用なので、Python のコアが Node のブリッジを子プロセスとして起動し、stdin/stdout の JSON Lines でやり取りする。挙動（ツール・保護・上限・認証）は [`../../AGENTS.md` の cores/cline](../../AGENTS.md#corescline)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
+Cline SDK は Node 専用なので、Python のコアが Node のブリッジを子プロセスとして起動し、stdin/stdout の JSON Lines でやり取りする。挙動（ツール・保護・上限・認証）は [`../../AGENTS.md` の cores/cline](../../../../AGENTS.md#corescline)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
 
 ## ファイル
 
 - `core.py` — `ClineCore`。設定の検証と `run()`（ブリッジの起動 → `run` 要求 → 結果の正規化 → 終了）
 - `bridge_client.py` — 子プロセスの起動・JSON Lines の送受信・回収（今は単発起動だけ。常駐に切り替えるときもこれを使う）
-- `bridge/` — Node のパッケージ `wrapper-cline-bridge`（アンブレラの `pnpm-workspace.yaml` に登録）。`@cline/agents@0.2.0` と `zod` を固定
+- `bridge/` — Node のパッケージ `agentflow-cline-bridge`（アンブレラの `pnpm-workspace.yaml` に登録）。`@cline/agents@0.2.0` と `zod` を固定
   - `bridge.mjs` — プロトコルの読み書きと要求の振り分け
   - `lib/runner.mjs` — `Agent` を 1 回実行する（購読・上限での abort・終了理由の判別）。
   - `lib/tools.mjs` — ファイルツール（`read_file` / `list_files` / `grep_search`、書き込み可なら `write_file` / `replace_in_file`）。
@@ -45,8 +45,8 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 アンブレラのルートで:
 
 ```sh
-pnpm --filter wrapper-cline-bridge test   # ツール・ランナー・プロトコル（API は呼ばない）
-uv run pytest workflow/wrapper/cores/cline
+pnpm --filter agentflow-cline-bridge test   # ツール・ランナー・プロトコル（API は呼ばない）
+uv run pytest workflow/agentflow/src/agentflow/cores/cline
 ```
 
 依存は `pnpm install`（アンブレラのルート）で入る。`bridge/node_modules` が無いと、`run()` は `pnpm install` を案内する RuntimeError になる。

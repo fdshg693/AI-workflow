@@ -1,6 +1,6 @@
 # common/ — SDK に依存しない共通層
 
-workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`../AGENTS.md`](../AGENTS.md)。
+workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`../AGENTS.md`](../../../AGENTS.md)。
 
 ## ファイル
 
@@ -15,7 +15,7 @@ workflows と cores の両方から import される。common から workflows�
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
 - `handoff.py` — `NEXT.md` の読み取りと消去
 - `cli.py` — エントリスクリプト共通の設定読み込みとオプション
-- `env.py` — `wrapper/.env` の最小ローダ（既存の環境変数を優先）
+- `env.py` — `agentflow/.env` の最小ローダ（既存の環境変数を優先）
 - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
 - `fake_core.py` — テスト用のコア
 - `test_*.py` — 単体テスト
@@ -28,4 +28,4 @@ workflows と cores の両方から import される。common から workflows�
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/wrapper/common`。
+アンブレラのルートで `uv run pytest workflow/agentflow/src/agentflow/common`。

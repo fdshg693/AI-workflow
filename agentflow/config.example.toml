@@ -42,7 +42,7 @@ core = "claude"
 id = "opus[1m]"
 note = "長いコンテキスト"
 
-# Codex を使う例（`uv sync --package workflow-wrapper --extra codex` と 専用 home での `codex login` が必要）。
+# Codex を使う例（`uv sync --package agentflow --extra codex` と 専用 home での `codex login` が必要）。
 # 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
 # codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
 # [models.luna]

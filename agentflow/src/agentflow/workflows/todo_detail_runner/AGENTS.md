@@ -1,6 +1,6 @@
 # todo_detail_runner — detail モード付き TODO 駆動ループ
 
-[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは親の [`../../AGENTS.md`](../../AGENTS.md)。
+[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは親の [`../../AGENTS.md`](../../../../AGENTS.md)。
 
 `todo.json` はアプリが所有する。エージェントには今回の 1 アイテムだけを JSON で渡し、結果は `RESULT.json`（`complete` / `split` / 初回のみ `plan`）で受け取る。分割時もアプリが当該アイテムだけを差し替え、id / status はアプリが振る。
 
@@ -27,7 +27,7 @@
 - `constants.py` — `RESULT.json` のファイル名と、共通層から読み込んだ `todo.json` / `NEXT.md` のファイル名
 - `todo.json.example` — `detail` / `model` 付きスキーマ見本。実行時の実体は `--workdir` 側
 - `test_todo_detail_runner.py` — 旧版から移した差し替え・RESULT 契約のテストと、FakeCore でのループのテスト
-- `_paths.py` / `conftest.py` — `wrapper/` とこのフォルダを `sys.path` に入れる。同じフォルダのモジュールは `import todo_state` のように読む
+- 同じフォルダのモジュールは相対 import（`from .todo_state import ...`）で読む
 
 作業ディレクトリに実行中生成されるもの:
 
@@ -62,12 +62,12 @@
 ## 実行
 
 ```sh
-cd workflow/wrapper
-uv run python workflows/todo_detail_runner/todo_detail_runner.py "達成したい目標" [--model <エイリアス>]
+cd workflow/agentflow
+uv run python -m agentflow.workflows.todo_detail_runner.todo_detail_runner "達成したい目標" [--model <エイリアス>]
 ```
 
 `--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果は `logs/agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
-`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとのコミット--commit)。
+`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
 
-`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../AGENTS.md#反復ごとの検証--verify)。
+`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとの検証--verify)。

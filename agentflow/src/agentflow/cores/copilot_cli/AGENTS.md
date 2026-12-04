@@ -1,6 +1,6 @@
 # cores/copilot_cli — GitHub Copilot CLI のコア
 
-手元の `copilot` コマンドを `-p` の非対話モード・`--output-format json` で子プロセスとして 1 回起動し、JSONL を読んで結果を正規化する。SDK コア（[`../copilot`](../copilot/AGENTS.md)）と違って extra は要らない。挙動（権限・保護・上限・認証）は [`../../AGENTS.md` の cores/copilot_cli](../../AGENTS.md#corescopilot_cli)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
+手元の `copilot` コマンドを `-p` の非対話モード・`--output-format json` で子プロセスとして 1 回起動し、JSONL を読んで結果を正規化する。SDK コア（[`../copilot`](../copilot/AGENTS.md)）と違って extra は要らない。挙動（権限・保護・上限・認証）は [`../../AGENTS.md` の cores/copilot_cli](../../../../AGENTS.md#corescopilot_cli)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
 
 ## ファイル
 
@@ -25,4 +25,4 @@
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/wrapper/cores/copilot_cli`（実 API は呼ばない）。
+アンブレラのルートで `uv run pytest workflow/agentflow/src/agentflow/cores/copilot_cli`（実 API は呼ばない）。

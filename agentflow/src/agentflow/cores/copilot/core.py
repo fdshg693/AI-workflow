@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
-from agentflow.common.paths import ENV_FILE
+from agentflow.common.paths import env_hint
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -57,7 +57,9 @@ class CopilotProvider:
         if self.api_key_env:
             api_key = os.environ.get(self.api_key_env, "").strip()
             if not api_key:
-                raise RuntimeError(f"環境変数 {self.api_key_env} を設定してください（{ENV_FILE}）")
+                raise RuntimeError(
+                    f"環境変数 {self.api_key_env} を設定してください（{env_hint()}）"
+                )
             options["api_key"] = api_key
         if self.wire_api:
             options["wire_api"] = self.wire_api
@@ -397,7 +399,7 @@ class CopilotCore(Core[CopilotConfig, CopilotProvider, CopilotLimits, None]):
             use_login = provider is None and github_token is None
         if provider is None and not use_login and not github_token:
             raise RuntimeError(
-                f"{' / '.join(TOKEN_ENVS)} のいずれかを設定してください（{ENV_FILE}）"
+                f"{' / '.join(TOKEN_ENVS)} のいずれかを設定してください（{env_hint()}）"
             )
 
         policy = FilePolicy(

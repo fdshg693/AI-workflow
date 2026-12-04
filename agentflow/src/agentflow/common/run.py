@@ -15,7 +15,7 @@ import anyio
 from agentflow.common import protect, run_log
 from agentflow.common.config import Resolved
 from agentflow.common.interface import Access, AgentEvent, AgentRequest, AgentResult
-from agentflow.common.paths import LOG_FILE
+from agentflow.common.paths import default_log_file, prepare_log_dir, state_protected_paths
 from agentflow.common.run_record import RunContext
 
 
@@ -50,6 +50,12 @@ async def run_agent(
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     """
     core = resolved.core
+    log_file = Path(log_file or default_log_file())
+    prepare_log_dir(log_file.parent)
+    workdir = Path(workdir).resolve()
+    # 作業先の .agentflow/ の設定・.env・.gitignore は常に守る（workdir と無関係な場所なら何も足さない）
+    protected = tuple(dict.fromkeys(Path(p).resolve() for p in protected_paths))
+    protected += tuple(p for p in state_protected_paths(workdir) if p not in protected)
     if system_prompt and core.capabilities.system_prompt == "prepend":
         prompt, system_prompt = prepend_system_prompt(system_prompt, prompt), None
     session_id: str | None = None
@@ -71,7 +77,7 @@ async def run_agent(
     request = AgentRequest(
         prompt=prompt,
         system_prompt=system_prompt,
-        workdir=Path(workdir).resolve(),
+        workdir=workdir,
         access=access,
         alias=resolved.alias,
         model_id=resolved.model.id,
@@ -79,9 +85,10 @@ async def run_agent(
         options=resolved.options,
         core_config=resolved.core_config,
         provider=resolved.provider,
-        protected_paths=tuple(Path(p).resolve() for p in protected_paths),
+        protected_paths=protected,
         timeout_seconds=resolved.timeout_seconds,
         on_event=handle_event,
+        log_dir=log_file.parent,
     )
     record = run_log.build_record(
         workflow=resolved.workflow,
@@ -123,5 +130,5 @@ async def run_agent(
             run_log.apply_result(record, result)
         record["violations"] = violations
         record["duration_ms"] = int((time.monotonic() - started) * 1000)
-        run_log.write_record(log_file or LOG_FILE, record)
+        run_log.write_record(log_file, record)
     return result

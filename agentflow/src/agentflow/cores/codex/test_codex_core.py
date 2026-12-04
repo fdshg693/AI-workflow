@@ -258,7 +258,7 @@ def install_fake_codex(monkeypatch, handle, home):
     import openai_codex as sdk
     import agentflow.cores.codex.core as codex_core
 
-    monkeypatch.setattr(codex_core, "HOME_DIR", home)
+    monkeypatch.setattr(codex_core, "core_home", lambda log_dir, name: home)
     monkeypatch.setenv("CODEX_SQLITE_HOME", "/unwanted")
     captured: dict = {"closed": 0}
 

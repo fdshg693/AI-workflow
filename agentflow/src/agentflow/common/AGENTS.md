@@ -10,13 +10,14 @@ workflows と cores の両方から import される。common から workflows�
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
 - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定・新しく done になったタスク（コミットの件名用）
 - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
-- `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`logs/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
+- `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（dogfood/ ブランチ・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
 - `handoff.py` — `NEXT.md` の読み取りと消去
-- `cli.py` — エントリスクリプト共通の設定読み込みとオプション。`preparse_path_args()`（argparse より前に `--config` / `--log-dir` だけを読む）、`workflow_parser()`（`prog` が `agentflow <workflow>` のパーサ）、`recorded_argv()`（meta.json の argv を `agentflow <workflow> ...` にそろえる）
-- `env.py` — `agentflow/.env` の最小ローダ（既存の環境変数を優先）
-- `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
+- `cli.py` — エントリスクリプト共通の設定読み込みとオプション。`preparse_path_args()`（argparse より前に `--config` / `--log-dir` だけを読み、未指定は `paths.py` の解決順で決める。`PathArgs.describe()` が起動時の 1 行）、`workflow_parser()`（`prog` が `agentflow <workflow>` のパーサ）、`recorded_argv()`（meta.json の argv を `agentflow <workflow> ...` にそろえる）
+- `env.py` — `.env` の最小ローダ（`paths.env_files()` を順に全部読む。既存の環境変数・先に読んだ値を優先）
+- `paths.py` — 設定・`.env`・ログの場所の解決（`project_root()`・`resolve_config_path()`・`env_files()`・`resolve_log_dir()`・`.agentflow/.gitignore` の作成・`core_home()`・`state_protected_paths()`）。解決順は [`../../../AGENTS.md` の設定とログの場所](../../../AGENTS.md#設定とログの場所)
+- `protect.py` / `run_log.py` / `validate.py` — 保護ファイル、`agent.jsonl`、検証の小道具
 - `fake_core.py` — テスト用のコア
 - `test_*.py` — 単体テスト
 

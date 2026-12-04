@@ -205,7 +205,7 @@ def fake(tmp_path, monkeypatch):
     record = tmp_path / "record.json"
     workdir = tmp_path / "work"
     workdir.mkdir()
-    monkeypatch.setattr(core_module, "HOME_DIR", home)
+    monkeypatch.setattr(core_module, "core_home", lambda log_dir, name: home)
     monkeypatch.setenv("FAKE_COPILOT_RECORD", str(record))
 
     class Fake:

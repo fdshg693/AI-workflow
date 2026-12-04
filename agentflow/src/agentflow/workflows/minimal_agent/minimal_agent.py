@@ -74,6 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_model_arg(parser, config, "使うモデル")
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    print(paths.describe(), flush=True)
     return anyio.run(
         lambda: run(config, prompt=args.prompt, cli_model=args.model, log_file=paths.log_file)
     )

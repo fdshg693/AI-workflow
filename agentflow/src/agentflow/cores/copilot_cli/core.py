@@ -1,7 +1,7 @@
 """GitHub Copilot CLI（`copilot` コマンド）を `-p` の非対話モードで子プロセスとして 1 回起動する。
 
 SDK コア（cores/copilot）と違い、extra を要らず、手元に入っている `copilot` とその認証を使う。
-ユーザーの `~/.copilot` は使わず、専用の `COPILOT_HOME`（HOME_DIR）で動かす。
+ユーザーの `~/.copilot` は使わず、専用の `COPILOT_HOME`（ログディレクトリの下の HOME_NAME）で動かす。
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from anyio.abc import ByteReceiveStream, Process
 from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
-from agentflow.common.paths import ENV_FILE, WRAPPER_ROOT
+from agentflow.common.paths import core_home, env_hint
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -34,7 +34,7 @@ INSTALL_HINT = (
     "`pnpm add -g @github/copilot`）。別の場所にある場合は [cores.copilot_cli] command にパスを書いてください"
 )
 # ユーザーの ~/.copilot（MCP・指示・プラグイン・メモリ）から切り離した専用の home。logs/ と同じく gitignore 済み
-HOME_DIR = WRAPPER_ROOT / "logs" / "copilot_cli_home"
+HOME_NAME = "copilot_cli_home"  # ログディレクトリの下に置く専用 COPILOT_HOME の名前
 PROVIDER_TYPES = ("openai", "azure", "anthropic", "google")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # モデルに見せるツール（Step 1 で実ツール名を確認）。shell・Web・ask_user・サブエージェントは見せない
@@ -102,7 +102,9 @@ class CopilotCliProvider:
         if self.api_key_env:
             api_key = os.environ.get(self.api_key_env, "").strip()
             if not api_key:
-                raise RuntimeError(f"環境変数 {self.api_key_env} を設定してください（{ENV_FILE}）")
+                raise RuntimeError(
+                    f"環境変数 {self.api_key_env} を設定してください（{env_hint()}）"
+                )
             env["COPILOT_PROVIDER_API_KEY"] = api_key
         if self.wire_api:
             env["COPILOT_PROVIDER_WIRE_API"] = self.wire_api
@@ -453,7 +455,7 @@ class CopilotCliCore(Core[CopilotCliConfig, CopilotCliProvider, CopilotCliLimits
         config: CopilotCliConfig = request.core_config or CopilotCliConfig()
         binary = resolve_command(config.command)
         provider: CopilotCliProvider | None = request.provider
-        home = HOME_DIR
+        home = core_home(request.log_dir, HOME_NAME).resolve()
         session_id = str(uuid.uuid4())  # 既存 ID と一致すると resume になるので、毎回新しく作る
         request.emit("session", "", session_id=session_id, copilot_home=str(home))
         log_dir = home / "agentflow-logs" / session_id

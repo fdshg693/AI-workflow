@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agentflow.common.interface import Core
-from agentflow.common.paths import CONFIG_FILE
+from agentflow.common.paths import resolve_config_path
 from agentflow.common.registry import Registry, default_registry
 from agentflow.common.validate import Checker
 
@@ -202,10 +202,11 @@ def load_config(
     registry: Registry | None = None,
     workflows: dict[str, WorkflowSpec] | None = None,
 ) -> Config:
-    path = Path(path or CONFIG_FILE).resolve()
+    """path を省くと common/paths.py の resolve_config_path() で探す。"""
+    path = Path(path).resolve() if path is not None else resolve_config_path()
     if not path.is_file():
         raise FileNotFoundError(
-            f"設定がありません: {path}。cp config.example.toml config.toml を実行してください"
+            f"設定がありません: {path}。config.example.toml をコピーして作ってください"
         )
     try:
         with path.open("rb") as f:

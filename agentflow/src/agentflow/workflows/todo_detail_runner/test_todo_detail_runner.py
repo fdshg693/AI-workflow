@@ -12,7 +12,7 @@ import pytest
 from agentflow.common.config import WORKFLOW_SPECS, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult, CoreCapabilities
-from agentflow.common.paths import WRAPPER_ROOT
+from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
 from agentflow.workflows.todo_detail_runner.prompts import (
     build_prompt,
@@ -33,7 +33,7 @@ from agentflow.workflows.todo_detail_runner.todo_detail_runner import (
 )
 from agentflow.workflows.todo_detail_runner.todo_state import load_todo_state, save_todo
 
-EXAMPLE = WRAPPER_ROOT / "config.example.toml"
+EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
 
 
 def _example_registry() -> Registry:

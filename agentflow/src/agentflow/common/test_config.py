@@ -4,10 +4,10 @@ import pytest
 
 from agentflow.common.config import invalid_tasks_model_error, load_config, normalize_model
 from agentflow.common.fake_core import FakeCore
-from agentflow.common.paths import WRAPPER_ROOT
+from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
 
-EXAMPLE = WRAPPER_ROOT / "config.example.toml"
+EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
 
 
 def fake_registry() -> Registry:
@@ -128,7 +128,7 @@ def test_additional_core_example_resolves_in_all_workflows(tmp_path, core, alias
 
 def test_missing_file(tmp_path):
     path = tmp_path / "config.toml"
-    with pytest.raises(FileNotFoundError, match="cp config.example.toml config.toml") as exc:
+    with pytest.raises(FileNotFoundError, match="config.example.toml をコピー") as exc:
         load(path)
     assert str(path) in str(exc.value)
 

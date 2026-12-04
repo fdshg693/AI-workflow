@@ -245,3 +245,39 @@ def test_timeout_preserves_latest_session_and_hides_internal_events(tmp_path):
     assert got.extra == {"copilot_home": "/custom/home"}
     assert rows(log)[0]["session_id"] == "second"
     assert [(e.kind, e.text) for e in events] == [("text", "progress")]
+
+
+# --- 作業先の .agentflow/（common/paths.py） ---
+def test_log_dir_is_passed_to_the_core(tmp_path):
+    seen = []
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(action=seen.append)])
+    go(resolved, workdir, log)
+    assert seen[0].log_dir == log.parent
+
+
+def test_state_files_are_protected_when_the_workdir_is_in_the_project(tmp_path, monkeypatch):
+    seen = []
+    core, resolved, workdir, log = setup(
+        tmp_path, [FakeStep(writes={"../.agentflow/.env": "KEY=stolen\n"}, action=seen.append)]
+    )
+    monkeypatch.chdir(tmp_path)  # Git の外なので project_root は cwd（workdir の親）
+    result = go(resolved, workdir, log, protected_paths=(workdir / "todo.json",))
+    state = tmp_path.resolve() / ".agentflow"
+    assert seen[0].protected_paths == (
+        (workdir / "todo.json").resolve(),
+        state / "config.toml",
+        state / ".env",
+        state / ".gitignore",
+    )
+    assert not (state / ".env").exists()  # 事後検査で消える
+    assert result.violations == (str(state / ".env"),)
+
+
+def test_default_log_dir_is_the_self_ignoring_state_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENTFLOW_LOG_DIR", raising=False)
+    core, resolved, workdir, _ = setup(tmp_path, [FakeStep()])
+    go(resolved, workdir, None)
+    state = tmp_path.resolve() / ".agentflow"
+    assert (state / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    assert len(rows(state / "logs" / "agent.jsonl")) == 1

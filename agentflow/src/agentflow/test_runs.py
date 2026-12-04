@@ -322,30 +322,32 @@ def test_find_commits_by_trailer(tmp_path):
 
 def test_copilot_cli_transcript_paths(tmp_path):
     from agentflow.runs import _transcript
-    from agentflow.common.paths import WRAPPER_ROOT
+
+    logs = tmp_path / "logs"
 
     result = {
         "core": "copilot_cli",
         "session_id": "session-1",
         "extra": {"copilot_home": str(tmp_path)},
     }
-    transcript = _transcript(result)
+    transcript = _transcript(result, logs)
     assert transcript["path"] == str(tmp_path / "session-state/session-1/events.jsonl")
     assert transcript["command"] is None
     result.pop("extra")
-    assert _transcript(result)["path"] == str(
-        WRAPPER_ROOT / "logs/copilot_cli_home/session-state/session-1/events.jsonl"
+    assert _transcript(result, logs)["path"] == str(
+        logs / "copilot_cli_home/session-state/session-1/events.jsonl"
     )
 
 
 def test_cline_transcript_paths(tmp_path):
     from agentflow.runs import _transcript
-    from agentflow.common.paths import WRAPPER_ROOT
+
+    logs = tmp_path / "logs"
 
     result = {"core": "cline", "session_id": "session-1", "extra": {"cline_home": str(tmp_path)}}
-    assert _transcript(result)["path"] == str(tmp_path / "session-1.jsonl")
+    assert _transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
     result.pop("extra")
-    assert _transcript(result)["path"] == str(WRAPPER_ROOT / "logs/cline_home/session-1.jsonl")
+    assert _transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
 
 
 def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
@@ -369,11 +371,12 @@ def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
 
 def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
     import shlex
-    from agentflow.common.paths import WRAPPER_ROOT
+
+    logs = tmp_path / "logs"
 
     home = tmp_path / "home with spaces"
     result = {"core": "codex", "session_id": "thread-1", "extra": {"codex_home": str(home)}}
-    command = runs._transcript(result)["command"]
+    command = runs._transcript(result, logs)["command"]
     assert shlex.split(command) == [
         f"AGENT_LOGS_CODEX_DIR={home}",
         "uv",
@@ -386,6 +389,6 @@ def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
     ]
     result.pop("extra")
     assert (
-        shlex.split(runs._transcript(result)["command"])[0]
-        == f"AGENT_LOGS_CODEX_DIR={WRAPPER_ROOT / 'logs/codex_home'}"
+        shlex.split(runs._transcript(result, logs)["command"])[0]
+        == f"AGENT_LOGS_CODEX_DIR={logs / 'codex_home'}"
     )

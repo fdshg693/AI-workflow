@@ -6,7 +6,9 @@
 
 CLI を入れずに起動するときは `python -m agentflow.runs ...`。
 
-どのコマンドも --json で機械向けの出力（切り詰めなし）、--log-file で agent.jsonl（とその親の runs/）を差し替えられる。
+どのコマンドも --json で機械向けの出力（切り詰めなし）。読むログの場所はワークフローと同じ解決順
+（--log-dir → AGENTFLOW_LOG_DIR → <project_root>/.agentflow/logs/。common/paths.py）で、--log-file で
+agent.jsonl（とその親の runs/）を直接指定もできる。
 セッションの全文は読み込まず、agent-logs CLI の開き方を案内する。
 """
 
@@ -23,7 +25,7 @@ from typing import Any
 
 from agentflow.common.cli import PROG
 from agentflow.common.handoff import NEXT_FILE
-from agentflow.common.paths import LOG_FILE, WRAPPER_ROOT
+from agentflow.common.paths import AGENTFLOW_ROOT, log_file_in, resolve_log_dir
 from agentflow.common.run_record import (
     PROMPT_FILE,
     SNAPSHOTS,
@@ -41,7 +43,9 @@ from agentflow.common.run_record import (
 )
 from agentflow.common.todo import load_todo_state, newly_done_titles
 
-UMBRELLA_ROOT = WRAPPER_ROOT.parents[1]
+UMBRELLA_ROOT = AGENTFLOW_ROOT.parents[
+    1
+]  # agent-logs CLI のある uv プロジェクト（editable インストール前提）
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
 FINAL_NEXT_LINES = 20
@@ -122,13 +126,16 @@ def _outcome_cell(it: IterationRecord) -> str:
     return "none"
 
 
-def _transcript(result: dict[str, Any] | None) -> dict[str, Any] | None:
-    """session_id ごとの全文の開き方。session_id が無ければ None。"""
+def _transcript(result: dict[str, Any] | None, log_dir: Path) -> dict[str, Any] | None:
+    """session_id ごとの全文の開き方。session_id が無ければ None。
+
+    log_dir はコアの専用 home が result に記録されていないときの既定の置き場（実行記録のログディレクトリ）。
+    """
     if not result or not result.get("session_id"):
         return None
     session_id, core = result["session_id"], result.get("core")
     opener = TRANSCRIPT_CORES.get(core or "")
-    how = opener(result) if opener else {}
+    how = opener(result, log_dir) if opener else {}
     return {
         "session_id": session_id,
         "core": core,
@@ -137,32 +144,31 @@ def _transcript(result: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _claude_transcript(result: dict[str, Any]) -> dict[str, str]:
+def _claude_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
+    del log_dir
     return {
         "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show claude:{result['session_id']}"
     }
 
 
-def _copilot_cli_transcript(result: dict[str, Any]) -> dict[str, str]:
-    home = (result.get("extra") or {}).get(
-        "copilot_home"
-    ) or WRAPPER_ROOT / "logs" / "copilot_cli_home"
+def _copilot_cli_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
+    home = (result.get("extra") or {}).get("copilot_home") or log_dir / "copilot_cli_home"
     return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
 
 
-def _codex_transcript(result: dict[str, Any]) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("codex_home") or WRAPPER_ROOT / "logs" / "codex_home"
+def _codex_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
+    home = (result.get("extra") or {}).get("codex_home") or log_dir / "codex_home"
     return {
         "command": f"AGENT_LOGS_CODEX_DIR={shlex.quote(str(home))} uv run --project {shlex.quote(str(UMBRELLA_ROOT))} agent-logs show {shlex.quote('codex:' + result['session_id'])}"
     }
 
 
-def _cline_transcript(result: dict[str, Any]) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("cline_home") or WRAPPER_ROOT / "logs" / "cline_home"
+def _cline_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
+    home = (result.get("extra") or {}).get("cline_home") or log_dir / "cline_home"
     return {"path": str(Path(home) / f"{result['session_id']}.jsonl")}
 
 
-TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
+TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
     "claude": _claude_transcript,
     "codex": _codex_transcript,
     "cline": _cline_transcript,
@@ -224,7 +230,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     iterations = read_iterations(run_dir)
     git = meta.get("git") or {}
     commits = find_commits(run_id, git.get("common_dir"))
-    transcripts = [t for it in iterations if (t := _transcript(it.result))]
+    transcripts = [t for it in iterations if (t := _transcript(it.result, args.log_file.parent))]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
 
@@ -373,7 +379,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     events = read_events(run_dir, it.number) if args.events or args.json else None
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
-    transcript = _transcript(it.result)
+    transcript = _transcript(it.result, args.log_file.parent)
 
     if args.json:
         data = {
@@ -461,10 +467,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "agent.jsonl と runs/ のあるディレクトリ"
+            "（既定: AGENTFLOW_LOG_DIR、無ければ <作業先の Git ルート>/.agentflow/logs）"
+        ),
+    )
+    common.add_argument(
         "--log-file",
         type=Path,
-        default=LOG_FILE,
-        help=f"agent.jsonl のパス。実行ディレクトリはその親の runs/（既定: {LOG_FILE}）",
+        default=None,
+        help="agent.jsonl のパス。実行ディレクトリはその親の runs/（--log-dir より優先）",
     )
     common.add_argument(
         "--json", action="store_true", help="機械向けの JSON で出す（切り詰めなし）"
@@ -490,6 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(None if argv is None else list(argv))
+    if args.log_file is None:
+        args.log_file = log_file_in(resolve_log_dir(args.log_dir))
     if args.command == "show" and (args.events or args.prompt) and args.iteration is None:
         parser.error("--events / --prompt は --iteration と一緒に使います")
     try:

@@ -7,11 +7,11 @@ import pytest
 
 from agentflow import cli
 from agentflow.common.cli import PathArgs, preparse_path_args, recorded_argv
-from agentflow.common.paths import WRAPPER_ROOT
+from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.workflows.registry import RESERVED_NAMES, WORKFLOWS, load_main
 
 WORKFLOWS_DIR = Path(__file__).parent / "workflows"
-EXAMPLE_CONFIG = WRAPPER_ROOT / "config.example.toml"
+EXAMPLE_CONFIG = AGENTFLOW_ROOT / "config.example.toml"
 
 
 def run_cli(capsys, *argv):
@@ -92,22 +92,48 @@ def test_runs_subcommand_is_forwarded(tmp_path, capsys):
 
 
 # --- --config / --log-dir の事前パース ---
-def test_preparse_reads_only_path_args():
+def test_preparse_reads_only_path_args(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     paths = preparse_path_args(
         ["goal", "--model", "x", "--config", "a.toml", "--log-dir=logs", "--help"]
     )
-    assert paths == PathArgs(config=Path("a.toml"), log_dir=Path("logs"))
-    assert paths.log_file == Path("logs") / "agent.jsonl"
+    assert paths == PathArgs(
+        config=tmp_path.resolve() / "a.toml", log_dir=tmp_path.resolve() / "logs"
+    )
+    assert paths.log_file == tmp_path.resolve() / "logs" / "agent.jsonl"
 
 
-def test_preparse_defaults_to_none():
+def test_preparse_defaults_follow_the_resolution_order(tmp_path, monkeypatch):
+    """未指定なら作業先の .agentflow/ を使う（common/paths.py の解決順）。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENTFLOW_CONFIG", raising=False)
+    monkeypatch.delenv("AGENTFLOW_LOG_DIR", raising=False)
+    state = tmp_path / ".agentflow"
+    state.mkdir()
+    (state / "config.toml").write_text("", encoding="utf-8")
     paths = preparse_path_args(["goal", "--workdir", "w"])
-    assert paths == PathArgs(config=None, log_dir=None)
-    assert paths.log_file is None
+    assert paths == PathArgs(
+        config=state.resolve() / "config.toml", log_dir=state.resolve() / "logs"
+    )
 
 
-def test_preparse_accepts_the_same_abbreviation_as_the_parser():
-    assert preparse_path_args(["--conf", "a.toml"]).config == Path("a.toml")
+def test_preparse_without_any_config_exits_with_the_searched_places(tmp_path, monkeypatch):
+    from agentflow.common import paths as paths_module
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AGENTFLOW_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(paths_module, "AGENTFLOW_ROOT", tmp_path / "pkg")
+    with pytest.raises(SystemExit) as exc:
+        preparse_path_args([])
+    message = str(exc.value.code)
+    assert str(tmp_path.resolve() / ".agentflow" / "config.toml") in message
+    assert str(tmp_path / "xdg" / "agentflow" / "config.toml") in message
+
+
+def test_preparse_accepts_the_same_abbreviation_as_the_parser(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert preparse_path_args(["--conf", "a.toml"]).config == tmp_path.resolve() / "a.toml"
 
 
 def test_config_option_decides_parser_defaults(tmp_path, capsys):

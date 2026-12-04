@@ -20,7 +20,7 @@ from typing import Any, NoReturn
 import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
-from agentflow.common.paths import WRAPPER_ROOT
+from agentflow.common.paths import core_home
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -46,7 +46,7 @@ DISABLED_FEATURES = (
 )
 # interrupt と app-server の終了に使う上限秒数（キャンセル後も遮蔽して実行する）。
 CLEANUP_SECONDS = 10
-HOME_DIR = WRAPPER_ROOT / "logs" / "codex_home"
+HOME_NAME = "codex_home"  # ログディレクトリの下に置く専用 home の名前
 
 
 @dataclass(frozen=True)
@@ -299,7 +299,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
 
         limits: CodexLimits = request.limits
         options: CodexOptions = request.options or CodexOptions()
-        home = HOME_DIR.resolve()
+        home = core_home(request.log_dir, HOME_NAME).resolve()
         home.mkdir(parents=True, exist_ok=True)
         codex = sdk.AsyncCodex(
             sdk.CodexConfig(env={"CODEX_HOME": str(home), "CODEX_SQLITE_HOME": str(home)})

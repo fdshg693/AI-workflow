@@ -16,12 +16,13 @@ from urllib.parse import urlsplit
 import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
-from agentflow.common.paths import ENV_FILE, WRAPPER_ROOT
+from agentflow.common.paths import core_home, env_hint
 from agentflow.common.validate import Checker
 from agentflow.cores.cline.bridge_client import BridgeClient, BridgeError, bridge_argv
 
 READY_SECONDS = 30  # cold start は 3〜4 秒（Step1 の計測）
 ABORT_WAIT_SECONDS = 5  # キャンセル時に abort を送ってから result を待つ秒数
+HOME_NAME = "cline_home"  # ログディレクトリの下に置く全文記録の置き場の名前
 LIMIT_REASONS = frozenset({"max_iterations", "max_total_tokens", "max_cost_usd"})
 USAGE_KEYS = {
     "inputTokens": "input_tokens",
@@ -47,7 +48,7 @@ class ClineProvider:
     def api_key(self) -> str:
         value = os.environ.get(self.api_key_env, "").strip()
         if not value:
-            raise RuntimeError(f"環境変数 {self.api_key_env} を設定してください（{ENV_FILE}）")
+            raise RuntimeError(f"環境変数 {self.api_key_env} を設定してください（{env_hint()}）")
         return value
 
 
@@ -104,7 +105,7 @@ def run_message(request: AgentRequest, run_id: str) -> dict[str, Any]:
             "maxCostUsd": limits.max_cost_usd,
         },
         "protectedPaths": [str(p) for p in request.protected_paths],
-        "sessionLogDir": str(WRAPPER_ROOT / "logs" / "cline_home"),
+        "sessionLogDir": str(core_home(request.log_dir, HOME_NAME)),
     }
 
 

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, NoReturn
 import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
-from agentflow.common.paths import ENV_FILE
+from agentflow.common.paths import env_hint
 from agentflow.common.validate import Checker
 
 if TYPE_CHECKING:
@@ -114,7 +114,9 @@ class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
 
         api_key = os.environ.get("CURSOR_API_KEY", "").strip()
         if not api_key:
-            raise RuntimeError(f"環境変数 CURSOR_API_KEY または {ENV_FILE} に API キーが必要です")
+            raise RuntimeError(
+                f"環境変数 CURSOR_API_KEY または .env（{env_hint()}）に API キーが必要です"
+            )
 
         limits: CursorLimits = request.limits
         options: CursorOptions = request.options or CursorOptions()

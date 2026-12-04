@@ -43,6 +43,8 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
       が返した値をそのまま渡す（型は Core の型引数）
     - protected_paths: 書き換え・読み取りをさせないファイル。pre-deny のコアは事前に拒否する。どのコアでも共通層が事後検査する
     - timeout_seconds は共通層が強制するので、コアは見なくてよい
+    - log_dir: ログディレクトリ（agent.jsonl の親）。コアが専用 home など自分の記録を置くときはこの下に置く
+      （common.paths.core_home(request.log_dir, "<name>_home")）。None なら既定のログディレクトリ
     """
 
     prompt: str
@@ -58,6 +60,7 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     protected_paths: tuple[Path, ...] = ()
     timeout_seconds: float | None = None
     on_event: Callable[[AgentEvent], None] | None = None
+    log_dir: Path | None = None
 
     def emit(self, kind: EventKind, text: str, **data: Any) -> None:
         if self.on_event is not None:

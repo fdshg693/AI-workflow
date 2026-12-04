@@ -270,6 +270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_loop_args(parser, config, WORKFLOW, workdir_default="todo_workspace")
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    print(paths.describe(), flush=True)
     exit_code = anyio.run(
         lambda: run(
             args.goal,

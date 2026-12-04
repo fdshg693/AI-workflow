@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.common.interface import AgentEvent, AgentResult
-from agentflow.common.paths import LOG_FILE
+from agentflow.common.paths import default_log_file, prepare_log_dir
 
 if TYPE_CHECKING:
     from agentflow.common.verify import VerifyResult
@@ -80,7 +80,7 @@ def new_run_id(workflow: str, now: datetime | None = None) -> str:
 
 def runs_dir(log_file: Path | None = None) -> Path:
     """実行ディレクトリの親（`<log_file の親>/runs`）。"""
-    return (log_file or LOG_FILE).parent / "runs"
+    return (log_file or default_log_file()).parent / "runs"
 
 
 def git_info(workdir: Path) -> dict[str, str | None] | None:
@@ -152,6 +152,7 @@ class RunRecorder:
                 "path": str(config_path) if config_path else None,
                 "sha256": _sha256(config_path),
             },
+            "log_dir": str(self.run_dir.parent.parent),
             "git": None,
             "state_files": list(self.state_files),
             "limits": {},
@@ -170,6 +171,7 @@ class RunRecorder:
     # --- 起動と終了 ---
     def start(self, **limits: int) -> None:
         """実行ディレクトリと meta.json（開始時点）を作り、run_id を表示する。"""
+        prepare_log_dir(self.run_dir.parent.parent)
         self.run_dir.mkdir(parents=True, exist_ok=False)
         self._meta.update(started_at=_iso(_now()), limits=limits, git=git_info(self.workdir))
         self._write_meta()
@@ -407,7 +409,9 @@ def read_events(run_dir: Path, iteration: int | None = None) -> list[dict[str, A
 
 def agent_records(run_id: str, log_file: Path | None = None) -> list[dict[str, Any]]:
     """agent.jsonl から run_id の行を拾う（run_id の無い旧い行は当たらない）。"""
-    return [row for row in _read_jsonl(log_file or LOG_FILE) if row.get("run_id") == run_id]
+    return [
+        row for row in _read_jsonl(log_file or default_log_file()) if row.get("run_id") == run_id
+    ]
 
 
 def find_commits(run_id: str, git_dir: str | Path | None) -> list[dict[str, str]]:

@@ -55,6 +55,7 @@ def test_start_and_finish_write_meta(tmp_path, capsys):
     assert meta["argv"] == ["todo_runner.py", "goal"]
     assert meta["limits"] == {"max_iterations": 3, "max_stagnant": 2}
     assert meta["config"]["sha256"] and len(meta["config"]["sha256"]) == 64
+    assert meta["log_dir"] == str(tmp_path / "logs")
     assert meta["started_at"] and meta["finished_at"] is None
     assert meta["exit_code"] is None and meta["stop_reason"] is None
 

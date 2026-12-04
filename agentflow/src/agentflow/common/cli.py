@@ -12,7 +12,14 @@ from pathlib import Path
 
 from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.env import load_dotenv
-from agentflow.common.paths import CONFIG_FILE, LOG_FILE
+from agentflow.common.paths import (
+    CONFIG_ENV,
+    LOG_DIR_ENV,
+    env_files,
+    log_file_in,
+    resolve_config_path,
+    resolve_log_dir,
+)
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
 
 # --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
@@ -25,14 +32,19 @@ PROG = "agentflow"
 
 @dataclass(frozen=True)
 class PathArgs:
-    """--config / --log-dir の事前パースの結果。指定が無ければ None（従来の既定を使う）。"""
+    """--config / --log-dir の事前パースの結果。common/paths.py の解決順で決めた絶対パス。"""
 
-    config: Path | None
-    log_dir: Path | None
+    config: Path
+    log_dir: Path
 
     @property
-    def log_file(self) -> Path | None:
-        return None if self.log_dir is None else self.log_dir / LOG_FILE.name
+    def log_file(self) -> Path:
+        return log_file_in(self.log_dir)
+
+    def describe(self) -> str:
+        """起動時に出す 1 行（使う設定・読んだ .env・ログの場所）。"""
+        envs = "、".join(str(p) for p in env_files() if p.is_file()) or "なし"
+        return f"設定: {self.config} ／ .env: {envs} ／ ログ: {self.log_dir}"
 
 
 def add_path_args(parser: argparse.ArgumentParser) -> None:
@@ -42,14 +54,20 @@ def add_path_args(parser: argparse.ArgumentParser) -> None:
         type=Path,
         default=None,
         metavar="PATH",
-        help=f"config.toml のパス（既定: {CONFIG_FILE}）",
+        help=(
+            f"config.toml のパス（既定: {CONFIG_ENV}、無ければ <作業先の Git ルート>/.agentflow/config.toml"
+            " → ~/.config/agentflow/config.toml → agentflow/config.toml の最初にあるもの）"
+        ),
     )
     parser.add_argument(
         "--log-dir",
         type=Path,
         default=None,
         metavar="DIR",
-        help=f"agent.jsonl と runs/ を置くディレクトリ（既定: {LOG_FILE.parent}）",
+        help=(
+            f"agent.jsonl・runs/・コアの専用 home を置くディレクトリ"
+            f"（既定: {LOG_DIR_ENV}、無ければ <作業先の Git ルート>/.agentflow/logs）"
+        ),
     )
 
 
@@ -58,11 +76,16 @@ def preparse_path_args(argv: Sequence[str]) -> PathArgs:
 
     本体のパーサは config から --model の許可一覧やループ上限の既定値を作るので、config を先に決める必要がある。
     ほかの引数（--help を含む）は読み飛ばし、本体のパーサに任せる。省略形（--conf など）は本体のパーサと同じく受ける。
+    未指定のものは common/paths.py の解決順で決める。設定がどこにも無ければ、探した場所を添えて終了する。
     """
     pre = argparse.ArgumentParser(add_help=False)
     add_path_args(pre)
     args, _ = pre.parse_known_args(list(argv))
-    return PathArgs(config=args.config, log_dir=args.log_dir)
+    try:
+        config = resolve_config_path(args.config)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"設定を読めません: {exc}") from exc
+    return PathArgs(config=config, log_dir=resolve_log_dir(args.log_dir))
 
 
 def workflow_parser(workflow: str, description: str) -> argparse.ArgumentParser:
@@ -78,7 +101,10 @@ def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
 
 
 def load_config_or_exit(path: Path | None = None) -> Config:
-    """agentflow/.env を環境変数に読み込んでから config.toml を読む（path が None なら既定の config.toml）。"""
+    """.env（common/paths.py の env_files()）を環境変数に読み込んでから config.toml を読む。
+
+    path が None なら resolve_config_path() で探す。
+    """
     load_dotenv()
     try:
         return load_config(path)

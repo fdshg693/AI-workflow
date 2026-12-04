@@ -142,7 +142,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 
 ## ドッグフーディング
 
-`todo_runner` にこのリポジトリのコード（agentflow 自身を含む）を直させ、ワークフローの改善点を集める。手順はスキル [`wrapper-dogfood`](../.claude/skills/wrapper-dogfood/SKILL.md)（`scripts/dogfood.py` が使い捨ての worktree `dogfood/<slug>` を作り、メインのチェックアウトの `todo_runner` を `--commit --verify` で起動する）。改善ネタと findings は [`dogfood/`](dogfood/README.md)。
+`todo_runner` にこのリポジトリのコード（agentflow 自身を含む）を直させ、ワークフローの改善点を集める。手順はスキル [`agentflow-dogfood`](../.claude/skills/agentflow-dogfood/SKILL.md)（`scripts/dogfood.py` が使い捨ての worktree `dogfood/<slug>` を作り、その worktree のコードの `todo_runner` を `PYTHONPATH=<worktree>/agentflow/src` の `python -m` で `--commit --verify` 付きで起動する。設定・`.env` はメインのチェックアウトの `agentflow/config.toml`・`.env`、ログは `--log-dir agentflow/logs`）。改善ネタと findings は [`dogfood/`](dogfood/README.md)。
 
 ## コアを足す手順
 

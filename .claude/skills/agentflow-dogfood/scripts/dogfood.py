@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""wrapper のドッグフーディング用 worktree を作り、todo_runner を走らせ、片付ける。
+"""agentflow のドッグフーディング用 worktree を作り、todo_runner を走らせ、片付ける。
 
-    python dogfood.py start --slug <s> --goal "<目標>" [--verify-preset wrapper|automation|issue-to-pr|none]
+    python dogfood.py start --slug <s> --goal "<目標>" [--verify-preset agentflow|automation|issue-to-pr|none]
                             [--verify "<cmd>"]... [--model haiku] [--max-iterations 6] [--base HEAD]
                             [-- <todo_runner へそのまま渡す引数>]
     python dogfood.py cleanup --slug <s> [--keep-branch] [--force]
     python dogfood.py list
 
-標準ライブラリだけで動く。メインのチェックアウトの .claude/skills/wrapper-dogfood/scripts/ から
+標準ライブラリだけで動く。メインのチェックアウトの .claude/skills/agentflow-dogfood/scripts/ から
 実行する前提で、アンブレラ（uv の workspace）とメインのチェックアウトはこのファイルの位置から求める。
+
+todo_runner は `agentflow` コマンドではなく `python -m` と `PYTHONPATH=<worktree>/agentflow/src` で動かす。
+グローバルの agentflow やアンブレラの venv の editable インストールは、メインのチェックアウトを指すため。
+設定・.env・ログはメインのチェックアウトのもの（agentflow/config.toml・.env・logs/）を使う。
 """
 
 from __future__ import annotations
@@ -23,15 +27,22 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
-# scripts/ → wrapper-dogfood/ → skills/ → .claude/ → workflow（メインのチェックアウト）
+# scripts/ → agentflow-dogfood/ → skills/ → .claude/ → workflow（メインのチェックアウト）
 WORKFLOW = SCRIPT.parents[4]
 UMBRELLA = WORKFLOW.parent
-WRAPPER = WORKFLOW / "wrapper"
-TODO_RUNNER = WRAPPER / "workflows" / "todo_runner" / "todo_runner.py"
-RUNS_DIR = WRAPPER / "logs" / "runs"
-FINDINGS_DIR = WRAPPER / "dogfood" / "findings"
+AGENTFLOW = WORKFLOW / "agentflow"
+TODO_RUNNER_MODULE = "agentflow.workflows.todo_runner.todo_runner"
+# worktree の中の相対パス（src レイアウトのソース）
+SRC_IN_WORKTREE = Path("agentflow") / "src"
+# 設定と .env はメインのチェックアウトのもの（gitignore されていて worktree には無い）
+CONFIG_FILE = AGENTFLOW / "config.toml"
+ENV_FILE = AGENTFLOW / ".env"
+# ログは worktree ではなくメインのチェックアウトの決まった場所に残す（codex・copilot_cli の専用 home もこの下）
+LOG_DIR = AGENTFLOW / "logs"
+RUNS_DIR = LOG_DIR / "runs"
+FINDINGS_DIR = AGENTFLOW / "dogfood" / "findings"
 
-DEFAULT_ROOT = Path.home() / ".local" / "share" / "wrapper-dogfood" / "worktrees"
+DEFAULT_ROOT = Path.home() / ".local" / "share" / "agentflow-dogfood" / "worktrees"
 BRANCH_PREFIX = "dogfood/"
 # todo_runner / todo_detail_runner がコミットしない state ファイル。cleanup の未コミット差分の判定から外す
 STATE_FILES = ("todo.json", "NEXT.md", "RESULT.json")
@@ -40,19 +51,20 @@ RUN_ID_RE = re.compile(r"実行 ID: (\S+?)（")
 # 親の Claude Code から継承すると、入れ子の claude CLI（claude コア）が別セッションの中と判断しうる変数
 NESTED_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
 # worktree に cline ブリッジの node_modules が無いので落ちるテスト（nodeid は --rootdir 基準）
-WRAPPER_DESELECT = "wrapper/cores/cline/test_cline_core.py::test_missing_node"
-# editable で入っているパッケージ: プリセット名 → (worktree 内のディレクトリ, 外すテスト)。
+AGENTFLOW_DESELECT = ("src/agentflow/cores/cline/test_cline_core.py::test_missing_node",)
+# editable で入っているパッケージ: プリセット名 → (worktree 内のディレクトリ, import 元の相対パス, 外すテスト)。
 # 外すテストの nodeid は --rootdir（= パッケージのディレクトリ）基準
-EDITABLE_PRESETS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "automation": ("automation", ()),
+EDITABLE_PRESETS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "agentflow": ("agentflow", "src", AGENTFLOW_DESELECT),
+    "automation": ("automation", ".", ()),
     # リポジトリのフォルダ名が "workflow" であることを確かめるテスト。worktree は <slug> の名前になる
     "issue-to-pr": (
         "issue-to-pr",
+        ".",
         ("tests/test_git_target.py::test_repo_root_is_the_workflow_checkout",),
     ),
 }
-PRESETS = {"automation": "automation", "issue-to-pr": "issue-to-pr"}
-PRESETS = ("wrapper", *EDITABLE_PRESETS, "none")
+PRESETS = (*EDITABLE_PRESETS, "none")
 
 
 class DogfoodError(Exception):
@@ -61,7 +73,7 @@ class DogfoodError(Exception):
 
 # --- 環境 ---
 def dogfood_root() -> Path:
-    env = os.environ.get("WRAPPER_DOGFOOD_ROOT")
+    env = os.environ.get("AGENTFLOW_DOGFOOD_ROOT")
     return Path(env).expanduser().resolve() if env else DEFAULT_ROOT
 
 
@@ -76,10 +88,14 @@ def git(*args: str, cwd: Path = WORKFLOW, check: bool = True) -> str:
 
 def check_main_checkout() -> None:
     """worktree の中の dogfood.py（コミットされた同じファイル）から実行されたら止める。"""
-    if not (UMBRELLA / "pyproject.toml").is_file() or not TODO_RUNNER.is_file():
+    if not (UMBRELLA / "pyproject.toml").is_file() or not (AGENTFLOW / "pyproject.toml").is_file():
         raise DogfoodError(
             f"アンブレラが見つかりません（{UMBRELLA}）。メインのチェックアウトの "
-            ".claude/skills/wrapper-dogfood/scripts/dogfood.py から実行してください"
+            ".claude/skills/agentflow-dogfood/scripts/dogfood.py から実行してください"
+        )
+    if not CONFIG_FILE.is_file():
+        raise DogfoodError(
+            f"{CONFIG_FILE} がありません。{AGENTFLOW / 'config.example.toml'} をコピーしてください"
         )
     git_dir = Path(git("rev-parse", "--absolute-git-dir"))
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -118,21 +134,15 @@ def verify_commands(preset: str, worktree: Path) -> list[str]:
     uv = f"uv run --project {shlex.quote(u)}"
     if preset == "none":
         return []
-    if preset == "wrapper":
-        target = f"{w}/wrapper"
-        return [
-            f"{uv} ruff format --config {shlex.quote(cfg)} {shlex.quote(target)}",
-            f"{uv} ruff check --config {shlex.quote(cfg)} {shlex.quote(target)}",
-            f"{uv} pytest {shlex.quote(target)} -q -x -c {shlex.quote(cfg)} --rootdir {shlex.quote(w)}"
-            f" --deselect {WRAPPER_DESELECT}",
-        ]
     # editable のパッケージ: PYTHONPATH を付けないとメインのチェックアウトのコードを import する。
     # --rootdir をパッケージのディレクトリにする: worktree のルートにすると importlib モードが
     # テストを "automation.tests..." と名付け、本物の automation パッケージを隠す
-    subdir, deselect = EDITABLE_PRESETS[preset]
+    # テストは import 元の下だけを集める（agentflow は src/。logs/ の codex_home などを拾わない）
+    subdir, import_root, deselect = EDITABLE_PRESETS[preset]
     target = f"{w}/{subdir}"
+    pythonpath = os.path.normpath(f"{target}/{import_root}")
     pytest_cmd = (
-        f"env PYTHONPATH={shlex.quote(target)} {uv} pytest {shlex.quote(target)} -q -x"
+        f"env PYTHONPATH={shlex.quote(pythonpath)} {uv} pytest {shlex.quote(pythonpath)} -q -x"
         f" -c {shlex.quote(cfg)} --rootdir {shlex.quote(target)}"
     )
     pytest_cmd += "".join(f" --deselect {d}" for d in deselect)
@@ -143,9 +153,39 @@ def verify_commands(preset: str, worktree: Path) -> list[str]:
     ]
 
 
-def child_env() -> dict[str, str]:
+def read_env_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE の行だけを読む（agentflow の common/env.py と同じ規則。空の値は無視）。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.removeprefix("export ").split("=", 1)
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key and value:
+            out[key] = value
+    return out
+
+
+def child_env(worktree: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in NESTED_ENV}
     env.pop("VIRTUAL_ENV", None)  # uv run --project のアンブレラの venv を使わせる
+    # worktree のコードを import させる（アンブレラの venv の editable はメインのチェックアウトを指す）
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (str(worktree / SRC_IN_WORKTREE), env.get("PYTHONPATH")) if p
+    )
+    # worktree の agentflow は自分の agentflow/.env（gitignore されていて無い）しか探さないので、
+    # メインのチェックアウトの .env を渡す。設定済みの環境変数は上書きしない
+    for key, value in read_env_file(ENV_FILE).items():
+        env.setdefault(key, value)
+    for name in ("AGENTFLOW_CONFIG", "AGENTFLOW_LOG_DIR"):
+        env.pop(name, None)  # --config / --log-dir で明示する
     return env
 
 
@@ -180,7 +220,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     )
 
     cmd = [
-        "uv", "run", "--project", str(UMBRELLA), "python", str(TODO_RUNNER), args.goal,
+        "uv", "run", "--project", str(UMBRELLA), "python", "-m", TODO_RUNNER_MODULE, args.goal,
+        "--config", str(CONFIG_FILE),
+        "--log-dir", str(LOG_DIR),
         "--workdir", str(worktree),
         "--model", args.model,
         "--max-iterations", str(args.max_iterations),
@@ -194,8 +236,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     run_id: str | None = None
     proc = subprocess.Popen(
         cmd,
-        cwd=WRAPPER,
-        env=child_env(),
+        # python -m は cwd を sys.path の先頭に入れる。worktree の src を cwd にして、そのコードを確実に使う
+        cwd=worktree / SRC_IN_WORKTREE,
+        env=child_env(worktree),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -218,10 +261,18 @@ def cmd_start(args: argparse.Namespace) -> int:
     print(f"worktree: {worktree}")
     print(f"branch:   {branch}")
     if run_id:
-        print(f"記録:     cd {WRAPPER} && uv run python runs.py show {run_id}")
+        print(f"記録:     {runs_command('show', run_id)}")
         print(f"findings: {FINDINGS_DIR / (run_id + '.md')}")
     print(f"片付け:   python {SCRIPT} cleanup --slug {args.slug}")
     return code
+
+
+def runs_command(*args: str) -> str:
+    """実行記録を引くコマンド（メインのチェックアウトの agentflow で、dogfood のログディレクトリを見る）。"""
+    return shlex.join(
+        ["uv", "run", "--project", str(UMBRELLA), "python", "-m", "agentflow.runs", *args,
+         "--log-dir", str(LOG_DIR)]
+    )  # fmt: skip
 
 
 # --- cleanup ---

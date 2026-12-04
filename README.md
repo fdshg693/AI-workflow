@@ -14,7 +14,7 @@
 
 ### AI コーディングツールの CLI ラッパー
 
-- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `wrapper-dogfood`、`agentflow/dogfood/`）付き
+- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
 
 ### トリガーとアクション
 

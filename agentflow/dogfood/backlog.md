@@ -4,7 +4,7 @@
 
 ## ドッグフーディングで直させるネタ
 
-## wrapper 自身の改善（findings から）
+## agentflow 自身の改善（findings から）
 
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける

@@ -318,3 +318,40 @@ def test_find_commits_by_trailer(tmp_path):
     assert sorted(c["kind"] for c in found) == ["iteration", "merged"]
     assert find_commits("r1", tmp_path / "missing") == []
     assert find_commits("r1", None) == []
+
+
+def test_copilot_cli_transcript_paths(tmp_path):
+    from runs import _transcript
+    from common.paths import WRAPPER_ROOT
+
+    result = {
+        "core": "copilot_cli",
+        "session_id": "session-1",
+        "extra": {"copilot_home": str(tmp_path)},
+    }
+    transcript = _transcript(result)
+    assert transcript["path"] == str(tmp_path / "session-state/session-1/events.jsonl")
+    assert transcript["command"] is None
+    result.pop("extra")
+    assert _transcript(result)["path"] == str(
+        WRAPPER_ROOT / "logs/copilot_cli_home/session-state/session-1/events.jsonl"
+    )
+
+
+def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
+    run_id = "20261201T000000Z-todo_runner-aaaa"
+    recorder, log_file = make_run(tmp_path, run_id)
+    recorder.save_call(
+        prompt="p", system_prompt=None, component="worker", alias="m", core="copilot_cli"
+    )
+    recorder.save_result(
+        AgentResult(status="timeout", session_id="session-1", extra={"copilot_home": str(tmp_path)})
+    )
+    expected = str(tmp_path / "session-state/session-1/events.jsonl")
+    for args in ((), ("--iteration", "1")):
+        code, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file), *args)
+        assert code == 0 and expected in out
+        code, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file), *args, "--json")
+        data = json.loads(out)
+        transcript = data["transcript"] if args else data["transcripts"][0]
+        assert transcript["path"] == expected

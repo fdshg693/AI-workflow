@@ -16,6 +16,7 @@ import difflib
 import json
 import sys
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from common.handoff import NEXT_FILE
@@ -38,8 +39,6 @@ from common.run_record import (
 from common.todo import load_todo_state, newly_done_titles
 
 UMBRELLA_ROOT = WRAPPER_ROOT.parents[1]
-# ネイティブのセッション記録を agent-logs で開けるコア
-TRANSCRIPT_CORES = {"claude": "claude"}
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
 FINAL_NEXT_LINES = 20
@@ -125,11 +124,33 @@ def _transcript(result: dict[str, Any] | None) -> dict[str, Any] | None:
     if not result or not result.get("session_id"):
         return None
     session_id, core = result["session_id"], result.get("core")
-    tool = TRANSCRIPT_CORES.get(core or "")
-    command = (
-        f"uv run --project {UMBRELLA_ROOT} agent-logs show {tool}:{session_id}" if tool else None
-    )
-    return {"session_id": session_id, "core": core, "command": command}
+    opener = TRANSCRIPT_CORES.get(core or "")
+    how = opener(result) if opener else {}
+    return {
+        "session_id": session_id,
+        "core": core,
+        "command": how.get("command"),
+        "path": how.get("path"),
+    }
+
+
+def _claude_transcript(result: dict[str, Any]) -> dict[str, str]:
+    return {
+        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show claude:{result['session_id']}"
+    }
+
+
+def _copilot_cli_transcript(result: dict[str, Any]) -> dict[str, str]:
+    home = (result.get("extra") or {}).get(
+        "copilot_home"
+    ) or WRAPPER_ROOT / "logs" / "copilot_cli_home"
+    return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
+
+
+TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
+    "claude": _claude_transcript,
+    "copilot_cli": _copilot_cli_transcript,
+}
 
 
 def _summary(run_dir: Path) -> dict[str, Any]:
@@ -284,7 +305,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     if transcripts:
         print("\nセッションの全文:")
         for t in transcripts:
-            how = t["command"] or "なし（--iteration N --events を見る）"
+            how = t["command"] or t["path"] or "なし（--iteration N --events を見る）"
             print(f"  {t['session_id'][:8]} ({t['core']}): {how}")
     if final_next:
         lines = final_next.splitlines()
@@ -396,7 +417,9 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             print("  出力の末尾:")
             print("\n".join("    " + line for line in str(tail).splitlines()))
     if transcript:
-        print(f"セッションの全文: {transcript['command'] or 'なし（--events を見る）'}")
+        print(
+            f"セッションの全文: {transcript['command'] or transcript['path'] or 'なし（--events を見る）'}"
+        )
 
     print("\nstate の変化:" if diffs else "\nstate の変化: なし")
     for d in diffs:

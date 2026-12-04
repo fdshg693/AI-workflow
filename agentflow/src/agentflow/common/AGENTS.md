@@ -14,7 +14,7 @@ workflows と cores の両方から import される。common から workflows�
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（dogfood/ ブランチ・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
 - `handoff.py` — `NEXT.md` の読み取りと消去
-- `cli.py` — エントリスクリプト共通の設定読み込みとオプション
+- `cli.py` — エントリスクリプト共通の設定読み込みとオプション。`preparse_path_args()`（argparse より前に `--config` / `--log-dir` だけを読む）、`workflow_parser()`（`prog` が `agentflow <workflow>` のパーサ）、`recorded_argv()`（meta.json の argv を `agentflow <workflow> ...` にそろえる）
 - `env.py` — `agentflow/.env` の最小ローダ（既存の環境変数を優先）
 - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
 - `fake_core.py` — テスト用のコア

@@ -23,17 +23,20 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
-  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--verify-timeout`）
-- [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`list` / `show`）。[実行記録](#実行記録)
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--verify-timeout`）
+- [`cli.py`](src/agentflow/cli.py) — 単一コマンド `agentflow`（`[project.scripts]`）。`agentflow <workflow> [args...]` は第 1 引数で登録表を引き、残りの引数をワークフローの `main(argv)` にそのまま渡す。ほかに `agentflow list`（登録済みワークフローと説明）・`agentflow runs list|show`・`agentflow help [<workflow>]`
+- [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`agentflow runs list` / `show`）。[実行記録](#実行記録)
 - [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
 - [`cores/<name>/`](src/agentflow/cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
-- [`workflows/<workflow>/`](src/agentflow/workflows/AGENTS.md) — ワークフロー本体。コード一式は `src/agentflow/` の `agentflow` パッケージ（src レイアウト）。外からは `agentflow.common` / `agentflow.cores` / `agentflow.workflows.<workflow>` で import し、ワークフロー内の兄弟モジュールは相対 import にする。起動は `python -m agentflow.workflows.<workflow>.<workflow>`。非 editable インストールでは `todo.json.example` などのデータファイルと cline bridge の `node_modules` が同梱されない（editable インストールだけを対象にする）
+- [`workflows/<workflow>/`](src/agentflow/workflows/AGENTS.md) — ワークフロー本体。コード一式は `src/agentflow/` の `agentflow` パッケージ（src レイアウト）。外からは `agentflow.common` / `agentflow.cores` / `agentflow.workflows.<workflow>` で import し、ワークフロー内の兄弟モジュールは相対 import にする。起動は `agentflow <workflow>`（登録表は [`workflows/registry.py`](src/agentflow/workflows/registry.py)）。CLI を入れずに `python -m agentflow.workflows.<workflow>.<workflow>` でも起動できる。非 editable インストールでは `todo.json.example` などのデータファイルと cline bridge の `node_modules` が同梱されない（editable インストールだけを対象にする）
   - [minimal_agent](src/agentflow/workflows/minimal_agent/AGENTS.md) — 1 回だけ問い合わせる動作確認。コンポーネント `agent`
   - [todo_runner](src/agentflow/workflows/todo_runner/AGENTS.md) — todo.json / NEXT.md 駆動の反復。コンポーネント `worker`
   - [todo_detail_runner](src/agentflow/workflows/todo_detail_runner/AGENTS.md) — detail・タスクごとの model 付きの反復。コンポーネント `plan` / `execute` / `split`
 
 ## ワークフローの書き方
 
+- 新しいワークフローは [`workflows/registry.py`](src/agentflow/workflows/registry.py) の `WORKFLOWS` に 1 行（名前 → `module:main` と 1 行説明）登録し、`main(argv: Sequence[str] | None = None) -> int` を公開する。名前に予約語（`list` / `runs` / `help`）は使えない
+- `main(argv)` は `common.cli.preparse_path_args(argv)` で `--config` / `--log-dir` を先に読んでから `load_config_or_exit(paths.config)` を呼び、パーサは `common.cli.workflow_parser(WORKFLOW, 説明)` で作る（`prog` が `agentflow <workflow>` になり、`--config` / `--log-dir` が `--help` に出る）。`run()` には `log_file=paths.log_file` と `argv=recorded_argv(WORKFLOW, argv)` を渡す
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
 - 反復するワークフローは `common.loop.run_loop()` を使う。各回の準備と結果の処理をワークフロー側で定義し、`run_loop()` に渡す
 - 反復するワークフローは `common.run_record.RunRecorder` を作って `run_loop(recorder=)` に渡す（[実行記録](#実行記録)）
@@ -103,14 +106,14 @@ ID を通知するコアでは、タイムアウト時も判明済みの `sessio
 - エージェントにはシェルを見せないままだが、検証コマンド（pytest など）はエージェントが書き換えたコード（`conftest.py` を含む）をユーザーの権限で実行する。使い捨ての worktree・自分のリポジトリ・安いモデルの範囲で使う。コマンドと出力はプロンプトに入るので、秘密情報を含む・出すコマンドは渡さない
 - リポジトリの外の worktree では、アンブレラの設定を明示する（`-c <アンブレラ>/pyproject.toml --rootdir <worktree>`、`ruff --config <アンブレラ>/pyproject.toml`）。editable で入っているパッケージ（`automation` / `issue_to_pr` など）は `env PYTHONPATH=<worktree>/<pkg>` を付けないとメインのチェックアウトのコードを import する
 
-### 記録の読み方（`runs.py`）
+### 記録の読み方（`agentflow runs`）
 
-`agent.jsonl` や実行ディレクトリを直接 grep せず、`runs.py` で読む。`workflow/agentflow/` から:
+`agent.jsonl` や実行ディレクトリを直接 grep せず、`agentflow runs`（`runs.py`。CLI を入れていなければアンブレラの venv で `uv run agentflow runs` か `uv run python -m agentflow.runs`）で読む:
 
 ```sh
-uv run python -m agentflow.runs list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
-uv run python -m agentflow.runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
-uv run python -m agentflow.runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
+agentflow runs list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
+agentflow runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
+agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の agentflow のログなど）を読める

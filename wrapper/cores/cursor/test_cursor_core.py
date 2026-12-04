@@ -207,7 +207,7 @@ def test_fresh_agent_and_access_specific_tools(stub, request_data):
     assert first.cost_usd == 0.125
     assert first.model == "resolved-model"
     assert first.extra["run_id"] == "run"
-    assert [(event.kind, event.text) for event in events[:2]] == [
+    assert [(event.kind, event.text) for event in events if event.kind != "session"][:2] == [
         ("tool", "edit"),
         ("text", "progress"),
     ]

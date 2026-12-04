@@ -231,6 +231,8 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
                 extra={**extra, "returncode": bridge.process.returncode if bridge else None},
             )
 
+        if result.get("sessionId"):
+            request.emit("session", "", session_id=result["sessionId"])
         reason = str(result.get("reason") or "failed")
         status = status_for(reason)
         usage = normalize_usage(result.get("usage"))

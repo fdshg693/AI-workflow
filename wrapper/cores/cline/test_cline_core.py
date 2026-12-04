@@ -226,7 +226,7 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     assert result.extra["sdk_version"] == "0.2.0"
     assert result.extra["tool_errors"] == ["read_file: denied"]
     assert result.extra["agentId"] == "ag" and result.extra["runId"] == "rn"
-    assert [(e.kind, e.text) for e in events][:-1] == [
+    assert [(e.kind, e.text) for e in events if e.kind != "session"][:-1] == [
         ("tool", "read_file"),
         ("text", "[cline] retrying"),
         ("text", "hello"),

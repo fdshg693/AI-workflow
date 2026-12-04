@@ -149,7 +149,7 @@ def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
     assert result.usage == {"input_tokens": 8, "output_tokens": 9, "total_tokens": 17}
     assert result.text == "hello world"
     assert result.extra == {"finish_reason": "stop"}
-    assert [(e.kind, e.text) for e in observed] == [
+    assert [(e.kind, e.text) for e in observed if e.kind != "session"] == [
         ("tool", "view"),
         ("text", "hello"),
         ("text", " world"),

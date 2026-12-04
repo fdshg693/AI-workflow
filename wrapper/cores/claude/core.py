@@ -280,6 +280,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
                 init_model = message.data.get("model")
                 session_id = message.data.get("session_id") or session_id
+                if session_id:
+                    request.emit("session", "", session_id=session_id)
             elif isinstance(message, sdk.AssistantMessage):
                 assistant_model = message.model or assistant_model
                 for block in message.content:

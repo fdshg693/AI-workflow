@@ -304,6 +304,8 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
         try:
             thread = await codex.thread_start(**self.thread_kwargs(request, sdk))
             thread_id = thread.id
+            if thread_id:
+                request.emit("session", "", session_id=thread_id)
             model = (await thread.read()).thread.model
             turn_kwargs: dict[str, Any] = {}
             if options.effort:

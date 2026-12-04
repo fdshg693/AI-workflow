@@ -161,6 +161,8 @@ class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
                 ),
                 client=client,
             )
+            if agent.agent_id:
+                request.emit("session", "", session_id=agent.agent_id)
             run = await agent.send(request.prompt)
             async with aclosing(run.messages()) as messages:
                 async for message in messages:

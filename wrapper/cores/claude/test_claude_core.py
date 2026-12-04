@@ -234,7 +234,10 @@ def test_run_converts_messages(tmp_path, monkeypatch):
     events = []
     result = asyncio.run(CORE.run(request(tmp_path, on_event=events.append)))
     assert captured["prompt"] == "p" and captured["options"].system_prompt == "sys"
-    assert [(e.kind, e.text) for e in events][:2] == [("text", "hello"), ("tool", "Read")]
+    assert [(e.kind, e.text) for e in events if e.kind != "session"][:2] == [
+        ("text", "hello"),
+        ("tool", "Read"),
+    ]
     assert events[-1].kind == "result"
     assert result.status == "success" and result.terminal_reason == "completed"
     assert result.model == "claude-haiku-4-5-20251001" and result.session_id == "sess"

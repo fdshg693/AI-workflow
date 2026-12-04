@@ -428,6 +428,8 @@ class CopilotCore(Core[CopilotConfig, CopilotProvider, CopilotLimits, None]):
                 ),
                 hooks={"on_pre_tool_use": policy.pre_tool_use},
             )
+            if session.session_id:
+                request.emit("session", "", session_id=session.session_id)
             return await _send_and_observe(session, request)
         finally:
             await _stop_client(client)

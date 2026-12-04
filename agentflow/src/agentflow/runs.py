@@ -1,8 +1,10 @@
 """反復ワークフローの実行記録（logs/runs/<run_id>/ と agent.jsonl）を引く CLI。
 
-    uv run python -m agentflow.runs list [--limit N] [--workflow W]
-    uv run python -m agentflow.runs show <run_id|前方一致>
-    uv run python -m agentflow.runs show <run_id> --iteration N [--events] [--prompt]
+    agentflow runs list [--limit N] [--workflow W]
+    agentflow runs show <run_id|前方一致>
+    agentflow runs show <run_id> --iteration N [--events] [--prompt]
+
+CLI を入れずに起動するときは `python -m agentflow.runs ...`。
 
 どのコマンドも --json で機械向けの出力（切り詰めなし）、--log-file で agent.jsonl（とその親の runs/）を差し替えられる。
 セッションの全文は読み込まず、agent-logs CLI の開き方を案内する。
@@ -16,9 +18,10 @@ import json
 import shlex
 import sys
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
+from agentflow.common.cli import PROG
 from agentflow.common.handoff import NEXT_FILE
 from agentflow.common.paths import LOG_FILE, WRAPPER_ROOT
 from agentflow.common.run_record import (
@@ -327,9 +330,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         print("\n".join("  " + line for line in lines[:FINAL_NEXT_LINES]))
         if len(lines) > FINAL_NEXT_LINES:
             print(f"  …（残り {len(lines) - FINAL_NEXT_LINES} 行。--json で全文）")
-    print(
-        f"\n反復の詳細: uv run python -m agentflow.runs show {run_id} --iteration N [--events] [--prompt]"
-    )
+    print(f"\n反復の詳細: {PROG} runs show {run_id} --iteration N [--events] [--prompt]")
 
 
 def _state_diffs(it_dir: Path, state_files: list[str]) -> list[dict[str, str]]:
@@ -455,7 +456,9 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="反復ワークフローの実行記録を引く")
+    parser = argparse.ArgumentParser(
+        prog=f"{PROG} runs", description="反復ワークフローの実行記録を引く"
+    )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--log-file",
@@ -484,9 +487,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(None if argv is None else list(argv))
     if args.command == "show" and (args.events or args.prompt) and args.iteration is None:
         parser.error("--events / --prompt は --iteration と一緒に使います")
     try:

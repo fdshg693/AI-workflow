@@ -6,19 +6,79 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.env import load_dotenv
+from agentflow.common.paths import CONFIG_FILE, LOG_FILE
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
 
 # --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
 MAX_TURNS_CORE = "claude"
 MAX_TURNS_KEY = "max_turns"
 
+# 単一コマンドの名前。各ワークフローのパーサの prog と meta.json の argv の先頭に使う。
+PROG = "agentflow"
+
+
+@dataclass(frozen=True)
+class PathArgs:
+    """--config / --log-dir の事前パースの結果。指定が無ければ None（従来の既定を使う）。"""
+
+    config: Path | None
+    log_dir: Path | None
+
+    @property
+    def log_file(self) -> Path | None:
+        return None if self.log_dir is None else self.log_dir / LOG_FILE.name
+
+
+def add_path_args(parser: argparse.ArgumentParser) -> None:
+    """--config / --log-dir。事前パース用と本体のパーサ（--help に出すため）の両方に登録する。"""
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=f"config.toml のパス（既定: {CONFIG_FILE}）",
+    )
+    parser.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=f"agent.jsonl と runs/ を置くディレクトリ（既定: {LOG_FILE.parent}）",
+    )
+
+
+def preparse_path_args(argv: Sequence[str]) -> PathArgs:
+    """本体のパーサより前に --config / --log-dir だけを読む。
+
+    本体のパーサは config から --model の許可一覧やループ上限の既定値を作るので、config を先に決める必要がある。
+    ほかの引数（--help を含む）は読み飛ばし、本体のパーサに任せる。省略形（--conf など）は本体のパーサと同じく受ける。
+    """
+    pre = argparse.ArgumentParser(add_help=False)
+    add_path_args(pre)
+    args, _ = pre.parse_known_args(list(argv))
+    return PathArgs(config=args.config, log_dir=args.log_dir)
+
+
+def workflow_parser(workflow: str, description: str) -> argparse.ArgumentParser:
+    """`agentflow <workflow>` のパーサ。--config / --log-dir を登録済み。"""
+    parser = argparse.ArgumentParser(prog=f"{PROG} {workflow}", description=description)
+    add_path_args(parser)
+    return parser
+
+
+def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
+    """meta.json に残す argv。起動のしかた（agentflow / python -m）によらず `agentflow <workflow> ...` にそろえる。"""
+    return [PROG, workflow, *argv]
+
 
 def load_config_or_exit(path: Path | None = None) -> Config:
-    """agentflow/.env を環境変数に読み込んでから config.toml を読む。"""
+    """agentflow/.env を環境変数に読み込んでから config.toml を読む（path が None なら既定の config.toml）。"""
     load_dotenv()
     try:
         return load_config(path)

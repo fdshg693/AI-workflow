@@ -1,17 +1,24 @@
 """一回限りのクエリを送る最小動作確認（読み取り専用）。コンポーネントは `agent`。
 
 使い方:
-    python -m agentflow.workflows.minimal_agent.minimal_agent ["プロンプト"] [--model <エイリアス>]
+    agentflow minimal_agent ["プロンプト"] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
+    python -m agentflow.workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
 """
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import anyio
-from agentflow.common.cli import add_model_arg, check_args, load_config_or_exit
+from agentflow.common.cli import (
+    add_model_arg,
+    check_args,
+    load_config_or_exit,
+    preparse_path_args,
+    workflow_parser,
+)
 from agentflow.common.config import Config
 from agentflow.common.interface import AgentEvent
 from agentflow.common.run import print_event, run_agent
@@ -53,11 +60,11 @@ async def run(
     return 0
 
 
-def main() -> None:
-    config = load_config_or_exit()
-    parser = argparse.ArgumentParser(
-        description="一回限りのクエリを送る最小動作確認（読み取り専用）"
-    )
+def main(argv: Sequence[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    paths = preparse_path_args(argv)
+    config = load_config_or_exit(paths.config)
+    parser = workflow_parser(WORKFLOW, "一回限りのクエリを送る最小動作確認（読み取り専用）")
     parser.add_argument(
         "prompt",
         nargs="?",
@@ -65,10 +72,12 @@ def main() -> None:
         help=f"送るプロンプト（既定: {DEFAULT_PROMPT}）",
     )
     add_model_arg(parser, config, "使うモデル")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     check_args(parser, args, config)
-    raise SystemExit(anyio.run(lambda: run(config, prompt=args.prompt, cli_model=args.model)))
+    return anyio.run(
+        lambda: run(config, prompt=args.prompt, cli_model=args.model, log_file=paths.log_file)
+    )
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

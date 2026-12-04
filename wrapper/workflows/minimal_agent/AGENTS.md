@@ -1,0 +1,26 @@
+# minimal_agent — 一回限りのクエリによる最小動作確認
+
+選んだモデルに 1 回だけプロンプトを送り、応答テキストと終了ステータスを表示する。読み取り専用（`access = "read-only"`）で、作業ディレクトリは CWD。セットアップは親の [`../../AGENTS.md`](../../AGENTS.md)。
+
+## コンポーネント
+
+| 名前    | 役割                  | 設定                                         |
+| ------- | --------------------- | -------------------------------------------- |
+| `agent` | プロンプトを 1 回送る | `[workflows.minimal_agent.components.agent]` |
+
+モデルの優先順: `--model` → `components.agent.model` → `models.default`。上限は `limits.timeout_seconds` と、使うコアの `limits.<core>`（[`../../config.example.toml`](../../config.example.toml)）。
+
+## ファイル
+
+- `minimal_agent.py` — エントリ。`common.run.run_agent()` を 1 回呼ぶ
+- `test_minimal_agent.py` — FakeCore での単体テスト
+- `_paths.py` / `conftest.py` — `wrapper/` とこのフォルダを `sys.path` に入れる
+
+## 実行
+
+```sh
+cd workflow/wrapper
+uv run python workflows/minimal_agent/minimal_agent.py ["プロンプト"] [--model <エイリアス>]
+```
+
+既定のプロンプトは「自己紹介を1文でお願いします。」。進捗は `agent:` / `[tool]` / `result:` の行で表示し、実行結果は `logs/agent.jsonl` に 1 行記録する。成功で exit 0、それ以外の status で exit 1。

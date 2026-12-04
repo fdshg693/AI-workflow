@@ -6,6 +6,10 @@
 .env
 *.pem
 
+# per-workflow settings (models, providers, limits); only config.example.toml is committed.
+# See docs/coding-conventions.md
+config.toml
+
 # dependencies / build
 __pycache__/
 *.py[cod]
@@ -29,9 +33,6 @@ fb/
 *.sqlite3
 .codegraph/
 .textgraph/
-
-# this repository
-sandbox/orchestrator/data/
 
 # Claude Code: hooks installed by `just sub-agent-hooks-install` and local settings (generated)
 .claude/settings.json

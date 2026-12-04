@@ -1,0 +1,25 @@
+[project]
+name = "workflow-wrapper"
+version = "0.1.0"
+description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot / Cline のコアを差し替えて使う）"
+requires-python = ">=3.11" # Copilot SDK の下限
+dependencies = [
+    "anyio",
+]
+
+# 使うエージェントの SDK だけを extra で入れる。コアは SDK を run() の中で遅延 import する。
+# cline の SDK は Node 専用なので extra ではなく pnpm で入れる（cores/cline/bridge/）。
+[project.optional-dependencies]
+claude = ["claude-agent-sdk>=0.2.134"]
+codex = ["openai-codex>=0.172.0"]
+cursor = ["cursor-sdk>=1.0.27"]
+copilot = ["github-copilot-sdk>=1.0.35,<2"] # 2.x は CopilotClient の引数が変わる。上限を外すときは cores/copilot を直す
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+# common / cores / workflows はインストールしない（アンブレラの共有 venv で `common` などの名前が衝突するため）。
+# エントリスクリプトが wrapper/ を sys.path に入れて import する。
+packages = []

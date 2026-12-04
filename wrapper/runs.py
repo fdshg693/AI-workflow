@@ -1,0 +1,462 @@
+"""反復ワークフローの実行記録（logs/runs/<run_id>/ と agent.jsonl）を引く CLI。
+
+    cd wrapper
+    uv run python runs.py list [--limit N] [--workflow W]
+    uv run python runs.py show <run_id|前方一致>
+    uv run python runs.py show <run_id> --iteration N [--events] [--prompt]
+
+どのコマンドも --json で機械向けの出力（切り詰めなし）、--log-file で agent.jsonl（とその親の runs/）を差し替えられる。
+セッションの全文は読み込まず、agent-logs CLI の開き方を案内する。
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from common.handoff import NEXT_FILE
+from common.paths import LOG_FILE, WRAPPER_ROOT
+from common.run_record import (
+    PROMPT_FILE,
+    SNAPSHOTS,
+    SYSTEM_PROMPT_FILE,
+    VERIFY_LOG_FILE,
+    IterationRecord,
+    RunNotFound,
+    agent_records,
+    find_commits,
+    list_run_dirs,
+    read_events,
+    read_iterations,
+    read_meta,
+    resolve_run_dir,
+)
+from common.todo import load_todo_state, newly_done_titles
+
+UMBRELLA_ROOT = WRAPPER_ROOT.parents[1]
+# ネイティブのセッション記録を agent-logs で開けるコア
+TRANSCRIPT_CORES = {"claude": "claude"}
+GOAL_WIDTH = 40
+VERIFY_SUMMARY_WIDTH = 48
+FINAL_NEXT_LINES = 20
+
+
+# --- 表示の小道具 ---
+def _cut(text: Any, width: int) -> str:
+    s = "" if text is None else " ".join(str(text).split())
+    return s if len(s) <= width else s[: width - 1] + "…"
+
+
+def _cost(value: float | None) -> str:
+    return "-" if value is None else f"${value:.4f}"
+
+
+def _table(headers: list[str], rows: list[list[str]]) -> str:
+    widths = [
+        max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i, h in enumerate(headers)
+    ]
+    lines = ["  ".join(h.ljust(w) for h, w in zip(headers, widths, strict=True)).rstrip()]
+    lines += [
+        "  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip() for row in rows
+    ]
+    return "\n".join(lines)
+
+
+def _commit_cell(it: IterationRecord) -> str:
+    if not it.has_commit_file:
+        return "-"
+    if it.commit is None:
+        return "差分なし"
+    cell = str(it.commit.get("hash") or "?")[:8]
+    ins, dels = it.commit.get("insertions"), it.commit.get("deletions")
+    if ins is not None or dels is not None:
+        cell += f" +{ins or 0}/-{dels or 0}"
+    return cell
+
+
+def _verify_cell(it: IterationRecord) -> str:
+    """pass / fail に、verify.json の tail の最後の空でない行を要約として添える。"""
+    if it.verify is None:
+        return "-"
+    ok = it.verify.get("ok")
+    cell = "pass" if ok is True else "fail" if ok is False else "?"
+    lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
+    summary = lines[-1].strip().strip("=").strip() if lines else ""
+    return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+
+
+def _newly_done(it: IterationRecord) -> list[str] | None:
+    """before/ と after/ の todo.json から新しく done になったタスク。数えられない回は None。"""
+    after = load_todo_state(it.path / "after")
+    if after is None or after["parse_error"]:
+        return None
+    return newly_done_titles(load_todo_state(it.path / "before"), after)
+
+
+def _done_cell(titles: list[str] | None) -> str:
+    return "-" if titles is None else f"+{len(titles)}"
+
+
+def _final_next(iterations: list[IterationRecord]) -> str | None:
+    """after/ を持つ最後の反復の after/NEXT.md（空なら None）。"""
+    last = next((it for it in reversed(iterations) if (it.path / "after").is_dir()), None)
+    if last is None:
+        return None
+    path = last.path / "after" / NEXT_FILE
+    text = path.read_text(encoding="utf-8", errors="replace").strip() if path.is_file() else ""
+    return text or None
+
+
+def _outcome_cell(it: IterationRecord) -> str:
+    """result.json の status。無い回は stop.json の理由（prepare で止まった回）、それも無ければ none。"""
+    if it.result is not None:
+        return it.result.get("status") or "-"
+    if it.stop is not None:
+        return f"stop: {it.stop.get('reason') or '?'}"
+    return "none"
+
+
+def _transcript(result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """session_id ごとの全文の開き方。session_id が無ければ None。"""
+    if not result or not result.get("session_id"):
+        return None
+    session_id, core = result["session_id"], result.get("core")
+    tool = TRANSCRIPT_CORES.get(core or "")
+    command = (
+        f"uv run --project {UMBRELLA_ROOT} agent-logs show {tool}:{session_id}" if tool else None
+    )
+    return {"session_id": session_id, "core": core, "command": command}
+
+
+def _summary(run_dir: Path) -> dict[str, Any]:
+    meta = read_meta(run_dir)
+    return {
+        "run_id": meta.get("run_id", run_dir.name),
+        "workflow": meta.get("workflow"),
+        "started_at": meta.get("started_at"),
+        "finished_at": meta.get("finished_at"),
+        "iterations": len(read_iterations(run_dir)),
+        "exit_code": meta.get("exit_code"),
+        "stop_reason": meta.get("stop_reason"),
+        "cost_usd": (meta.get("totals") or {}).get("cost_usd"),
+        "goal": meta.get("goal"),
+        "run_dir": str(run_dir),
+    }
+
+
+# --- list ---
+def cmd_list(args: argparse.Namespace) -> None:
+    summaries = [_summary(d) for d in list_run_dirs(args.log_file)]
+    if args.workflow:
+        summaries = [s for s in summaries if s["workflow"] == args.workflow]
+    summaries = summaries[: args.limit]
+    if args.json:
+        print(json.dumps(summaries, ensure_ascii=False, indent=2))
+        return
+    if not summaries:
+        print("実行記録がありません。")
+        return
+    rows = [
+        [
+            s["run_id"],
+            s["workflow"] or "?",
+            s["started_at"] or "?",
+            str(s["iterations"]),
+            s["stop_reason"] or ("実行中/中断" if s["finished_at"] is None else "?"),
+            _cost(s["cost_usd"]),
+            _cut(s["goal"], GOAL_WIDTH),
+        ]
+        for s in summaries
+    ]
+    print(_table(["RUN_ID", "WORKFLOW", "STARTED", "ITER", "STOP", "COST", "GOAL"], rows))
+
+
+# --- show ---
+def cmd_show(args: argparse.Namespace) -> None:
+    run_dir = resolve_run_dir(args.run_id, args.log_file)
+    if args.iteration is not None:
+        show_iteration(run_dir, args)
+        return
+    meta = read_meta(run_dir)
+    run_id = meta.get("run_id", run_dir.name)
+    iterations = read_iterations(run_dir)
+    git = meta.get("git") or {}
+    commits = find_commits(run_id, git.get("common_dir"))
+    transcripts = [t for it in iterations if (t := _transcript(it.result))]
+    newly_done = {it.number: _newly_done(it) for it in iterations}
+    final_next = _final_next(iterations)
+
+    if args.json:
+        data = {
+            "meta": meta,
+            "run_dir": str(run_dir),
+            "iterations": [
+                {
+                    "number": it.number,
+                    "result": it.result,
+                    "commit": it.commit,
+                    "has_commit_file": it.has_commit_file,
+                    "verify": it.verify,
+                    "stop": it.stop,
+                    "newly_done": newly_done[it.number],
+                }
+                for it in iterations
+            ],
+            "final_next": final_next,
+            "agent_records": agent_records(run_id, args.log_file),
+            "commits": commits,
+            "transcripts": transcripts,
+        }
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+
+    totals = meta.get("totals") or {}
+    print(f"実行 ID: {run_id}")
+    print(f"記録: {run_dir}")
+    print(f"ワークフロー: {meta.get('workflow')}  workdir: {meta.get('workdir')}")
+    print(f"目標: {_cut(meta.get('goal'), 200)}")
+    print(f"開始: {meta.get('started_at')}  終了: {meta.get('finished_at') or '（未記録）'}")
+    print(
+        f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
+        + (f"  error: {_cut(meta.get('error'), 120)}" if meta.get("error") else "")
+    )
+    print(
+        f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
+        f"  トークン {(totals.get('usage') or {}).get('total_tokens', '-')}"
+    )
+    if git:
+        print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
+    if meta.get("limits"):
+        print("上限: " + " ".join(f"{k}={v}" for k, v in meta["limits"].items()))
+    print()
+
+    if iterations:
+        rows = []
+        for it in iterations:
+            r = it.result or {}
+            rows.append(
+                [
+                    f"{it.number:02d}",
+                    r.get("component") or "-",
+                    _cut(r.get("model") or r.get("alias"), 28) or "-",
+                    _outcome_cell(it),
+                    _done_cell(newly_done[it.number]),
+                    str(r.get("num_turns") if r.get("num_turns") is not None else "-"),
+                    _cost(r.get("cost_usd")),
+                    str(r.get("session_id") or "-")[:8],
+                    _commit_cell(it),
+                    _verify_cell(it),
+                ]
+            )
+        print(
+            _table(
+                [
+                    "#",
+                    "COMPONENT",
+                    "MODEL",
+                    "OUTCOME",
+                    "DONE",
+                    "TURNS",
+                    "COST",
+                    "SESSION",
+                    "COMMIT",
+                    "VERIFY",
+                ],
+                rows,
+            )
+        )
+        for number, titles in newly_done.items():
+            if titles and len(titles) >= 2:
+                print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
+    else:
+        print("（反復の記録なし）")
+
+    if commits:
+        print("\nコミット:")
+        for c in commits:
+            label = "取り込み" if c["kind"] == "merged" else "反復"
+            print(f"  {c['hash'][:10]} [{label}] {_cut(c['subject'], 80)}")
+
+    if transcripts:
+        print("\nセッションの全文:")
+        for t in transcripts:
+            how = t["command"] or "なし（--iteration N --events を見る）"
+            print(f"  {t['session_id'][:8]} ({t['core']}): {how}")
+    if final_next:
+        lines = final_next.splitlines()
+        print("\n最後の NEXT.md:")
+        print("\n".join("  " + line for line in lines[:FINAL_NEXT_LINES]))
+        if len(lines) > FINAL_NEXT_LINES:
+            print(f"  …（残り {len(lines) - FINAL_NEXT_LINES} 行。--json で全文）")
+    print(f"\n反復の詳細: uv run python runs.py show {run_id} --iteration N [--events] [--prompt]")
+
+
+def _state_diffs(it_dir: Path, state_files: list[str]) -> list[dict[str, str]]:
+    """state ファイルごとに before→agent（エージェント）と agent→after（after_run）の差分。"""
+    diffs = []
+    for rel in state_files:
+        texts = {}
+        for snap in SNAPSHOTS:
+            path = it_dir / snap / rel
+            texts[snap] = (
+                path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+            )
+        for a, b, label in (("before", "agent", "エージェント"), ("agent", "after", "after_run")):
+            if texts[b] is None and not (it_dir / b).is_dir():
+                continue  # その写しが無い回（prepare で止まった・例外）
+            if texts[a] == texts[b]:
+                continue
+            diff = "".join(
+                difflib.unified_diff(
+                    (texts[a] or "").splitlines(keepends=True),
+                    (texts[b] or "").splitlines(keepends=True),
+                    fromfile=f"{a}/{rel}" if texts[a] is not None else "/dev/null",
+                    tofile=f"{b}/{rel}" if texts[b] is not None else "/dev/null",
+                )
+            )
+            diffs.append({"file": rel, "step": label, "from": a, "to": b, "diff": diff})
+    return diffs
+
+
+def _read_text(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
+    meta = read_meta(run_dir)
+    it = next((i for i in read_iterations(run_dir) if i.number == args.iteration), None)
+    if it is None:
+        raise RunNotFound(f"反復 {args.iteration} の記録がありません: {run_dir}")
+    diffs = _state_diffs(it.path, list(meta.get("state_files") or []))
+    events = read_events(run_dir, it.number) if args.events or args.json else None
+    prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
+    system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
+    transcript = _transcript(it.result)
+
+    if args.json:
+        data = {
+            "run_id": meta.get("run_id", run_dir.name),
+            "number": it.number,
+            "path": str(it.path),
+            "result": it.result,
+            "commit": it.commit,
+            "has_commit_file": it.has_commit_file,
+            "verify": it.verify,
+            "stop": it.stop,
+            "state_diffs": diffs,
+            "events": events,
+            "prompt": prompt,
+            "system_prompt": system_prompt,
+            "transcript": transcript,
+        }
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+
+    print(f"実行 ID: {meta.get('run_id', run_dir.name)}  反復 {it.number:02d}")
+    print(f"記録: {it.path}")
+    if it.result is None and it.stop is not None:
+        reason = it.stop.get("reason")
+        why = "起動時点で全タスクが完了" if reason == "all_done" else "prepare が中断を返した"
+        print(f"結果: なし（stop: {reason}。{why}ため、エージェントを呼ばずに止まった回）")
+    elif it.result is None:
+        print("結果: なし（prepare で止まったか、コアが例外を投げた回）")
+    else:
+        r = it.result or {}
+        print(
+            f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
+            f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"
+        )
+        print(
+            f"ターン: {r.get('num_turns')}  コスト: {_cost(r.get('cost_usd'))}"
+            f"  トークン: {(r.get('usage') or {}).get('total_tokens', '-')}"
+        )
+        if r.get("violations"):
+            print(f"違反: {', '.join(map(str, r['violations']))}")
+    print(f"コミット: {_commit_cell(it)}")
+    if it.commit and it.commit.get("subject"):
+        print(f"  {it.commit['subject']}")
+    print(f"検証: {_verify_cell(it)}")
+    if it.verify is not None:
+        for c in it.verify.get("commands") or []:
+            status = (
+                "タイムアウト"
+                if c.get("timed_out")
+                else f"起動できません: {c['error']}"
+                if c.get("error")
+                else f"終了コード {c.get('exit_code')}"
+            )
+            print(f"  $ {c.get('command')}  （{status}、{c.get('duration_s')} 秒）")
+        print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
+        tail = it.verify.get("tail")
+        if tail:
+            print("  出力の末尾:")
+            print("\n".join("    " + line for line in str(tail).splitlines()))
+    if transcript:
+        print(f"セッションの全文: {transcript['command'] or 'なし（--events を見る）'}")
+
+    print("\nstate の変化:" if diffs else "\nstate の変化: なし")
+    for d in diffs:
+        print(f"--- {d['file']}（{d['step']}）")
+        print(d["diff"].rstrip("\n"))
+
+    if args.events:
+        print(f"\nイベント（{len(events or [])} 件）:")
+        for e in events or []:
+            print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}")
+    if args.prompt:
+        if system_prompt is not None:
+            print("\n=== system_prompt.md ===")
+            print(system_prompt.rstrip("\n"))
+        print("\n=== prompt.md ===")
+        print((prompt or "（なし）").rstrip("\n"))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="反復ワークフローの実行記録を引く")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--log-file",
+        type=Path,
+        default=LOG_FILE,
+        help=f"agent.jsonl のパス。実行ディレクトリはその親の runs/（既定: {LOG_FILE}）",
+    )
+    common.add_argument(
+        "--json", action="store_true", help="機械向けの JSON で出す（切り詰めなし）"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", parents=[common], help="実行を新しい順に一覧する")
+    p_list.add_argument("--limit", type=int, default=20, help="表示する件数（既定: 20）")
+    p_list.add_argument("--workflow", help="ワークフロー名で絞る")
+    p_list.set_defaults(func=cmd_list)
+
+    p_show = sub.add_parser("show", parents=[common], help="1 回の実行を表示する")
+    p_show.add_argument("run_id", help="run_id かその前方一致")
+    p_show.add_argument("--iteration", "-i", type=int, help="この反復の詳細を出す")
+    p_show.add_argument("--events", action="store_true", help="（--iteration と）イベントを出す")
+    p_show.add_argument(
+        "--prompt", action="store_true", help="（--iteration と）渡したプロンプトを出す"
+    )
+    p_show.set_defaults(func=cmd_show)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "show" and (args.events or args.prompt) and args.iteration is None:
+        parser.error("--events / --prompt は --iteration と一緒に使います")
+    try:
+        args.func(args)
+    except RunNotFound as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

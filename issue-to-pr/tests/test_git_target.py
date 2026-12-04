@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from issue_to_pr import git_target
+from issue_to_pr.config import ISSUE_TO_PR_ROOT
+from issue_to_pr.git_target import GitError, Target
+
+
+def _git(path: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", str(path), *args])
+
+
+def test_repo_root_is_the_workflow_checkout() -> None:
+    # workflow/issue-to-pr の 1 階層上。アンブレラの clone では、その親がアンブレラを指す。
+    assert git_target.REPO_ROOT == ISSUE_TO_PR_ROOT.parent
+    assert git_target.REPO_ROOT.name == "workflow"
+
+
+def test_branch_and_pending_ref_keep_the_externally_visible_names() -> None:
+    # GitHub 上の既存の PR と中断した試行の再開に使うため、パッケージ名を変えても旧名のまま。
+    assert git_target.branch_name(7) == "issue-agent/issue-7"
+    target = Target(Path("/x"), "O/R", "main", "a" * 40, "issue-agent/issue-7")
+    assert target.head_ref == "refs/heads/issue-agent/issue-7"
+    assert target.pending_ref == "refs/issue-agent/o/r/issue-agent/issue-7"
+
+
+def test_branch_name_rejects_non_positive_numbers() -> None:
+    with pytest.raises(GitError):
+        git_target.branch_name(0)
+
+
+@pytest.mark.parametrize("value", ["o/r", "fdshg693/AI", "a-b/c_d.e"])
+def test_split_repository_accepts_owner_repo(value) -> None:
+    owner, repo = git_target.split_repository(value)
+    assert f"{owner}/{repo}" == value
+
+
+@pytest.mark.parametrize("value", ["AI", "a/b/c", "../x", "o/r;x", "/r", "o/"])
+def test_split_repository_rejects_other_shapes(value) -> None:
+    with pytest.raises(ValueError):
+        git_target.split_repository(value)
+
+
+def test_origin_checks_fetch_and_push_urls(tmp_path):
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "remote", "add", "origin", "https://github.com/O/R.git")
+    assert git_target._remote_matches(tmp_path, "o/r")
+    _git(tmp_path, "remote", "set-url", "--push", "origin", "https://github.com/other/r.git")
+    assert not git_target._remote_matches(tmp_path, "o/r")
+
+
+def test_pending_ref_survives_a_push_and_recovers(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    remote = tmp_path / "remote.git"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "issue-to-pr@example.test")
+    _git(repo, "config", "user.name", "Issue To PR")
+    (repo / "doc.txt").write_text("base\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD").decode().strip()
+    subprocess.check_call(["git", "init", "-q", "--bare", str(remote)])
+    _git(repo, "remote", "add", "origin", str(remote))
+    monkeypatch.setattr(Target, "check_remote", lambda self: None)
+
+    target = Target(repo, "o/r", "main", base, "issue-agent/issue-7")
+    commit = _git(repo, "commit-tree", f"{base}^{{tree}}", "-p", base, "-m", "work").decode()
+    commit = commit.strip()
+    target.remember(commit, "")
+    assert target.pending() == commit
+    assert target.recover(None, target.pending()) == commit
+
+    with pytest.raises(GitError, match="matching pending"):
+        target.recover(base, target.pending())
+
+    target.push(commit)
+    assert target.remote_head() == commit
+    assert target.recover(commit, target.pending()) == commit
+
+    newer = _git(repo, "commit-tree", f"{commit}^{{tree}}", "-p", commit, "-m", "newer")
+    with pytest.raises(GitError, match="push"):
+        target.push(newer.decode().strip())
+    assert target.remote_head() == commit

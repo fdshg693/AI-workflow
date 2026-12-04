@@ -1,0 +1,260 @@
+# automation
+
+トリガーを契機に、設定したコマンドを共通ランナーで実行する。現在のトリガーは時刻（`automation timer`）と GitHub ISSUE（`automation issue`）。設計と設定項目は [AGENTS.md](AGENTS.md) を参照する。
+
+`automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>` または macOS のログインユーザーの LaunchAgent に登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。同期にはその環境で管理する全ジョブを含む YAML を使う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
+
+## 設定と手動実行
+
+アンブレラのルートで `uv sync --locked` を実行し、初回は [timer.example.yaml](config/timer.example.yaml) を `config/timer.yaml` にコピーする。設定例のジョブを使う場合は、実行ファイルなどのパスを編集して対象だけを有効にする。
+
+```powershell
+$jobs = 'workflow/automation/config/timer.yaml'
+uv run --locked automation timer run $jobs example-daily-job
+uv run --locked automation timer run $jobs example-trigger-arguments
+```
+
+`example-daily-job` は固定の引数列を実行する。`example-trigger-arguments` は `{trigger: job_name}` と `{trigger: started_at}` を別々の引数に渡す。時刻は起動時点の UTC を ISO 8601 形式で渡す。`cwd` の既定値は YAML のあるディレクトリ。相対 `cwd` もそこを基準に解決する。
+
+単体 clone では、ルートから `uv run --project automation automation …` を使い、`$jobs` の先頭の `workflow/` を外す。
+
+## Windows で登録する
+
+対象ジョブの実行とタスクの登録に必要な権限を持つユーザーで実行する。アンブレラのルートで上の `$jobs` を設定し、次の順に実行する。
+
+```powershell
+uv run --locked automation timer sync $jobs --dry-run
+uv run --locked automation timer sync $jobs
+uv run --locked automation timer list $jobs
+```
+
+## macOS で登録する
+
+対象ユーザーの GUI ログイン中に、そのユーザーで実行する。アンブレラのルートで次を実行する。
+
+```sh
+uv sync --locked
+jobs=workflow/automation/config/timer.yaml
+cp -n "${jobs%.yaml}.example.yaml" "$jobs"
+# timer.yaml の実行パスとスケジュールを編集し、使うジョブを有効にする
+uv run --locked automation timer sync "$jobs" --dry-run
+uv run --locked automation timer sync "$jobs"
+uv run --locked automation timer list "$jobs"
+```
+
+単体 clone のルートでは、`jobs=automation/config/timer.yaml` とし、`uv run --project automation automation timer …` で実行する。`sync --dry-run` で作成・更新・修復・削除の対象を確認してから同期する。`list` は登録済みの plist とロード状態、YAML から外れて次回削除される登録を表示する。別の YAML を使って同期すると、そこに含まれない既存ジョブが削除対象になる。
+
+- plist は `~/Library/LaunchAgents/com.fdshg693.automation.timer.<hash>.plist` に置かれ、GUI ログインでロードされる。ログアウトや電源オフ中の実行は繰り越さない。
+- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。`launchd` の標準 PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。Homebrew などのツールには実行ファイルの絶対パスを指定する。
+- `daily` と `weekly` は macOS のローカル時刻で発火し、スリープ中に予定された回は復帰時にまとめて起動する。タイムゾーンの切り替わりや、夏時間の移行で欠落・重複する時刻の実行は保証しない。
+- `interval` は 1〜71,582,788 分。初回ロード・再ロード時は指定周期が経過してから初回発火する。スリープ中や実行中の回は繰り越さない。変更のないロード済みジョブは再同期しても再ロードされない。
+- 標準出力と標準エラーは `~/Library/Logs/automation/<label>.stdout.log` と `<label>.stderr.log` に保存される。登録解除後もログは残る。
+
+### macOS の復旧
+
+対象ジョブ名からラベルを求める。ここではジョブ名を `daily-report` としている。単体 clone では `uv run --locked` を `uv run --project automation` に置き換える。
+
+```sh
+domain="gui/$(id -u)"
+label=$(uv run --locked python -c 'from automation.triggers.timer.backends.launchd import agent_label; import sys; print(agent_label(sys.argv[1]))' daily-report)
+target="$domain/$label"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+launchctl print "$target"
+tail -n 50 "$HOME/Library/Logs/automation/$label.stderr.log"
+tail -n 50 "$HOME/Library/Logs/automation/$label.stdout.log"
+```
+
+- `list` が「未ロード」を示す場合は、Python・YAML・実行ファイル・`cwd` の場所と対象ユーザーの権限を確認する。修正後に全ジョブを含む YAML で再同期する。`bootstrap` に失敗して残った plist も再同期でロードを試みる。
+- `bootstrap` が I/O エラーを返したら、`launchctl print "$domain"` で GUI ドメイン、`launchctl print "$target"` の `path` で同名サービスの登録元、`ls -l "$plist"` で plist の所有者と権限、`launchctl print-disabled "$domain"` で無効化状態の順に確認する。外部から無効化されていた場合は、ユーザー・ラベル・登録元が対象の管理ジョブと一致することを確認し、`launchctl enable "$target"` を実行して再同期する。
+- plist だけを手動で消してサービスが残った場合は、`launchctl print "$target"` で対象ユーザー・ラベル・登録元のパスを照合する。対象のサービスを確認できたら `launchctl bootout "$target"` で解除し、`launchctl print "$target"` で消えたことを確認してから再同期する。
+
+## ISSUE トリガー
+
+GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコマンドを 1 回だけ起動する。監視は読み取りだけで、GitHub にはコメントもラベルも書き込まない。設計と設定項目は [AGENTS.md](AGENTS.md#issue-トリガーautomation-issue) を参照する。
+
+設定は [github-issue.example.yaml](config/github-issue.example.yaml) を `config/github-issue.yaml` にコピーして作る。1 つの設定は 1 つのリポジトリを監視する。`routes` のラベルごとに起動するコマンドを書き、見本では `tool:claude-code` を `python -m issue_to_pr` へつなぐ。`python` は issue-to-pr の環境の Python の絶対パスに置き換える。`tool:echo` は引数を表示するだけの動作確認用。
+
+```powershell
+$issue = 'workflow/automation/config/github-issue.yaml'
+uv run --locked automation issue poll --config $issue
+uv run --locked automation issue attempts show --config $issue 12
+uv run --locked automation issue attempts reset --config $issue 12
+```
+
+`poll` は 1 周期だけ処理して終了する。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
+
+周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する) と [macOS](#macos-で登録する) の手順と同じ。
+
+タイムアウトは次の順に長くする。route の `timeout_seconds` は起動先の全体のタイムアウトより長くする。timer ジョブの `timeout_seconds` は最も長い route の `timeout_seconds` × `max_issues_per_cycle` より長くし、gh の呼び出しの分も足す。
+
+既存の監視から切り替える手順は [移行](#移行) を参照する。
+
+## PowerShell スクリプトを実行する
+
+PowerShell スクリプトも `command` の配列で起動する。たとえばスクリプト `C:\Ops\daily.ps1` に引数 `-Target "daily report"` を渡す。ここでの `cwd` はスクリプトが前提とする作業ディレクトリ。ISSUE 監視を止めて切り替える場合は [移行](#移行) も参照する。
+
+### Windows の設定例
+
+```yaml
+jobs:
+  - name: daily-report
+    enabled: true
+    command:
+      - 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+      - "-NoProfile"
+      - "-ExecutionPolicy"
+      - "Bypass"
+      - "-File"
+      - 'C:\Ops\daily.ps1'
+      - "-Target"
+      - "daily report"
+    cwd: 'C:\Ops'
+    schedule:
+      type: daily
+      time: "09:00"
+```
+
+タスクの実行ユーザーで、設定を読み込み、同期予定を確認し、手動実行する。
+
+```powershell
+uv run --locked python -c "from pathlib import Path; import sys; from automation.triggers.timer.config import load_config; load_config(Path(sys.argv[1]))" $jobs
+uv run --locked automation timer sync $jobs --dry-run
+uv run --locked automation timer run $jobs daily-report
+if ($LASTEXITCODE -ne 0) { throw "daily-report failed ($LASTEXITCODE)" }
+```
+
+`sync --dry-run` でほかのタスクに意図しない削除がないことを確認する。手動実行が成功したら `uv run --locked automation timer sync $jobs` で登録し、`uv run --locked automation timer list $jobs` とタスクの最終実行結果を確認する。タスクは同期時の Python と設定 YAML を絶対パスで参照する。
+
+コマンド・引数・`cwd`・タイムアウトの編集は次回起動から反映される。時刻・曜日・周期や登録状態を変えるときは再同期する。
+
+### macOS の設定例
+
+`command -v pwsh` でインストール済みの PowerShell の絶対パスを調べる。Windows 固有のパス・モジュール・外部コマンドが macOS で使えるか確認し、スクリプトと `cwd` を macOS のパスに合わせる。
+
+```yaml
+jobs:
+  - name: daily-report
+    enabled: true
+    command:
+      - /opt/homebrew/bin/pwsh
+      - "-NoProfile"
+      - "-File"
+      - "/Users/example/作業 フォルダ/daily.ps1"
+      - "-Target"
+      - "daily report"
+    cwd: "/Users/example/作業 フォルダ"
+    schedule:
+      type: daily
+      time: "09:00"
+```
+
+GUI ログイン中の対象ユーザーで、`uv run --locked automation timer run "$jobs" daily-report` を実行し、出力と終了コードを確認してから、`sync --dry-run`、`sync`、`list` の順に実行する。Windows から移す場合は、先に Windows 側でジョブを無効にして同期し、起動済みプロセスの終了を確認する。
+
+## 移行
+
+旧 `workflow/schedule/ai-schedule`（`config/jobs.yaml`）と `workflow/schedule/issue-agent`（`config.toml`・`.env`・`data/state.db`・`data/logs/`）の設定を、この構成の設定へ移す手順。旧版の設定・状態の控えがある環境（旧タスクや旧 LaunchAgent が残っていた環境）で行う。旧版の控えがない環境では、対応表の「新」だけを書けばよい。
+
+移行中は、旧版と新版の ISSUE 監視を同時に動かさない。両方が同じ `state.db` に対して ISSUE を処理しないよう、旧登録を先に無効化して削除してから新しい登録を有効にする。
+
+### 設定の対応
+
+| 旧                                                                                                                                       | 新                                                              | 変換                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jobs.yaml` の `script`・`args`（Windows 専用）                                                                                          | `config/timer.yaml` の `command`                                | `command` の配列にする。例: `script: C:\Ops\daily.ps1`・`args: ["-Target", "daily report"]` は `['C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\Ops\daily.ps1', '-Target', 'daily report']`。`name`・`enabled`・`schedule` はそのまま使う |
+| `jobs.yaml` の `issue-agent-check`（`scripts/check.ps1` を `interval` で起動）                                                           | `config/timer.yaml` の `github-issue-poll`                      | `command` を `automation issue poll --config <github-issue.yaml の絶対パス>` の起動に置き換える（見本どおり）。`schedule` は既存の値を使う。`timeout_seconds` は route の最長の `timeout_seconds` × `max_issues_per_cycle` より長くする                                                                          |
+| `issue-agent/config.toml` の `[github]` `owner`・`repo`                                                                                  | `config/github-issue.yaml` の `repository`（`owner/repo`）      | 1 設定は 1 リポジトリ。対象は引数の `--repository` として issue-to-pr に渡る                                                                                                                                                                                                                                     |
+| `[github]` `tracked_tool_labels`・`supported_tool_labels`                                                                                | `routes`（`label` ごとの `command`・`timeout_seconds`）         | 既定 worker への暗黙の振り分けと、未対応ラベルへの返信はなくなる。`tool:claude-code` の route に `python -m issue_to_pr --repository {trigger: repository} --issue-number {trigger: issue_number}` を書く。`timeout_seconds` は必須                                                                              |
+| `[execution]` の `command`（任意のコマンド）                                                                                             | 対応する route の `command`                                     | 省略時の既定 worker は持たない。使うコマンドは route に明示する                                                                                                                                                                                                                                                  |
+| `[github]` `allowed_logins`                                                                                                              | `allowed_logins`                                                | 同じ意味。空なら collaborator と照合する                                                                                                                                                                                                                                                                         |
+| `[limits]` `max_issues_per_cycle`                                                                                                        | `max_issues_per_cycle`（トップレベル）                          | 同じ意味。起動前の認可で飛ばした ISSUE は数えない                                                                                                                                                                                                                                                                |
+| `[paths]` `state_db_path`・`log_dir`                                                                                                     | `state_db_path`・`log_dir`                                      | 相対パスは設定 YAML のあるディレクトリ基準。見本の `../data/state.db`・`../data/logs` は `workflow/automation/data/` を指す                                                                                                                                                                                      |
+| `issue-agent/config.toml` の `[models]`・`[limits]`（`max_turns`・`agent_timeout_seconds`・`max_budget_usd`）・`[paths]` `worktree_root` | `issue-to-pr/config.toml`（同名の節）                           | 同じ値を使える。既定の `worktree_root`（`../../../ai-worktrees`）は新しい深さでアンブレラの親の `ai-worktrees` に解決する                                                                                                                                                                                        |
+| `[limits]` `worker_timeout_seconds`                                                                                                      | `issue-to-pr/config.toml` の `[limits]` `total_timeout_seconds` | 名前だけ変わる。route の `timeout_seconds` はこれより長くする                                                                                                                                                                                                                                                    |
+| `issue-agent/.env`（`ANTHROPIC_API_KEY`）                                                                                                | `workflow/issue-to-pr/.env`                                     | 内容をそのまま移す。どちらも gitignore 済みで、Git には載らない                                                                                                                                                                                                                                                  |
+
+環境変数の対応:
+
+| 旧                                                                                                                                                                                                                            | 新                                                                                                                                        |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `ISSUE_AGENT_MAX_TURNS`・`ISSUE_AGENT_AGENT_TIMEOUT_SECONDS`・`ISSUE_AGENT_MAX_BUDGET_USD`・`ISSUE_AGENT_WORKTREE_ROOT`                                                                                                       | `ISSUE_TO_PR_MAX_TURNS`・`ISSUE_TO_PR_AGENT_TIMEOUT_SECONDS`・`ISSUE_TO_PR_MAX_BUDGET_USD`・`ISSUE_TO_PR_WORKTREE_ROOT`（名前だけ変わる） |
+| `ISSUE_AGENT_WORKER_TIMEOUT_SECONDS`                                                                                                                                                                                          | `ISSUE_TO_PR_TOTAL_TIMEOUT_SECONDS`                                                                                                       |
+| `ISSUE_AGENT_OWNER`・`ISSUE_AGENT_REPO`・`ISSUE_AGENT_TOOL_LABELS`・`ISSUE_AGENT_SUPPORTED_TOOL_LABELS`・`ISSUE_AGENT_ALLOWED_LOGINS`・`ISSUE_AGENT_MAX_ISSUES_PER_CYCLE`・`ISSUE_AGENT_STATE_DB_PATH`・`ISSUE_AGENT_LOG_DIR` | 廃止。automation の設定 YAML に書く。automation には環境変数による上書きがない                                                            |
+
+### 状態とログ
+
+- `state.db`: 旧 `workflow/schedule/issue-agent/data/state.db` を `workflow/automation/data/state.db` にコピーする。移動はしない。スキーマは変えていないので、`automation issue attempts show` で既存の試行記録がそのまま見える。ISSUE 番号がキーなので、対象リポジトリごとに DB を分ける。
+- `logs/`: 旧 `workflow/schedule/issue-agent/data/logs/` を `workflow/automation/data/logs/` にコピーする。`state.db` の `log_file` 列には旧ログの絶対パスが入っているため、旧ログは消さずに残す。新しいログは新しい `log_dir` に保存される。
+- 旧版へ戻す場合に備え、旧の `data/` は移行が終わるまで消さない。
+
+### 旧登録の確認と削除
+
+新しい同期は `com.fdshg693.automation.timer.*`（macOS）と `\Automation\`（Windows）だけを扱う。旧版の登録は自動では消えないので、次で残っていないことを確認する。残っていれば削除する。
+
+macOS（GUI ログイン中の対象ユーザーで実行）:
+
+```sh
+launchctl print "gui/$(id -u)" | rg 'com\.fdshg693\.ai-schedule\.'   # 出力がないこと
+ls "$HOME/Library/LaunchAgents" | rg 'com\.fdshg693\.ai-schedule\.'  # 出力がないこと
+```
+
+残っていた場合は、旧 README の復旧手順と同じく、ラベルを確かめてから解除し、plist を消す。旧ログ（`~/Library/Logs/ai-schedule/`）は消さない。
+
+```sh
+label='com.fdshg693.ai-schedule.<残っていたラベル>'
+launchctl bootout "gui/$(id -u)/$label"
+rm "$HOME/Library/LaunchAgents/$label.plist"
+```
+
+Windows（タスクの実行ユーザーで実行）:
+
+```powershell
+schtasks /Query /FO LIST | findstr /I "AI-Schedule"   # 出力がないこと（\AI-Schedule\ 配下が空）
+schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っていた場合だけ
+```
+
+### 再登録
+
+1. 見本から設定を作る。`cp config/timer.example.yaml config/timer.yaml` と `cp config/github-issue.example.yaml config/github-issue.yaml` を実行し、上の対応表で編集する。`github-issue-poll` を含め、その環境で管理する全ジョブを `timer.yaml` に入れる。
+2. 旧登録が残っていないことを確認する（上の手順）。
+3. 同期する。Windows は [Windows で登録する](#windows-で登録する)、macOS は [macOS で登録する](#macos-で登録する) の順に実行する。`sync --dry-run` で作成・更新・削除の対象を確認し、`sync`、`list` の順に進める。
+4. `github-issue-poll` の初回の発火で、既存の試行記録がある ISSUE がスキップされることを確認する（[macOS での確認手順](#macos-での確認手順)の 1）。
+
+### 戻し方
+
+旧版へ戻すのは、新版の運用で問題が出て、旧版に明示的に切り替える判断をしたときに限る。
+
+1. 新構成の全ジョブを `enabled: false` にして `automation timer sync` で登録解除する。起動済みの処理（`issue-to-pr` や子プロセス）が終わったことを確認する。
+2. `workflow/` を旧リビジョンに切り替える。旧リビジョンは `f9390fd^`（`schedule/ai-schedule` と `schedule/issue-agent` が旧の形で残っている最後のコミット）。
+3. 1 の時点で控えた旧の設定（`jobs.yaml`・`config.toml`・`.env`）を戻す。状態は控えではなく**最新の** `workflow/automation/data/state.db` を旧の `schedule/issue-agent/data/state.db` にコピーする。切替後に増えた試行記録を旧版でも使い、同じ ISSUE の二重処理を防ぐため。ログも同様に新しいものを戻す。
+4. 旧版で `uv run --locked ai-schedule sync <旧 jobs.yaml>` を実行し、`ai-schedule list` で旧ジョブが登録されたことを確認する。旧ジョブが起動することも確認する。
+
+## macOS での確認手順
+
+移行の後に、専用ユーザーか隔離環境で次を確認する。テスト用の ISSUE とテスト用リポジトリを使い、本番のリポジトリには触れない。実施したら、日付と各項目の結果をこの節の「状態」に書く。
+
+状態: 未実施（2026-11-30 の構成変更の時点では、macOS の実機で確認していない）。
+
+1. `automation issue poll` を設定の `repository` に対して手動で 1 周期実行し、既存の試行記録がある ISSUE がスキップされることを確認する（`automation issue attempts show` で試行済みを確かめる）。
+2. 引数を表示する route（見本の `tool:echo`）を付けたテスト ISSUE で、ログにリポジトリ・ISSUE 番号・ラベルが出ることを確認する。
+3. route を `tool:claude-code`（`python -m issue_to_pr`）に切り替え、テスト用リポジトリで PR の作成と ISSUE への返信まで通ることを確認する（[issue-to-pr の確認手順](../issue-to-pr/README.md#github-テスト用リポジトリで確認する)）。
+4. `automation timer sync --dry-run`・`sync`・`list` で登録し、LaunchAgent（`com.fdshg693.automation.timer.<hash>`）から `github-issue-poll` が発火することを確認する。発火時刻と `last exit code` を記録する。
+
+旧構成（ai-schedule）で未確認だった次の項目も、隔離環境で確認する。
+
+5. GUI ログアウト時に、稼働中のジョブの子孫プロセスが終わること。再ログイン後に登録が残り、次の発火で動くこと。
+6. スリープ中に予定された日次・週次の回が、復帰後にまとめて起動すること。
+7. タイムゾーンを切り替えた後も、ローカル時刻で発火すること。夏時間で欠落・重複する時刻を実測できたかを記録する（実測できなければ、できなかったことを記録する）。
+
+## Windows 実機の確認項目
+
+状態: 未確認（2026-11-30 の構成変更の時点では、Windows 実機で実行していない）。専用のテスト環境で、空白と日本語を含むパスに Python 環境・設定 YAML・作業ディレクトリを置いて確認する。`sync` は `\Automation\` 配下全体を対象にするため、稼働中の環境では全ジョブを含む YAML を使う。実施したら、日付・Windows のバージョン・各項目の結果をこの節の「状態」に書く。
+
+1. 旧 `script` ジョブの登録と起動を、切替の前の基準として確認する。そのうえで同じ名前の `command` に置き換えて再同期し、旧 `\AI-Schedule\` のタスクが残っていないことを確認する（[旧登録の確認と削除](#旧登録の確認と削除)）。
+2. テストジョブの子コマンドで受け取った引数（空白・日本語・二重引用符を含む値）をファイルに記録し、`{trigger: job_name}` と `{trigger: started_at}` が一つの値ずつ届くことを確認する。
+3. 子コマンドを終了コード 23 で終了させ、`automation timer run` の終了コードと `schtasks /Query /TN '\Automation\<name>' /V /FO LIST` の最終結果が 23 になることを確認する。登録タスクを手動で起動する場合は `schtasks /Run /TN '\Automation\<name>'` を使う。
+4. `timeout_seconds` より長く待ってファイルを作る子プロセス（孫を含む）を起動し、最終結果が 124 になること、子プロセスが終了してファイルが作られないことを確認する。
+5. `command` の引数を同期せずに編集して起動し、ログの値が変わることを確認する。周期を変えた場合は、同期後のトリガーを確認する。
+6. `enabled: false` にしたテストジョブと YAML から外したテストジョブを同期し、`\Automation\<name>` だけが削除され、`\Automation\` の外にある別のテストタスクが残ることを確認する。
+7. `github-issue-poll` を登録し、`\Automation\github-issue-poll` が設定どおりに `automation issue poll` を起動すること、試行記録が増えることをテスト用の設定で確認する。
+
+設定項目の詳細は [AGENTS.md](AGENTS.md) を参照。

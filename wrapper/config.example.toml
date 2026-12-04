@@ -1,0 +1,190 @@
+# cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
+# 秘密情報（API キー・トークン）はここに書かず .env へ（*_key / *_token / *_secret のキーは読み込み時にエラー）。
+# このままコピーすれば Claude を使う。Codex / Cursor / Copilot / Cline の例はコメントで併記している。
+
+# ---------------------------------------------------------------------------
+# モデルカタログ。ワークフロー・todo.json・CLI の --model はエイリアス（[models.<alias>] の名前）で指す。
+#   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot / cline
+#   id       : SDK に渡す実 ID
+#   note     : 用途の説明（todo_detail_runner の planner に見せる）
+#   role     : 省略可。planner に見せる区分（simple / daily / complex など）
+#   provider : 省略可。[providers.<name>] を指す。中身はそのエイリアスのコアが検証する
+# 同じコアの中で id が重複してはいけない。
+# ---------------------------------------------------------------------------
+[models]
+default = "haiku" # 既定のエイリアス。コンポーネントの model もタスクの model も無いときに使う
+
+[models.haiku]
+core = "claude"
+id = "haiku"
+note = "軽い作業"
+role = "simple"
+[models.sonnet]
+core = "claude"
+id = "sonnet"
+note = "通常の作業"
+role = "daily"
+[models.opus]
+core = "claude"
+id = "opus"
+note = "複雑な作業"
+role = "complex"
+[models.fable]
+core = "claude"
+id = "fable"
+note = "複雑な作業"
+[models."sonnet[1m]"]
+core = "claude"
+id = "sonnet[1m]"
+note = "長いコンテキスト"
+[models."opus[1m]"]
+core = "claude"
+id = "opus[1m]"
+note = "長いコンテキスト"
+
+# Codex を使う例（`uv sync --package workflow-wrapper --extra codex` と `codex login` が必要）。
+# 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
+# codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
+# [models.luna]
+# core = "codex"
+# id = "gpt-5.6-luna"
+# note = "通常の作業（Codex）"
+# role = "daily"
+
+# Cursor / Copilot は SDK スタブで確認済み。実 API は未確認。
+# モデル例のコメントを外したら、使うコアの limits.<core> もコメントを外す。
+# allowed_models を省略したワークフローでは、全コンポーネントにそのコアの上限が必要。
+# [models.cursor-grok]
+# core = "cursor"
+# id = "cursor-grok-4.5-medium"
+# note = "通常の作業（Cursor）"
+
+# Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
+# 単体テストのみで、実 API は未確認。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
+# [models.cline-pass]
+# core = "cline"
+# id = "cline-pass/minimax-m3" # cline-pass のモデル ID は接頭辞付き
+# note = "通常の作業（Cline）"
+# provider = "cline-pass"
+
+# [models.copilot-byok]
+# core = "copilot"
+# id = "gpt-4.1"
+# note = "通常の作業（Copilot BYOK）"
+# provider = "copilot-openai"
+
+# ---------------------------------------------------------------------------
+# コア固有の設定。キーは各コアが検証する（未知のキーはエラー）。テーブルを省略すると空として扱う。
+# ---------------------------------------------------------------------------
+[cores.claude]
+# claude: キーは無い（setting_sources は再現性のため常に [] で、ユーザー・プロジェクトの設定やフックを読まない）
+# [cores.codex]
+# codex: キーは無い。~/.codex/config.toml のフック・アプリ・プラグイン・画像生成・Web 検索などは常に切る（再現性のため）。
+#        モデルの既定・承認・サンドボックスもコアが決める（承認は deny_all、書き込みは作業ディレクトリだけ）
+# [cores.cursor]
+# cursor: キーは無い。認証には CURSOR_API_KEY を使う。
+# copilot: use_logged_in_user を省略すると、トークン未設定の GitHub Copilot では true、BYOK では false。
+# [cores.copilot]
+# use_logged_in_user = false # Copilot CLI のログインを使う場合は true
+# cline: node（ブリッジを起動する Node のコマンドかパス。既定 "node"）
+# [cores.cline]
+# node = "node"
+
+# ---------------------------------------------------------------------------
+# プロバイダ。provider = "<name>" で参照しているエイリアスのコアが検証する。参照されていないプロバイダはエラー。
+# キー本体ではなく、読む環境変数名（api_key_env など）を書く。
+# ---------------------------------------------------------------------------
+# claude のプロバイダのキー: api_key_env（既定 ANTHROPIC_API_KEY）/ base_url（ANTHROPIC_BASE_URL に渡す）
+# provider を省略したエイリアスは、環境変数（.env を含む）の ANTHROPIC_API_KEY をそのまま使う。
+# [providers.example]
+# api_key_env = "EXAMPLE_API_KEY"
+# cursor のエイリアスは provider を持てない。
+# copilot の BYOK 例。GitHub Copilot を直接使うモデルでは provider を省略する。
+# type = "azure" の場合は base_url にリソースのホスト（パスなし）を指定する。
+# azure_api_version も指定できる（例: "2024-10-21"）。
+# cline のプロバイダのキー: provider_id（SDK の providerId。cline-pass / openai-compatible / anthropic / openrouter など）/
+#   api_key_env（API キーを読む環境変数名。必須）/ base_url（省略時はプロバイダの既定）
+# [providers.cline-pass]
+# provider_id = "cline-pass"
+# api_key_env = "CLINE_API_KEY"
+# [providers.copilot-openai]
+# type = "openai" # openai / azure / anthropic
+# base_url = "https://api.openai.com/v1"
+# wire_api = "completions" # completions / responses。anthropic では省略
+# api_key_env = "COPILOT_BYOK_API_KEY" # キー不要のエンドポイントでは省略可
+
+# ---------------------------------------------------------------------------
+# ワークフロー。components.<c> は、そのワークフローの中で 1 回のエージェント呼び出しを担う部品。
+#   allowed_models : 省略可。planner に見せる候補で、todo.json のタスクの model もこの中に限る。省略時はカタログ全体
+#   components.<c>.model : 省略可。省略時は models.default
+#   components.<c>.limits.timeout_seconds : 1 回の実行の秒数上限（全コア共通）
+#   components.<c>.limits.<core> : コアごとの上限。キーと単位は各コアが決める
+#       claude: max_turns（ターン数）/ max_budget_usd（USD）
+#       codex : max_items（完了した item 数）/ max_total_tokens（トークン累計）
+#               item はメッセージ・コマンド実行・パッチ・推論の 1 つずつで増えるので、Claude の max_turns の
+#               4〜8 倍が目安（例: max_turns = 15 なら max_items = 60〜120）。どちらも通知単位の判定なので少し超えうる
+#       cursor : max_turns（usage 通知数）/ max_total_tokens（run のトークン累計）
+#       copilot: max_turns（ターン開始数）/ max_total_tokens（usage 通知のトークン累計）
+#       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
+#                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
+#                費用だけでは止まらない。トークンの上限は usage 通知ごとの判定なので少し超えうる
+#     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
+#   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）
+#       claude: effort（low / medium / high / xhigh / max）
+#       codex : effort（none / minimal / low / medium / high / xhigh / max / ultra）
+#       cursor: variant（SDK へ渡す名前と文字列値の表。利用できる値はモデルによる）
+# モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default
+# ---------------------------------------------------------------------------
+
+# 一回限りのクエリを送る動作確認。agent は読み取り専用で 1 回呼ぶ。
+[workflows.minimal_agent.components.agent]
+limits.timeout_seconds = 1800
+limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
+# limits.cursor = { max_turns = 1, max_total_tokens = 200000 }
+# options.cursor.variant = { effort = "medium" }
+# limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
+
+# todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
+# worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。
+[workflows.todo_runner]
+max_iterations = 20
+max_stagnant = 3
+[workflows.todo_runner.components.worker]
+limits.timeout_seconds = 1800
+limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
+# limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
+# limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+
+# タスクごとに detail と model を持つ反復ランナー。todo.json はアプリだけが書く。
+#   plan    : todo.json が無いときの初回のタスク分割
+#   execute : detail が false / "auto" のタスクの実行
+#   split   : detail が true のタスクの分割（強いモデルに任せる、などの差し替えに使う）
+# タスクの model（allowed_models の中）があれば、どのコンポーネントでもそれが最優先。
+[workflows.todo_detail_runner]
+max_iterations = 20
+max_stagnant = 3
+# allowed_models = ["haiku", "sonnet", "luna"]
+[workflows.todo_detail_runner.components.plan]
+limits.timeout_seconds = 1800
+limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
+# limits.codex = { max_items = 60, max_total_tokens = 200000 }
+# limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
+# limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+[workflows.todo_detail_runner.components.execute]
+# Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする
+# model = "luna"
+# limits.codex = { max_items = 120, max_total_tokens = 400000 }
+limits.timeout_seconds = 1800
+limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
+# limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
+# limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
+[workflows.todo_detail_runner.components.split]
+limits.timeout_seconds = 1800
+limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
+# limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
+# limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
+# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }

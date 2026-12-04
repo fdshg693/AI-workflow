@@ -1,0 +1,306 @@
+"""cores/claude の単体テスト。SDK の query() はスタブに差し替え、実 API は呼ばない。
+
+claude-agent-sdk（extra `claude`）が無い環境ではスキップする。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+sdk = pytest.importorskip("claude_agent_sdk")
+
+from common.config import WORKFLOW_SPECS, load_config  # noqa: E402
+from common.interface import AgentRequest  # noqa: E402
+from common.registry import Registry  # noqa: E402
+from common.run import run_agent  # noqa: E402
+from common.validate import Checker  # noqa: E402
+from cores.claude import CORE  # noqa: E402
+from cores.claude.core import (  # noqa: E402
+    ClaudeLimits,
+    ClaudeOptions,
+    ClaudeProvider,
+    deny_rules,
+    make_protect_hook,
+    normalize_usage,
+    protected_hit,
+    status_of,
+)
+
+CONFIG = """
+[models]
+default = "haiku"
+[models.haiku]
+core = "claude"
+id = "haiku"
+note = "軽い作業"
+[cores.claude]
+[workflows.minimal_agent.components.agent]
+limits.timeout_seconds = 5
+limits.claude = { max_turns = 3, max_budget_usd = 0.5 }
+"""
+
+
+def result_message(**kw):
+    base = dict(
+        subtype="success",
+        duration_ms=10,
+        duration_api_ms=8,
+        is_error=False,
+        num_turns=2,
+        session_id="sess",
+        total_cost_usd=0.01,
+        usage={
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 3,
+            "service_tier": "x",
+        },
+        result="done",
+        model_usage={"claude-haiku-4-5": {}},
+        terminal_reason="completed",
+        stop_reason="end_turn",
+    )
+    base.update(kw)
+    return sdk.ResultMessage(**base)
+
+
+def stub_query(messages, captured: dict | None = None):
+    async def query(*, prompt, options=None, transport=None):
+        if captured is not None:
+            captured.update(prompt=prompt, options=options)
+        for m in messages:
+            yield m
+
+    return query
+
+
+def load_minimal(path: Path):
+    return load_config(path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]})
+
+
+def request(tmp_path: Path, **kw) -> AgentRequest:
+    base = dict(
+        prompt="p",
+        system_prompt="sys",
+        workdir=tmp_path,
+        access="workspace-write",
+        alias="haiku",
+        model_id="haiku",
+        limits=ClaudeLimits(3, 0.5),
+    )
+    base.update(kw)
+    return AgentRequest(**base)
+
+
+# --- 設定の検証 ---
+
+
+def test_parse_limits_and_unknown_keys(tmp_path):
+    c = Checker(tmp_path / "config.toml")
+    assert CORE.parse_limits({"max_turns": 2, "max_budget_usd": 1}, c, "l") == ClaudeLimits(2, 1.0)
+    with pytest.raises(ValueError, match="l.max_items: 未知のキー"):
+        CORE.parse_limits({"max_turns": 2, "max_budget_usd": 1, "max_items": 3}, c, "l")
+    with pytest.raises(ValueError, match="l.max_budget_usd"):
+        CORE.parse_limits({"max_turns": 2}, c, "l")
+    with pytest.raises(ValueError, match="cores.claude.foo: 未知のキー"):
+        CORE.parse_config({"foo": 1}, c, "cores.claude")
+    assert CORE.parse_options({"effort": "high"}, c, "o") == ClaudeOptions("high")
+    with pytest.raises(ValueError, match="o.effort"):
+        CORE.parse_options({"effort": "huge"}, c, "o")
+    assert CORE.parse_provider({}, c, "p") == ClaudeProvider()
+
+
+def test_registered_in_default_registry(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(CONFIG, encoding="utf-8")
+    config = load_minimal(path)
+    resolved = config.resolve_component("minimal_agent", "agent")
+    assert resolved.core is CORE
+    assert resolved.limits == ClaudeLimits(3, 0.5)
+    assert resolved.with_limit("claude", "max_turns", 9).limits == ClaudeLimits(9, 0.5)
+
+
+# --- 保護ファイル ---
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"file_path": "todo.json"},
+        {"file_path": "./sub/../todo.json"},
+        {"file_path": "TODO.JSON"},
+        {"path": "C:\\x\\todo.json"},
+        {"pattern": "**/todo.json"},
+        {"pattern": "todo.*"},
+        {"pattern": "x", "glob": "*.json"},
+        {"pattern": "tasks", "glob": "todo.json"},
+    ],
+)
+def test_protected_hit(tmp_path, tool_input):
+    protected = ((tmp_path / "todo.json").resolve(),)
+    assert protected_hit(tool_input, tmp_path, protected) == protected[0]
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"file_path": "RESULT.json"},
+        {"path": "."},
+        {"pattern": "*.md"},
+        {"pattern": "todo", "glob": "*.md"},
+    ],
+)
+def test_protected_miss(tmp_path, tool_input):
+    protected = ((tmp_path / "todo.json").resolve(),)
+    assert protected_hit(tool_input, tmp_path, protected) is None
+
+
+def test_hook_output(tmp_path):
+    hook = make_protect_hook(tmp_path, ((tmp_path / "todo.json").resolve(),))
+    denied = asyncio.run(
+        hook({"tool_name": "Read", "tool_input": {"file_path": "todo.json"}}, None, {})
+    )
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert asyncio.run(hook({"tool_input": {"file_path": "a.md"}}, None, {})) == {}
+
+
+def test_deny_rules(tmp_path):
+    inside, outside = tmp_path / "todo.json", Path("/elsewhere/x.json")
+    assert deny_rules(tmp_path, (inside, outside)) == [
+        "Read(./todo.json)",
+        "Edit(./todo.json)",
+        "Read(//elsewhere/x.json)",
+        "Edit(//elsewhere/x.json)",
+    ]
+
+
+# --- オプションの組み立て ---
+
+
+def test_build_options(tmp_path, monkeypatch):
+    ro = CORE.build_options(request(tmp_path, access="read-only"), sdk)
+    assert ro.tools == ["Read", "Glob", "Grep"] and "Bash" not in ro.allowed_tools
+    assert ro.setting_sources == [] and ro.hooks is None and ro.disallowed_tools == []
+    assert (ro.max_turns, ro.max_budget_usd, ro.cwd) == (3, 0.5, str(tmp_path))
+
+    rw = CORE.build_options(
+        request(tmp_path, protected_paths=(tmp_path / "todo.json",), options=ClaudeOptions("low")),
+        sdk,
+    )
+    assert rw.tools == ["Read", "Write", "Edit", "Glob", "Grep"]
+    assert rw.permission_mode == "acceptEdits" and rw.effort == "low"
+    assert "PreToolUse" in rw.hooks and "Read(./todo.json)" in rw.disallowed_tools
+
+    monkeypatch.setenv("MY_KEY", "k")
+    p = CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY", "https://x")), sdk)
+    assert p.env == {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://x"}
+    monkeypatch.delenv("MY_KEY")
+    with pytest.raises(RuntimeError, match="MY_KEY"):
+        CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY")), sdk)
+
+
+# --- 結果の変換 ---
+
+
+def test_status_and_usage():
+    assert status_of("success", False) == "success"
+    assert status_of("success", True) == "failed"
+    assert status_of("error_max_turns", True) == "limit_exceeded"
+    assert status_of("error_max_budget_usd", True) == "limit_exceeded"
+    assert status_of("error_during_execution", True) == "failed"
+    assert normalize_usage({"input_tokens": 1, "output_tokens": 2, "service_tier": "s"}) == {
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "total_tokens": 3,
+    }
+    assert normalize_usage(None) == {}
+
+
+def test_run_converts_messages(tmp_path, monkeypatch):
+    messages = [
+        sdk.SystemMessage("init", {"model": "claude-haiku-4-5", "session_id": "sess"}),
+        sdk.AssistantMessage(
+            content=[sdk.TextBlock("hello"), sdk.ToolUseBlock("t1", "Read", {"file_path": "a"})],
+            model="claude-haiku-4-5-20251001",
+        ),
+        result_message(),
+    ]
+    captured: dict = {}
+    monkeypatch.setattr(sdk, "query", stub_query(messages, captured))
+    events = []
+    result = asyncio.run(CORE.run(request(tmp_path, on_event=events.append)))
+    assert captured["prompt"] == "p" and captured["options"].system_prompt == "sys"
+    assert [(e.kind, e.text) for e in events][:2] == [("text", "hello"), ("tool", "Read")]
+    assert events[-1].kind == "result"
+    assert result.status == "success" and result.terminal_reason == "completed"
+    assert result.model == "claude-haiku-4-5-20251001" and result.session_id == "sess"
+    assert result.usage["total_tokens"] == 18 and result.cost_usd == 0.01 and result.text == "done"
+    assert result.extra["canonicalModel"] == ["claude-haiku-4-5"]
+    assert result.extra["init_model"] == "claude-haiku-4-5"
+
+
+def test_run_limit_and_no_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "query",
+        stub_query(
+            [result_message(subtype="error_max_turns", is_error=True, terminal_reason=None)]
+        ),
+    )
+    r = asyncio.run(CORE.run(request(tmp_path)))
+    assert (r.status, r.terminal_reason) == ("limit_exceeded", "error_max_turns")
+
+    monkeypatch.setattr(sdk, "query", stub_query([sdk.SystemMessage("init", {"model": "m"})]))
+    r = asyncio.run(CORE.run(request(tmp_path)))
+    assert (r.status, r.terminal_reason, r.model) == ("failed", "no_result", "m")
+
+
+def test_run_agent_logs_claude_fields(tmp_path, monkeypatch):
+    """共通層を通したとき、旧 claude-wrapper のログ項目（init_model / canonicalModel / terminal_reason）が残る。"""
+    path = tmp_path / "config.toml"
+    path.write_text(CONFIG, encoding="utf-8")
+    resolved = load_minimal(path).resolve_component("minimal_agent", "agent")
+    monkeypatch.setattr(
+        sdk, "query", stub_query([sdk.SystemMessage("init", {"model": "m"}), result_message()])
+    )
+    log = tmp_path / "agent.jsonl"
+    asyncio.run(
+        run_agent(
+            resolved,
+            prompt="p",
+            system_prompt=None,
+            workdir=tmp_path,
+            access="read-only",
+            on_event=None,
+            log_file=log,
+        )
+    )
+    row = json.loads(log.read_text().splitlines()[0])
+    assert row["core"] == "claude" and row["outcome"] == "success"
+    assert row["terminal_reason"] == "completed" and row["usage"]["total_tokens"] == 18
+    assert row["extra"]["init_model"] == "m" and row["extra"]["canonicalModel"] == [
+        "claude-haiku-4-5"
+    ]
+
+
+def test_missing_sdk_message(tmp_path, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *a, **k):
+        if name == "claude_agent_sdk":
+            raise ImportError("nope")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    with pytest.raises(RuntimeError, match="--extra claude"):
+        asyncio.run(CORE.run(request(tmp_path)))
+
+
+def test_registry_lazy(tmp_path):
+    assert Registry().get("claude") is CORE

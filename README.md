@@ -1,8 +1,12 @@
 # workflow/
 
-単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、サンドボックス、スケジュール実行などを置く。
+単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
 `tools/` の配布 CLI と違い、ここに置くものは `registry/repo-tools.yaml`・`ai-tools.yaml` に登録せず、付属スキル（`_plugin`）も持たない。
+
+## 規約
+
+- [コーディング規約](docs/coding-conventions.md) — モデル・プロバイダは各ワークフローの `config.toml` で一元管理し、Git には `config.example.toml` だけを置く。ほか、上限値・権限・プロンプト・ログ・テストの書き方
 
 ## 中身
 
@@ -10,17 +14,29 @@
 
 ### AI コーディングツールの CLI ラッパー
 
-- [claude-wrapper](claude-wrapper/AGENTS.md) — Claude Agent SDK のラッパーと、TODO 駆動の反復ランナー
-- [cline-wrapper](cline-wrapper/AGENTS.md)
-- [codex-wrapper](codex-wrapper/AGENTS.md)
-- [copilot-wrapper](copilot-wrapper/AGENTS.md)
-- [cursor-wrapper](cursor-wrapper/AGENTS.md)
+- [wrapper](wrapper/AGENTS.md) — Claude / Codex / Cursor / Copilot / Cline を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `wrapper-dogfood`、`wrapper/dogfood/`）付き
 
-### エージェントの自動実行
+### トリガーとアクション
 
-- [sandbox](sandbox/README.md) — GitHub ISSUE のラベルを検知し、Docker の使い捨てコンテナでエージェントを動かす
-- [schedule/ai-schedule](schedule/ai-schedule/README.md) — Windows タスクスケジューラにジョブを登録する
-- [schedule/issue-agent](schedule/issue-agent/README.md) — `ai-schedule` から定期実行し、git worktree 上でエージェントに ISSUE を処理させる
+`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラと macOS の LaunchAgent は `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
+
+```mermaid
+flowchart LR
+    OS["Windows タスク / macOS LaunchAgent"] -->|"automation timer run"| Timer["timer トリガー"]
+    Timer --> Runner["runner（共通の実行）"]
+    Runner --> Any["任意のコマンド"]
+    Runner -->|"automation issue poll"| Issue["github_issue トリガー"]
+    Issue --> Runner2["runner（共通の実行）"]
+    Runner2 -->|"python -m issue_to_pr"| PR["issue-to-pr アクション"]
+    Runner2 --> Any2["任意のコマンド"]
+    PR --> Docker["claude-docker"]
+```
+
+- [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent への同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows の確認項目を含む
+- [issue-to-pr](issue-to-pr/README.md) — 認可済みの ISSUE 1 件を PR にする Docker worker。ISSUE の監視は持たず、automation の route から起動される
+- [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
+
+定期実行や ISSUE 処理の設定は、各パッケージのフォルダに置く（`config.toml`・`.env`・`config/*.yaml` は gitignore 済み。Git には `*.example.*` だけを置く）。新しいフォルダを足したら、そのフォルダに `AGENTS.md` と `CLAUDE.md` を置き、この一覧に追記する。
 
 ### ブラウザテストの生成
 

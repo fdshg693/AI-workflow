@@ -1,0 +1,250 @@
+# wrapper/ — AI エージェント非依存のワークフロー基盤
+
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot / Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+
+各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
+
+## 構成と依存の向き
+
+```
+workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
+```
+
+- [`common/`](common/AGENTS.md) — SDK に依存しない共通層。workflows と cores から import される。common は両者を import しない（コアは `common/registry.py` の登録表から名前で引き、遅延 import する）
+  - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（全コアが継承する ABC。契約は docstring）
+  - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES`
+  - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`（モデル・上限の確定）、`allowed_catalog()`（planner への提示とタスクの `model` の検証）
+  - `run.py` — `run_agent()`。コアの 1 回実行を、システムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。ワークフローはコアの `run()` を直接呼ばずにこれを使う
+  - `protect.py` / `run_log.py` / `validate.py` / `paths.py` — 保護ファイル、`logs/agent.jsonl`、検証の小道具、パス
+  - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定
+  - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
+  - `run_record.py` — 反復ワークフローの実行記録（`run_id`・`logs/runs/<run_id>/`）。[実行記録](#実行記録)
+  - `git_step.py` — `--commit` の反復ごとのコミット（起動時の検査・トレーラ付きメッセージ・`git commit --no-verify`）。[反復ごとのコミット](#反復ごとのコミット--commit)
+  - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
+  - `handoff.py` — `NEXT.md` の読み取りと消去
+  - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--verify-timeout`）
+- [`runs.py`](runs.py) — 実行記録を引く CLI（`list` / `show`）。[実行記録](#実行記録)
+- [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
+- [`cores/<name>/`](cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
+- [`workflows/<workflow>/`](workflows/AGENTS.md) — ワークフロー本体。エントリスクリプトは同じフォルダの `_paths.py` で `wrapper/` を `sys.path` に入れてから `common` を import する（パッケージとしてはインストールしない。アンブレラの共有 venv で `common` という名前が衝突するため）。各フォルダの `conftest.py` は、pytest（`--import-mode=importlib`）でも同じフォルダのモジュールを import できるようにする
+  - [minimal_agent](workflows/minimal_agent/AGENTS.md) — 1 回だけ問い合わせる動作確認。コンポーネント `agent`
+  - [todo_runner](workflows/todo_runner/AGENTS.md) — todo.json / NEXT.md 駆動の反復。コンポーネント `worker`
+  - [todo_detail_runner](workflows/todo_detail_runner/AGENTS.md) — detail・タスクごとの model 付きの反復。コンポーネント `plan` / `execute` / `split`
+
+## ワークフローの書き方
+
+- コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
+- 反復するワークフローは `common.loop.run_loop()` を使う。各回の準備と結果の処理をワークフロー側で定義し、`run_loop()` に渡す
+- 反復するワークフローは `common.run_record.RunRecorder` を作って `run_loop(recorder=)` に渡す（[実行記録](#実行記録)）
+- プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す
+- アプリ専用のファイルは `protected_paths` で渡し、戻り値の `violations` で違反を判定する
+- テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う
+- 共通の振る舞いを追加したら、[`workflows/test_contract.py`](workflows/test_contract.py) にテストケースを足し、その振る舞いを共有する全ワークフローで `run()` を通して検証する
+
+| 機能                                                                        | 置き場所                                                                     |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| エージェントの 1 回の呼び出しに共通する処理（保護、タイムアウト、ログなど） | [`common/run.py`](common/run.py)                                             |
+| 反復の進行、上限、停滞、異常終了の処理                                      | [`common/loop.py`](common/loop.py)                                           |
+| 実行記録（`run_id`・実行ディレクトリ・反復ごとの state の写し）             | [`common/run_record.py`](common/run_record.py)                               |
+| 反復ごとのコミット（`--commit`）                                            | [`common/git_step.py`](common/git_step.py)                                   |
+| 反復ごとの検証（`--verify`）                                                | [`common/verify.py`](common/verify.py)                                       |
+| `todo.json` の読み込み・完了判定、`NEXT.md` の読み取り・消去                | [`common/todo.py`](common/todo.py)、[`common/handoff.py`](common/handoff.py) |
+| プロンプト、TODO の更新方針、detail・split・`RESULT.json` などの固有処理    | `workflows/<workflow>/`                                                      |
+
+複数のワークフローで同じ振る舞いを共有するときは `common/` に実装し、各ワークフローから使う。
+
+## 実行記録
+
+反復するワークフロー（`todo_runner` / `todo_detail_runner`）は、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`logs/agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` と、この機能より前の行では `run_id` は null か欠けている）。
+
+実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `wrapper/logs/runs/`。gitignore 済み）。
+
+全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に最後のタスクを終えても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、todo_detail_runner の `prepare` が中断を返したときだけ。
+
+| ファイル                                       | 中身                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta.json`                                    | 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）・上限・使ったコンポーネントのエイリアスとコア・開始/終了時刻・`exit_code`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・`error`・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null） |
+| `events.jsonl`                                 | エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `iterations/NN/before/`                        | `prepare` の前の state ファイル（todo_runner は `NEXT.md` が `prepare` で消えるので、その前の中身が残る）                                                                                                                                                                                                                                                                                                                                                                       |
+| `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                                              |
+| `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations）                                                                                                                                                                                                                                                                                                                                    |
+| `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                             |
+| `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                          |
+| `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                   |
+
+欠けたファイルがありうる: `prepare` が 0/1 を返した回は `before/` と `stop.json` だけ、コアが例外を投げた回は `result.json` と `agent/` / `after/` が無い。古い実行ディレクトリの掃除は無い（`logs/` ごと消せばよい）。
+
+### 反復ごとのコミット（`--commit`）
+
+`todo_runner` / `todo_detail_runner` に `--commit` を付けると、各反復の後（`after_run` と state の写しの後、異常終了の判定の前）で workdir 配下の差分を `git commit --no-verify` する。ドッグフーディング用で、既定では無効。
+
+- 起動できるのは、workdir が Git のワークツリーで、ブランチが `dogfood/` で始まり、state ファイル（`todo.json` / `NEXT.md` / `RESULT.json`）以外に未コミットの変更が無く、リポジトリ全体でステージ済みの変更も無いときだけ。満たさなければ実行ディレクトリを作らずに exit 1
+- ステージは `git add -A -- . ':(exclude)<state ファイル>'`（cwd = workdir）。workdir の外と state ファイルはコミットしない（state の推移は実行ディレクトリの写しで追う）
+- 異常終了・違反の回もコミットしてから中断する。キャンセル（Ctrl+C）の回はコミットしない。コミットに失敗したら `stop_reason = commit_failed` で中断
+- 件名は `dogfood(<workflow>): iter <N> <新しく done になったタスク名、無ければ outcome>`。本文のトレーラは `Run-Id:` / `Iteration:` / `Component:` / `Model:` / `Outcome:`（`success` / `failed` などの status、違反があれば `violation`）/ `Verify:`（`--verify` のときだけ。`pass (<コマンド数>)` か `fail (<何番目>/<実行数>: <終了コード N・タイムアウトなど>)`）
+- 作成者は Git の設定のまま。`Co-Authored-By` は付けない（取り込むときに `committing` スキルで正規のコミットを作る）
+- 実行からコミットへは `git log --all --grep "Run-Id: <run_id>"`、反復からは `iterations/NN/commit.json`
+
+### 反復ごとの検証（`--verify`）
+
+`todo_runner` / `todo_detail_runner` に `--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後（`after_run` と state の写しの後、コミットの前）でアプリがコマンドを workdir を cwd にして順に実行する。ドッグフーディング用で、既定では無効。
+
+- コマンドは `shlex.split` で分け、シェルを通さない。環境変数は `env KEY=VALUE cmd` の形で渡す。引用符の閉じ忘れなどは起動時に引数エラー
+- 最初に失敗したコマンドで止める。コマンドごとの上限は `--verify-timeout`（秒、既定 600）。超えたらプロセスグループごと止めて失敗にする
+- 検証コマンドがファイルを書き換えてもよい（`ruff format` など）。書き換えは直後のコミットに入る
+- 失敗したら、出力の末尾を次の反復のプロンプトの末尾に「前回の検証結果（失敗）」として足す（`iterations/NN/prompt.md` にも残る）。直前の反復の失敗だけで、持ち越さない
+- システムプロンプトの末尾に、検証コマンドの一覧と「アプリが各反復の後に実行し、失敗を次の反復に渡す。テストの実行・確認だけのタスクは作らない」を足す（`common/verify.py` の `verify_guidance`。`--verify` が無ければ足さない）。成功は伝えない
+- 失敗しても実行は止めず、前進判定にも使わない。異常終了の回も検証して記録する
+- エージェントにはシェルを見せないままだが、検証コマンド（pytest など）はエージェントが書き換えたコード（`conftest.py` を含む）をユーザーの権限で実行する。使い捨ての worktree・自分のリポジトリ・安いモデルの範囲で使う。コマンドと出力はプロンプトに入るので、秘密情報を含む・出すコマンドは渡さない
+- リポジトリの外の worktree では、アンブレラの設定を明示する（`-c <アンブレラ>/pyproject.toml --rootdir <worktree>`、`ruff --config <アンブレラ>/pyproject.toml`）。editable で入っているパッケージ（`automation` / `issue_to_pr` など）は `env PYTHONPATH=<worktree>/<pkg>` を付けないとメインのチェックアウトのコードを import する
+
+### 記録の読み方（`runs.py`）
+
+`agent.jsonl` や実行ディレクトリを直接 grep せず、`runs.py` で読む。`wrapper/` から:
+
+```sh
+uv run python runs.py list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
+uv run python runs.py show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
+uv run python runs.py show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
+```
+
+- どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の wrapper のログなど）を読める
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex・cline などネイティブの記録が無いコアは `--iteration N --events` を見る
+- `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
+- 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
+- 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
+- `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
+- 表の OUTCOME が `stop: <reason>` の回は `prepare` がエージェントを呼ばずに止めた回（`stop.json`）。`none` の回は `result.json` も `stop.json` も無い回（コアが例外を投げた、またはこの機能より前の記録で `prepare` が止めた回）
+
+## ドッグフーディング
+
+`todo_runner` にこのリポジトリのコード（wrapper 自身を含む）を直させ、ワークフローの改善点を集める。手順はスキル [`wrapper-dogfood`](../.claude/skills/wrapper-dogfood/SKILL.md)（`scripts/dogfood.py` が使い捨ての worktree `dogfood/<slug>` を作り、メインのチェックアウトの `todo_runner` を `--commit --verify` で起動する）。改善ネタと findings は [`dogfood/`](dogfood/README.md)。
+
+## コアを足す手順
+
+1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
+2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の `SDK_MODULES` に足す。契約テストが新しいコアにもかかる
+3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
+   - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新する
+
+## コア一覧
+
+| コア                             | extra     | 状態                                                                                   |
+| -------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| [claude](cores/claude/core.py)   | `claude`  | 実 API で確認済み（2026-11-25。3 ワークフローと todo.json の拒否）                     |
+| [codex](cores/codex/core.py)     | `codex`   | 実 API で確認済み（2026-11-25。3 ワークフロー・Claude との混在・todo.json の事後検査） |
+| [cursor](cores/cursor/core.py)   | `cursor`  | SDK スタブで確認済み。実 API は未確認                                                  |
+| [copilot](cores/copilot/core.py) | `copilot` | SDK スタブで確認済み。実 API は未確認                                                  |
+| [cline](cores/cline/core.py)     | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）     |
+
+### cores/claude
+
+- `access` ごとに `tools=` でモデルに見せるツールを列挙する（read-only: Read/Glob/Grep、workspace-write: ＋Write/Edit）。Bash は見せない。`permission_mode = acceptEdits`、`setting_sources = []`（設定では変えない）
+- `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
+- `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`
+- ログの `extra` に旧版の `init_model` / `canonicalModel` / `subtype` / `is_error` と、`stop_reason` / `sdk_duration_ms` / `permission_denials` を残す。`usage` はトークン数と `total_tokens`
+- 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は `common/cli.py` が読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
+
+### cores/codex
+
+- `thread_start(cwd=workdir, sandbox=read_only|workspace_write, approval_mode=deny_all, developer_instructions=system_prompt, ephemeral=True, config=...)`。`config` で `/tmp`・`$TMPDIR` への書き込みとネットワークを外し、ユーザーの `~/.codex/config.toml` から入るフック・アプリ（MCP コネクタ）・プラグイン・画像生成・goal・ブラウザ・Web 検索を切る（Claude の `setting_sources = []` に当たる）。`multi_agent_v1__*`（サブエージェント）は切れずに残るが、同じサンドボックスの中で動く
+- `approval_mode = deny_all` は必須。既定の `auto_review` はサンドボックス外への昇格（`/tmp` への書き込みなど）を自動で承認してしまう
+- シェルは外せない（`can_disable_shell = false`）。`features.shell_tool = false` で `exec_command` は消えるが、読み取りツールが無くなりファイルを読めなくなる。`tool_guidance` で「読み取り専用のコマンドに限り可、作成・編集は apply_patch」と補う。書き込みはサンドボックスで作業ディレクトリに限られる
+- 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
+- `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
+- タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
+- `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
+- 認証は `codex login` のログイン状態だけ。`provider` を付けたエイリアスは起動時にエラー
+
+実 API での確認（課金あり）:
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py
+uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り haiku1.txt〜haiku3.txt に書く" --workdir <dir>
+```
+
+### cores/cursor
+
+- `CURSOR_API_KEY` で認証する。モデルの variant はコンポーネントの `options.cursor.variant` で渡す。
+- 読み取り専用では read / grep / glob / ls を許可する。書き込み可の場合は edit を加える。shell と task は除外する。
+- SDK には edit のパスを制限する引数がない。作業ディレクトリを cwd に渡し、作業範囲はプロンプトで指示する。保護ファイルは共通層が事後検査し、変更があれば元に戻す（`protection = post-check`）。
+- usage 通知数がターン上限を超えた時点、または累計トークンが上限に達した時点で実行をキャンセルする。usage 通知はターン後に届くため、ターン上限を 1 つ超えることがある。
+- 終了後に SDK から請求額を取得できた場合は、セントから換算した USD をログに記録する。
+
+### cores/copilot
+
+- GitHub Copilot の認証は `COPILOT_GITHUB_TOKEN` → `GH_TOKEN` → `GITHUB_TOKEN` → Copilot CLI のログインの順に選ぶ。ログインの可否は `use_logged_in_user` で設定する。BYOK はエイリアスの `provider` と、そのプロバイダの `api_key_env` で指定する。
+- シェルを除外し、保護パスへのアクセスを PreToolUse フックで拒否する（`protection = pre-deny`）。権限コールバックは作業ディレクトリ内への書き込みのみ許可し、読み取り専用の場合は書き込みを拒否する。
+- ターン開始の通知数と usage 通知の累計トークンを監視し、セッションの中断 API で上限を適用する。
+
+### cores/cline
+
+- SDK（`@cline/agents@0.2.0`）が Node 専用なので、`run()` のたびに Node のブリッジ（`cores/cline/bridge/bridge.mjs`）を子プロセスとして起動し、stdin/stdout の JSON Lines で 1 回分の要求を送る。プロトコルは [cores/cline/AGENTS.md](cores/cline/AGENTS.md)。Node は `[cores.cline] node`（既定 `node`、22 以上）
+- システムプロンプトの指定がない場合、簡単な質問には直接答えるよう指示する。読み取り専用の `minimal_agent` には書き込みツールを渡さない
+- ツールはブリッジ内の自前ツールだけを `Agent` に渡す（read-only: `read_file` / `list_files` / `grep_search`、workspace-write: ＋`write_file` / `replace_in_file`）。シェルは無い。`toolPolicies` は渡さない（全ツール有効・自動承認で、承認待ちで止まらない）
+- 作業ディレクトリの外（絶対パス・`..`・シンボリックリンク経由も `realpath` で判定）と `protected_paths` へのアクセスは、ツールのエラー結果で事前に拒否する（`protection = pre-deny`）。`list_files` / `grep_search` の結果からも保護ファイルを外す。さらに共通層の事後検査が重なる
+- ツールの失敗は `[tool]` の進捗に表示し、実行結果の `extra.tool_errors` にツール名とエラーメッセージを残す。事前に拒否した操作では `violations` は空のまま
+- `limits.cline`: `max_iterations`（SDK の `maxIterations`）/ `max_total_tokens`（`usage-updated` の入力＋出力の累計）が必須、`max_cost_usd` は任意。トークン・費用の上限を超えたら abort して `limit_exceeded`。`maxIterations` の超過は SDK のエラーメッセージで判別して `limit_exceeded`
+- 費用: SDK は未報告のコストを 0 として集計する。`cline-pass` はカタログ単価が 0 なので `cost_usd` は常に 0 で、`max_cost_usd` は効かない。上限はトークンに頼る
+- `completed` → `success`、`failed`・結果が来ない・ブリッジの異常終了 → `failed`。キャンセル時は遮蔽したスコープで `abort` を送り、最大 5 秒 `result` を待ってから stdin を閉じ、終わらなければ kill する
+- SDK はプロバイダの一時的なエラーをターンごとに最大 3 回リトライする（待ちは最大 1+2+4 秒）。リトライの通知は `[cline] ...` の進捗として出る
+- ログ: `num_turns` は `iterations`、`model` は null（解決後のモデル ID は SDK から取れない。指定 ID は `catalog_id` に残る）。`extra` に `iterations` / `agentId` / `runId` / `sessionId` / `sdk_status` / `error` / `bridge_startup_ms` / `sdk_version` / `provider_id`
+- 認証: エイリアスに `provider` が必須（無いと設定の読み込みでエラー）。`[providers.<p>]` の `provider_id`（`cline-pass` / `openai-compatible` など）・`api_key_env`（必須）・`base_url`（任意）。キーは親が環境変数（`.env` を含む）から読み、`run` 要求の中でブリッジに渡す
+- 起動モードは単発起動だけ（常駐モードは作らない）。計測（2026-11-26、Apple M4 Pro・Node 26.12.1・`@cline/agents@0.2.0`、`cores/cline/bench_startup.py --with-mock`）: 起動→`ready` は p50 265 ms / p95 269 ms、新しいブリッジでの初回実行の上乗せは約 23 ms（ローカルのモック。実 API では TLS の接続確立が加わる）。1 回あたり約 0.3 秒で、基準（1.5 秒、または 1 回の実行時間の中央値 約 22 秒の 5%）を下回る。プロトコルの `id` は残してあるので、要るようになれば常駐に切り替えられる
+
+- 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
+
+実 API の確認では `minimax` を ClinePass のエイリアスにし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `wrapper/` から実行する。
+
+```sh
+uv run python workflows/minimal_agent/minimal_agent.py --model minimax
+uv run python workflows/todo_runner/todo_runner.py "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model minimax
+uv run python workflows/todo_detail_runner/todo_detail_runner.py "hello.txt に hello と書くタスクを1件作る。detail は false、model は minimax" --workdir "$(mktemp -d)"
+```
+
+読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
+
+## セットアップ
+
+```sh
+cp config.example.toml config.toml   # 設定キーの説明は config.example.toml のコメントが正
+cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）
+uv sync --package workflow-wrapper --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
+codex login                          # codex を使うとき
+pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
+```
+
+Cursor / Copilot を使うときは、アンブレラのルートでそれぞれ `uv sync --package workflow-wrapper --extra cursor` / `uv sync --package workflow-wrapper --extra copilot` を実行する。複数のコアを使う場合は 1 回のコマンドに必要な extra をすべて指定する。
+
+Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得する。事前取得は `uv run --package workflow-wrapper --extra copilot --locked python -m copilot download-runtime`、既存の CLI バイナリを使う場合は `COPILOT_CLI_PATH` で指定する。
+
+### 旧 `claude-wrapper` の設定を移行する
+
+1. [`config.example.toml`](config.example.toml) を `wrapper/config.toml` にコピーする。既に作成済みの場合はそのファイルを編集する。
+2. 旧 `config.toml` の `[models]` の `default` と、各エイリアスの `id`・`note`・`role` を移し、各エイリアスに `core = "claude"` を追加する。既存の `todo.json` で使うエイリアス名を維持する。
+3. Claude CLI のログインを使う場合は、エイリアスの `provider` と対応する空の `[providers.<name>]` を省略する。API キーや独自エンドポイントを指定する場合は、見本のプロバイダ設定に従い、キーの値を `wrapper/.env` または環境変数に置く。
+4. 旧 `[limits.<workflow>]` の `timeout_seconds` をコンポーネントの `limits.timeout_seconds` に、`max_turns` と `max_budget_usd` を `limits.claude` に移す。コンポーネントは `minimal_agent` の `agent`、`todo_runner` の `worker`、`todo_detail_runner` の `plan`・`execute`・`split`。`max_iterations` と `max_stagnant` は `[workflows.<workflow>]` に置く。
+5. 各ワークフローの手順に沿って `wrapper/workflows/<workflow>/` のスクリプトを実行する。新しい実行ログは `wrapper/logs/agent.jsonl` に書かれる。
+
+### 旧 Cline CLI の設定を移行する
+
+1. [`config.example.toml`](config.example.toml) を `wrapper/config.toml` にコピーする。既に作成済みの場合はそのファイルを編集する。他の作業ツリー（Windows を含む）にある旧 CLI のローカル `config.toml` と `.env` は Git の管理外なので、必要な値をその作業ツリーで移す。
+2. 旧 `[models.<alias>]` の `id`・`provider`・任意の `note` を移し、各エイリアスに `core = "cline"` を追加する。単発問い合わせだけの既定モデルにする場合は `[workflows.minimal_agent.components.agent]` の `model` に旧 `[models]` の `default` を指定する。
+3. 対応する `[providers.<name>]` に旧設定の `api_key_env` と、旧 `provider` と同じ値の `provider_id` を指定する。API キーは `wrapper/.env` または環境変数に置く。
+4. 旧 `[limits]` の `timeout_seconds` を使うコンポーネントの `limits.timeout_seconds` に移す。単発問い合わせでは `[workflows.minimal_agent.components.agent]` の `limits.cline` に、旧 `main_max_iterations` を `max_iterations` として、`max_total_tokens` と任意の `max_cost_usd` を同名で移す。旧検索の `explorer_max_iterations` と `answerer_max_iterations` に対応する設定はない。
+5. アンブレラのルートで `pnpm install` を実行し、`wrapper/` から `uv run python workflows/minimal_agent/minimal_agent.py --model <alias>` で確認する。
+
+## テスト
+
+アンブレラのルートで:
+
+```sh
+uv run pytest workflow/wrapper
+pnpm --filter wrapper-cline-bridge test   # cline のブリッジ（Node）
+```
+
+単体テストは実 API を呼ばない。設定のテストは一時ディレクトリの TOML と、`Registry(cores={...})` に渡した `FakeCore` で行う。

@@ -1,0 +1,52 @@
+# ISSUE トリガーの設定サンプル。コピーして使う:
+#   cp config/github-issue.example.yaml config/github-issue.yaml
+#
+# 1 つの設定は 1 つのリポジトリを監視する。複数のリポジトリを監視する場合は、
+# 設定ファイルを分けて timer のジョブを増やす。試行記録の DB もリポジトリごとに分ける。
+# 相対パス（state_db_path・log_dir・route の cwd）はこのファイルのあるディレクトリ基準。
+
+repository: fdshg693/AI
+
+# 空なら、ラベルを最後に付けた人をリポジトリの collaborator と照合する。
+# 指定するとこの一覧だけを許可する。
+allowed_logins: []
+
+# 1 周期で起動を試みる ISSUE の上限。起動前の認可で飛ばした ISSUE は数えない。
+max_issues_per_cycle: 1
+
+# 試行記録（SQLite、ISSUE 番号がキー）とコマンドのログ。
+state_db_path: ../data/state.db
+log_dir: ../data/logs
+
+# routes は先頭から順に検索する。1 つの ISSUE に複数のラベルがあれば、先頭に近い route だけが起動する。
+# command の後続要素は固定文字列か {trigger: <名前>}。公開される名前は repository・issue_number・label。
+# timeout_seconds は必須。route のコマンドが終わるまでの上限で、次の関係を満たすよう設定する。
+#   - issue-to-pr の config.toml の limits.total_timeout_seconds より長くする（超えると結果が記録されないまま打ち切られる）。
+#   - この設定を使う timer ジョブの timeout_seconds は、最も長い route の timeout_seconds ×
+#     max_issues_per_cycle より長くする（gh の呼び出しの分も余裕として足す）。
+routes:
+  # ISSUE から PR を作る（workflow/issue-to-pr の README を参照）。python は issue-to-pr の環境の Python の絶対パスに置き換える。
+  # cwd は issue-to-pr のディレクトリ（この設定ファイルから ../../issue-to-pr）。
+  # 引数は ISSUE 番号とリポジトリを渡すだけ。モデルなどの解釈は issue-to-pr が行う。
+  - label: tool:claude-code
+    command:
+      - python
+      - -m
+      - issue_to_pr
+      - --repository
+      - {trigger: repository}
+      - --issue-number
+      - {trigger: issue_number}
+    cwd: ../../issue-to-pr
+    timeout_seconds: 1500
+
+  # 動作確認用。受け取った引数を表示するだけで、リポジトリには何も書き込まない。
+  - label: tool:echo
+    command:
+      - python
+      - -c
+      - "import sys; print(sys.argv[1:])"
+      - {trigger: repository}
+      - {trigger: issue_number}
+      - {trigger: label}
+    timeout_seconds: 60

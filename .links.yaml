@@ -8,6 +8,18 @@ links:
   - path: .claude/skills/committing
     target: maintenance/plugin/skills/committing
     why: commit procedure and lefthook wrapper (two-step submodule commit)
+  - path: .agents/skills
+    target: workflow/.claude/skills
+    why: share the same project skills across Antigravity, Codex, and Claude Code
+  - path: .claude/skills/agy-cli-docs
+    target: skills/plugins/ai-tools-knowledge/skills/agy-cli-docs
+    why: Antigravity CLI (agy) flags, subcommands, and behavior for Antigravity CLI support
+  - path: .claude/skills/antigravity-docs
+    target: skills/plugins/ai-tools-knowledge/skills/antigravity-docs
+    why: official Antigravity docs (CLI, SDK, sandbox, permissions, hooks) for Antigravity CLI support
+  - path: .claude/skills/antigravity-logs
+    target: skills/plugins/ai-tools-knowledge/skills/antigravity-logs
+    why: format reference for Antigravity CLI local conversation logs and token usage
   - path: .claude/skills/claude-agent-sdk
     target: skills/plugins/cc-knowledge/skills/claude-agent-sdk
     why: wrapper/cores/claude, claude-docker and issue-to-pr run agents through the Claude Agent SDK

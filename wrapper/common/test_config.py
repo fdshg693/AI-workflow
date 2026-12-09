@@ -98,7 +98,11 @@ def test_example_loads():
 
 @pytest.mark.parametrize(
     ("core", "alias", "provider"),
-    [("cursor", "cursor-grok", None), ("copilot", "copilot-byok", "copilot-openai")],
+    [
+        ("cursor", "cursor-grok", None),
+        ("copilot", "copilot-byok", "copilot-openai"),
+        ("agy", "agy-hydrogen", None),
+    ],
 )
 def test_additional_core_example_resolves_in_all_workflows(tmp_path, core, alias, provider):
     lines = EXAMPLE.read_text(encoding="utf-8").splitlines()

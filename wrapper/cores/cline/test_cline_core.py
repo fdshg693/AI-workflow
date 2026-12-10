@@ -334,6 +334,10 @@ def test_missing_node_modules_mentions_pnpm_install(tmp_path, monkeypatch):
         run(make_request(tmp_path))
 
 
-def test_missing_node(tmp_path):
+def test_missing_node(tmp_path, monkeypatch):
+    marker = tmp_path / "node_modules" / "@cline" / "agents" / "package.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text("{}")
+    monkeypatch.setattr(bridge_client, "SDK_MARKER", marker)
     with pytest.raises(RuntimeError, match="Node.js が見つかりません"):
         run(make_request(tmp_path, core_config=ClineConfig(node="no-such-node-xyz")))

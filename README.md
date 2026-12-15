@@ -20,11 +20,11 @@
 
 ### トリガーとアクション
 
-`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラと macOS の LaunchAgent は `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
+`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラ・macOS の LaunchAgent・Linux（WSL を含む）の systemd --user タイマーは `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
 
 ```mermaid
 flowchart LR
-    OS["Windows タスク / macOS LaunchAgent"] -->|"automation timer run"| Timer["timer トリガー"]
+    OS["Windows タスク / macOS LaunchAgent / Linux systemd --user"] -->|"automation timer run"| Timer["timer トリガー"]
     Timer --> Runner["runner（共通の実行）"]
     Runner --> Any["任意のコマンド"]
     Runner -->|"automation issue poll"| Issue["github_issue トリガー"]
@@ -34,7 +34,7 @@ flowchart LR
     PR --> Docker["claude-docker"]
 ```
 
-- [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent への同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows の確認項目を含む
+- [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent・Linux（WSL）の systemd --user タイマーへの同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows・Linux（WSL）の確認項目を含む
 - [issue-to-pr](issue-to-pr/README.md) — 認可済みの ISSUE 1 件を PR にする Docker worker。ISSUE の監視は持たず、automation の route から起動される
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 

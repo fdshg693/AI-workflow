@@ -2,7 +2,7 @@
 
 トリガーを契機に、設定したコマンドを共通ランナーで実行する。現在のトリガーは時刻（`automation timer`）と GitHub ISSUE（`automation issue`）。設計と設定項目は [AGENTS.md](AGENTS.md) を参照する。
 
-`automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>` または macOS のログインユーザーの LaunchAgent に登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。同期にはその環境で管理する全ジョブを含む YAML を使う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
+`automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>`、macOS のログインユーザーの LaunchAgent、Linux（WSL を含む）の systemd のユーザーインスタンス（`systemctl --user`）のタイマーに登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。同期にはその環境で管理する全ジョブを含む YAML を使う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
 
 ## 設定と手動実行
 
@@ -68,6 +68,46 @@ tail -n 50 "$HOME/Library/Logs/automation/$label.stdout.log"
 - `bootstrap` が I/O エラーを返したら、`launchctl print "$domain"` で GUI ドメイン、`launchctl print "$target"` の `path` で同名サービスの登録元、`ls -l "$plist"` で plist の所有者と権限、`launchctl print-disabled "$domain"` で無効化状態の順に確認する。外部から無効化されていた場合は、ユーザー・ラベル・登録元が対象の管理ジョブと一致することを確認し、`launchctl enable "$target"` を実行して再同期する。
 - plist だけを手動で消してサービスが残った場合は、`launchctl print "$target"` で対象ユーザー・ラベル・登録元のパスを照合する。対象のサービスを確認できたら `launchctl bootout "$target"` で解除し、`launchctl print "$target"` で消えたことを確認してから再同期する。
 
+## Linux で登録する
+
+systemd のユーザーインスタンスが動いている環境で、対象ユーザーとして実行する。root では実行できない。`systemctl --user show -p Version` が `Version=…` を返せば使える。アンブレラのルートで次を実行する。
+
+```sh
+uv sync --locked
+jobs=workflow/automation/config/timer.yaml
+cp -n "${jobs%.yaml}.example.yaml" "$jobs"
+# timer.yaml の実行パスとスケジュールを編集し、使うジョブを有効にする
+uv run --locked automation timer sync "$jobs" --dry-run
+uv run --locked automation timer sync "$jobs"
+uv run --locked automation timer list "$jobs"
+```
+
+単体 clone のルートでは、`jobs=automation/config/timer.yaml` とし、`uv run --project automation automation timer …` で実行する。`sync --dry-run` で作成・更新・修復・削除の対象を確認してから同期する。別の YAML を使って同期すると、そこに含まれない既存ジョブが削除対象になる。
+
+- 前提: WSL では `/etc/wsl.conf` の `[boot]` に `systemd=true` が要る（`wsl --install` で入れた Ubuntu は既定で有効）。ログインしていない間もタイマーを動かすには `loginctl enable-linger "$USER"` を実行する。linger はユーザーマネージャーをログインなしで起動・維持するだけで、WSL を起こし続けはしない。
+- WSL では、WSL が動いている間だけ発火する。systemd のタイマーは WSL を起こし続けず、シェルや Windows から起動したプロセスが全部終わると、既定 15 秒（`.wslconfig` の `instanceIdleTimeout`）でディストリビューションが止まる。Windows の起動だけでは WSL は起動しない。
+- ユニットは `~/.config/systemd/user/automation-timer-<hash>.service` と `.timer` に置かれる。`<hash>` はジョブ名の SHA-256。`sync` は `daemon-reload` のあと `.timer` を `enable --now` する。同期は `~/.local/state/automation/timer-sync.lock` で直列化し、1 件の失敗で止める。途中で残ったユニット（`.service` だけ、reload 前など）は次の同期で修復する。
+- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。ユニットの PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。mise や uv で入れたツールには実行ファイルの絶対パスを指定する。
+- `daily` と `weekly` はローカル時刻の `OnCalendar=` で発火し、`Persistent=true` を付ける。電源オフや WSL の停止で逃した回は、次にタイマーが起動したときに 1 回だけ実行する（何回逃しても 1 回）。新しく登録したジョブで過去の回を追い実行することはない。
+- `interval` は 1 分以上。有効化から指定周期が経過して初回発火し、以後は前回の起動から周期ごとに発火する。更新・修復・WSL の再起動のたびに周期の起点がずれる。実行が周期より長いと回を重ねず、終了直後に 1 回起動する。停止中に逃した回は繰り越さない。
+- 出力は journald に保存され、ログファイルは作らない。`journalctl --user -u automation-timer-<hash>.service` で見る。
+
+### Linux の復旧
+
+対象ジョブ名からユニット名を求める。ここではジョブ名を `daily-report` としている。単体 clone では `uv run --locked` を `uv run --project automation` に置き換える。
+
+```sh
+unit=$(uv run --locked python -c 'from automation.triggers.timer.backends.systemd import unit_name; import sys; print(unit_name(sys.argv[1]))' daily-report)
+systemctl --user status "$unit.timer" "$unit.service"
+systemctl --user list-timers "$unit.timer"
+systemctl --user show -p ExecMainStatus -p Result "$unit.service"
+journalctl --user -u "$unit.service" -n 50
+```
+
+- `list` は、有効で待機中のタイマーを「ロード済み」、それ以外（`.timer` が無い・無効・reload 待ち）を「未ロード」と表示する。「未ロード」の場合は、Python・YAML・実行ファイル・`cwd` の場所を確認し、全ジョブを含む YAML で再同期する。
+- `Failed to connect to bus` で止まる場合は、systemd が動いているか（WSL では `/etc/wsl.conf` の `systemd=true` と `wsl --shutdown` 後の再起動）、`XDG_RUNTIME_DIR` が `/run/user/<uid>` を指しているかを確認する。
+- `.service` か `.timer` の片方だけが残っていて同期でも直らない場合は、`systemctl --user disable --now "$unit.timer"` と `systemctl --user stop "$unit.service"` で止め、`rm ~/.config/systemd/user/"$unit".{service,timer}` で消して `systemctl --user daemon-reload` を実行する。手で消したときは状態ファイル `~/.local/share/systemd/timers/stamp-$unit.timer` も消す。残すと、同じジョブ名で作り直したときに逃した回として 1 回すぐに実行される。
+
 ## ISSUE トリガー
 
 GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコマンドを 1 回だけ起動する。監視は読み取りだけで、GitHub にはコメントもラベルも書き込まない。設計と設定項目は [AGENTS.md](AGENTS.md#issue-トリガーautomation-issue) を参照する。
@@ -83,7 +123,7 @@ uv run --locked automation issue attempts reset --config $issue 12
 
 `poll` は 1 周期だけ処理して終了する。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
 
-周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する) と [macOS](#macos-で登録する) の手順と同じ。
+周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する)・[macOS](#macos-で登録する)・[Linux](#linux-で登録する) の手順と同じ。
 
 タイムアウトは次の順に長くする。route の `timeout_seconds` は起動先の全体のタイムアウトより長くする。timer ジョブの `timeout_seconds` は最も長い route の `timeout_seconds` × `max_issues_per_cycle` より長くし、gh の呼び出しの分も足す。
 
@@ -188,7 +228,7 @@ GUI ログイン中の対象ユーザーで、`uv run --locked automation timer 
 
 ### 旧登録の確認と削除
 
-新しい同期は `com.fdshg693.automation.timer.*`（macOS）と `\Automation\`（Windows）だけを扱う。旧版の登録は自動では消えないので、次で残っていないことを確認する。残っていれば削除する。
+新しい同期は `com.fdshg693.automation.timer.*`（macOS）と `\Automation\`（Windows）、`automation-timer-*`（Linux）だけを扱う。旧版は Linux に対応していなかったので、Linux に旧登録はない。旧版の登録は自動では消えないので、次で残っていないことを確認する。残っていれば削除する。
 
 macOS（GUI ログイン中の対象ユーザーで実行）:
 
@@ -216,7 +256,7 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 1. 見本から設定を作る。`cp config/timer.example.yaml config/timer.yaml` と `cp config/github-issue.example.yaml config/github-issue.yaml` を実行し、上の対応表で編集する。`github-issue-poll` を含め、その環境で管理する全ジョブを `timer.yaml` に入れる。
 2. 旧登録が残っていないことを確認する（上の手順）。
-3. 同期する。Windows は [Windows で登録する](#windows-で登録する)、macOS は [macOS で登録する](#macos-で登録する) の順に実行する。`sync --dry-run` で作成・更新・削除の対象を確認し、`sync`、`list` の順に進める。
+3. 同期する。Windows は [Windows で登録する](#windows-で登録する)、macOS は [macOS で登録する](#macos-で登録する)、Linux は [Linux で登録する](#linux-で登録する) の順に実行する。`sync --dry-run` で作成・更新・削除の対象を確認し、`sync`、`list` の順に進める。
 4. `github-issue-poll` の初回の発火で、既存の試行記録がある ISSUE がスキップされることを確認する（[macOS での確認手順](#macos-での確認手順)の 1）。
 
 ### 戻し方

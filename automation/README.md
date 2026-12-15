@@ -297,4 +297,16 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 6. `enabled: false` にしたテストジョブと YAML から外したテストジョブを同期し、`\Automation\<name>` だけが削除され、`\Automation\` の外にある別のテストタスクが残ることを確認する。
 7. `github-issue-poll` を登録し、`\Automation\github-issue-poll` が設定どおりに `automation issue poll` を起動すること、試行記録が増えることをテスト用の設定で確認する。
 
+## Linux（WSL）での確認項目
+
+状態: 2026-12-15 に Ubuntu 24.04 on WSL2（systemd 255、linger なし）で確認した。確認用のジョブだけを含む YAML を使い、確認後に `systemctl --user list-unit-files 'automation-timer-*'` が 0 件であることを確かめた。
+
+1. `sync --dry-run`・`sync`・`list` で `interval` 1 分のジョブを 3 件登録し、`list-timers` で有効化から 1 分後に初回発火した。`journalctl --user -u <unit>.service` に起動と終了が記録された。— 確認済み
+2. 子コマンドが受け取った引数で、`{trigger: job_name}`（日本語・空白を含む）・`{trigger: started_at}`・二重引用符を含む固定引数がそれぞれ 1 つの値で届いた。— 確認済み
+3. 終了コード 23 のジョブで `systemctl --user show -p ExecMainStatus` が 23 になった。— 確認済み
+4. `timeout_seconds` を超えたジョブで `ExecMainStatus` が 124 になり、子プロセスが待機後に作るファイルは作られなかった。— 確認済み
+5. `command` の引数を同期せずに編集し、次の回から新しい引数で起動した。— 確認済み
+6. `enabled: false` にしたジョブと YAML から外したジョブを同期し、そのジョブの `.service`・`.timer` だけが消えた。`daily` のジョブでは状態ファイル `stamp-<unit>.timer` も消えた。— 確認済み
+7. `wsl --shutdown` で WSL を止めている間に逃した `daily` の回が、起動後に `Persistent=true` で 1 回だけ実行されること。— 未確認（`systemctl --user restart` での追い実行は実装前の調査で確認済み）
+
 設定項目の詳細は [AGENTS.md](AGENTS.md) を参照。

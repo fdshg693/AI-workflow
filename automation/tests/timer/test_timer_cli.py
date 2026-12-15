@@ -311,12 +311,12 @@ def test_macos_cli_reports_adapter_failures(tmp_path, monkeypatch, macos_cli, co
 
 @pytest.mark.parametrize("command", ["sync", "list"])
 def test_unsupported_os_rejects_scheduler_commands(tmp_path, monkeypatch, command):
-    monkeypatch.setattr(sync_module, "system", lambda: "Linux")
+    monkeypatch.setattr(sync_module, "system", lambda: "FreeBSD")
     path = write_config(tmp_path / "jobs.yaml", [])
     result = runner.invoke(cli.app, ["timer", command, str(path)])
     assert result.exit_code == 1
-    assert "Windows と macOS" in result.stderr
-    assert "Linux" in result.stderr
+    assert "Windows・macOS・Linux" in result.stderr
+    assert "FreeBSD" in result.stderr
 
 
 @pytest.mark.parametrize(

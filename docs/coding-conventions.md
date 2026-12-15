@@ -17,7 +17,7 @@ status: draft
 
 ### 規則
 
-1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`wrapper/config.toml`）。例外は `automation` で、次の注記を参照。
+1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow/config.toml`）。例外は `automation` で、次の注記を参照。agentflow は他リポジトリから使う CLI なので、作業先・ユーザー共通の設定を先に探す（解決順は [agentflow の設定とログの場所](../agentflow/AGENTS.md#設定とログの場所)）。
 2. **Git 管理するのは見本の `config.example.toml` だけ。** 実ファイル `config.toml` は gitignore する（ルートの [`.gitignore`](../.gitignore) で一括指定済み）。見本はそのまま `cp` すれば動く値で埋め、各キーにコメントで意味・選べる値・既定値を書く。
 3. **モデル ID・プロバイダ・エンドポイントはコードに直書きしない。** `MODEL = "gpt-..."` のような定数や、`os.environ.get("X_MODEL", "sonnet")` のフォールバック値も直書きに当たる。値は `config.toml` にだけ書き、コードは設定から受け取る。
 4. **コードやラベル・TODO ファイルからは、カタログのエイリアスで指す。** 実 ID（`claude-opus-5-5` など）への対応は設定ファイルの `[models.<alias>]` に書く。モデルを差し替えるときは設定ファイル 1 か所を直せば済むようにする。
@@ -79,18 +79,18 @@ max_budget_usd = 5.0
 
 - 設定の読み込みはワークフローごとに 1 モジュール（`config.py` / `lib/config.mjs`）にまとめ、型付きのオブジェクト（`dataclass` 等）を返す。ほかのモジュールは環境変数や TOML を直接読まない。
 - Python は標準の `tomllib`、Node は `smol-toml` を使う。
-- 複数のスクリプトが同じカタログを使うなら、ワークフロー内で 1 ファイルを共有する（例: `wrapper/` 配下は [`wrapper/config.toml`](../wrapper/config.example.toml) を共有する）。複数エージェントを扱う `wrapper/` では、各 `[models.<alias>]` の `core` で使うコアを選ぶ。
+- 複数のスクリプトが同じカタログを使うなら、ワークフロー内で 1 ファイルを共有する（例: `agentflow/` 配下は [`agentflow/config.toml`](../agentflow/config.example.toml) を共有する）。複数エージェントを扱う `agentflow/` では、各 `[models.<alias>]` の `core` で使うコアを選ぶ。
 
 ## 2. 設定は起動時に検証して早く落とす
 
 - 未知のキー、型違い、カタログに無いエイリアス、`default` の指し先が無い、を読み込み時にエラーにする。エラーには設定ファイルの絶対パスとキー名を入れる。
 - 必須の環境変数が無いときは、探した場所（環境変数名・`.env` の絶対パス）を出す（[tool-conventions](../_umbrella/maintenance-docs/tool-conventions.md) の規則 5）。
-- `wrapper/` の共通ローダは共有の構造を検証する。`[cores.<name>]`、プロバイダ、コンポーネントの `options.<core>` と `limits.<core>` の内容は対応するコアが検証する。
+- `agentflow/` の共通ローダは共有の構造を検証する。`[cores.<name>]`、プロバイダ、コンポーネントの `options.<core>` と `limits.<core>` の内容は対応するコアが検証する。
 - エージェントが返したモデル指定（TODO の `model` 等）も、使う前にカタログで検証する。
 
 ## 3. 暴走とコストに上限を付ける
 
-- エージェントを呼ぶ箇所には必ず **ターン数・タイムアウト** の上限を付ける。SDK が対応していれば **予算（USD・トークン）** の上限も付ける。値は `config.toml` の `[limits]` から読む。`wrapper/` ではコンポーネントごとに `limits.timeout_seconds` と `limits.<core>` を設定する。
+- エージェントを呼ぶ箇所には必ず **ターン数・タイムアウト** の上限を付ける。SDK が対応していれば **予算（USD・トークン）** の上限も付ける。値は `config.toml` の `[limits]` から読む。`agentflow/` ではコンポーネントごとに `limits.timeout_seconds` と `limits.<core>` を設定する。
 - SDK に上限がない場合は呼び出し側でイベントや時間を監視し、SDK の中断 API で止める。通知を待つため 1 ターン分などの超過はありうる。
 - USD の上限は実行中にコストを取得できる場合に付け、取得できない場合はトークン上限で代える。
 - ループ・定期実行するものは、1 サイクルで処理する件数の上限を持つ（`max_issues_per_cycle` 等）。
@@ -100,14 +100,14 @@ max_budget_usd = 5.0
 
 - ツール許可は allowlist で明示する。`bypassPermissions` やそれに相当するモードは、使い捨てコンテナや専用 worktree の中でだけ使う。
 - 書き込み可能な範囲（作業ディレクトリ）を明示し、ホームディレクトリやリポジトリ全体を渡さない。
-  - 例外: 使い捨ての dogfood worktree（[wrapper のドッグフーディング](../wrapper/AGENTS.md#ドッグフーディング)）は、そのルートごと作業ディレクトリに渡してよい。メインのチェックアウトとは別で、変更は `dogfood/` ブランチのコミットとして残り、取り込むまで捨てられる。
+  - 例外: 使い捨ての dogfood worktree（[agentflow のドッグフーディング](../agentflow/AGENTS.md#ドッグフーディング)）は、そのルートごと作業ディレクトリに渡してよい。メインのチェックアウトとは別で、変更は `dogfood/` ブランチのコミットとして残り、取り込むまで捨てられる。
 - アプリが管理するファイル（`todo.json` 等）をエージェントに直接書かせない。結果は決まった形で返させ、アプリが検証してから書く。
 - 外部から来る入力（ISSUE 本文・コメント）でエージェントを起動するときは、実行してよい投稿者を制限する。
 
 ## 5. プロンプトはコードから分ける
 
 - プロンプト本文はロジックに埋め込まず、`prompts.py` か `prompts/*.md` にまとめる。差し込む値はテンプレート変数にする。
-- プロンプトにモデル ID を書かない。モデル一覧を渡す必要があるときは、カタログから生成する（[`wrapper/common/config.py`](../wrapper/common/config.py) の `prompt_block()` が例）。
+- プロンプトにモデル ID を書かない。モデル一覧を渡す必要があるときは、カタログから生成する（[`agentflow/src/agentflow/common/config.py`](../agentflow/src/agentflow/common/config.py) の `prompt_block()` が例）。
 
 ## 6. エージェントの出力は構造化して検証する
 

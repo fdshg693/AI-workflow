@@ -1,0 +1,210 @@
+"""ワークフローのエントリスクリプトが共有する CLI の小道具（設定の読み込み・共通オプション）。
+
+オプション名は旧 claude-wrapper と互換にする（--model / --max-iterations / --max-turns / --max-stagnant / --workdir）。
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from agentflow.common.config import Config, Resolved, load_config
+from agentflow.common.env import load_dotenv
+from agentflow.common.paths import (
+    CONFIG_ENV,
+    LOG_DIR_ENV,
+    ensure_state_dir,
+    env_files,
+    log_file_in,
+    resolve_config_path,
+    resolve_log_dir,
+    state_dir,
+)
+from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
+
+# --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
+MAX_TURNS_CORE = "claude"
+MAX_TURNS_KEY = "max_turns"
+
+# 単一コマンドの名前。各ワークフローのパーサの prog と meta.json の argv の先頭に使う。
+PROG = "agentflow"
+
+
+@dataclass(frozen=True)
+class PathArgs:
+    """--config / --log-dir の事前パースの結果。common/paths.py の解決順で決めた絶対パス。"""
+
+    config: Path
+    log_dir: Path
+
+    @property
+    def log_file(self) -> Path:
+        return log_file_in(self.log_dir)
+
+    def describe(self) -> str:
+        """起動時に出す 1 行（使う設定・読んだ .env・ログの場所）。"""
+        envs = "、".join(str(p) for p in env_files() if p.is_file()) or "なし"
+        return f"設定: {self.config} ／ .env: {envs} ／ ログ: {self.log_dir}"
+
+
+def add_path_args(parser: argparse.ArgumentParser) -> None:
+    """--config / --log-dir。事前パース用と本体のパーサ（--help に出すため）の両方に登録する。"""
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            f"config.toml のパス（既定: {CONFIG_ENV}、無ければ <作業先の Git ルート>/.agentflow/config.toml"
+            " → ~/.config/agentflow/config.toml → agentflow/config.toml の最初にあるもの）"
+        ),
+    )
+    parser.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            f"agent.jsonl・runs/・コアの専用 home を置くディレクトリ"
+            f"（既定: {LOG_DIR_ENV}、無ければ <作業先の Git ルート>/.agentflow/logs）"
+        ),
+    )
+
+
+def preparse_path_args(argv: Sequence[str]) -> PathArgs:
+    """本体のパーサより前に --config / --log-dir だけを読む。
+
+    本体のパーサは config から --model の許可一覧やループ上限の既定値を作るので、config を先に決める必要がある。
+    ほかの引数（--help を含む）は読み飛ばし、本体のパーサに任せる。省略形（--conf など）は本体のパーサと同じく受ける。
+    未指定のものは common/paths.py の解決順で決める。設定がどこにも無ければ、探した場所を添えて終了する。
+    利用者が手で作った作業先の `.agentflow/`（config.toml や .env だけ）にも、ここで `.gitignore` を書く。
+    ログディレクトリより先に `--commit` の起動時検査が走り、未追跡の差分として数えられるため。
+    """
+    pre = argparse.ArgumentParser(add_help=False)
+    add_path_args(pre)
+    args, _ = pre.parse_known_args(list(argv))
+    if state_dir().is_dir():
+        ensure_state_dir()
+    try:
+        config = resolve_config_path(args.config)
+    except FileNotFoundError as exc:
+        raise SystemExit(f"設定を読めません: {exc}") from exc
+    return PathArgs(config=config, log_dir=resolve_log_dir(args.log_dir))
+
+
+def workflow_parser(workflow: str, description: str) -> argparse.ArgumentParser:
+    """`agentflow <workflow>` のパーサ。--config / --log-dir を登録済み。"""
+    parser = argparse.ArgumentParser(prog=f"{PROG} {workflow}", description=description)
+    add_path_args(parser)
+    return parser
+
+
+def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
+    """meta.json に残す argv。起動のしかた（agentflow / python -m）によらず `agentflow <workflow> ...` にそろえる。"""
+    return [PROG, workflow, *argv]
+
+
+def load_config_or_exit(path: Path | None = None) -> Config:
+    """.env（common/paths.py の env_files()）を環境変数に読み込んでから config.toml を読む。
+
+    path が None なら resolve_config_path() で探す。
+    """
+    load_dotenv()
+    try:
+        return load_config(path)
+    except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+        raise SystemExit(f"設定を読めません: {exc}") from exc
+
+
+def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: str) -> None:
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            f"{help_prefix}（省略時は config.toml のコンポーネントの model、無ければ "
+            f"{config.catalog.default_id}）。許可: {config.catalog.allowed_text()}"
+        ),
+    )
+
+
+def add_loop_args(
+    parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
+) -> None:
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --verify-timeout。"""
+    settings = config.workflow(workflow).settings
+    parser.add_argument(
+        "--workdir",
+        default=workdir_default,
+        help=f"todo.json / NEXT.md / 成果物を置く作業ディレクトリ（既定: ./{workdir_default}、CWD 基準）",
+    )
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        default=settings["max_iterations"],
+        help=f"エージェント呼び出しの上限回数（既定: {settings['max_iterations']}）",
+    )
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=None,
+        help=(
+            f"1 回の実行内のターン上限。{MAX_TURNS_CORE} コアの limits.{MAX_TURNS_CORE}.{MAX_TURNS_KEY} "
+            "だけを全コンポーネントで上書きする（ほかのコアには効かない。既定: config.toml）"
+        ),
+    )
+    parser.add_argument(
+        "--max-stagnant",
+        type=int,
+        default=settings["max_stagnant"],
+        help=f"前進しないまま許容する連続回数（既定: {settings['max_stagnant']}）",
+    )
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help=(
+            "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
+            "dogfood/ で始まるブランチで、開始時に差分が無いときだけ起動できる"
+        ),
+    )
+    parser.add_argument(
+        "--verify",
+        action="append",
+        default=None,
+        metavar="COMMAND",
+        help=(
+            "各反復の後でアプリが workdir で実行する検証コマンド（複数回指定可。順に実行し最初の失敗で止める）。"
+            "シェルを通さず shlex で分ける（環境変数は `env KEY=VALUE cmd`）。"
+            "失敗したら出力の末尾を次の反復のプロンプトに足す。コマンドはエージェントが書き換えたコードを実行しうる"
+        ),
+    )
+    parser.add_argument(
+        "--verify-timeout",
+        type=int,
+        default=VERIFY_TIMEOUT_SECONDS,
+        help=f"検証コマンド 1 つあたりの上限秒数。超えたら失敗として記録する（既定: {VERIFY_TIMEOUT_SECONDS}）",
+    )
+
+
+def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config: Config) -> None:
+    for key in ("max_iterations", "max_turns", "max_stagnant", "verify_timeout"):
+        value = getattr(args, key, None)
+        if value is not None and value <= 0:
+            parser.error(f"--{key.replace('_', '-')} は正の整数が必要です")
+    if args.model is not None and not config.catalog.is_allowed(args.model):
+        parser.error(
+            f"不明な --model {args.model!r}（許可: {config.catalog.allowed_text()}）。"
+            "実 ID はカタログの id に書いてください"
+        )
+    for command in getattr(args, "verify", None) or ():
+        try:
+            parse_command(command)
+        except ValueError as exc:
+            parser.error(f"--verify {command!r} を分けられません: {exc}")
+
+
+def apply_max_turns(resolved: Resolved, max_turns: int | None) -> Resolved:
+    if max_turns is None:
+        return resolved
+    return resolved.with_limit(MAX_TURNS_CORE, MAX_TURNS_KEY, max_turns)

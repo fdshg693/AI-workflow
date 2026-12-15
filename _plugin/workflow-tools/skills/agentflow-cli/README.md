@@ -23,4 +23,5 @@
 - 配布先には `agentflow/` のソースが無いので、SKILL.md からは GitHub の URL で参照する。相対リンクにしない。
 - ワークフローを足したら「ワークフローを選ぶ」の表と description、`stop_reason` を変えたら「結果を読む」の表を直し、`meta.version` を上げる。`stop_reason` の定義は `agentflow/src/agentflow/common/run_record.py` の `StopReason`。
 - `meta.requires_install` は、アンブレラの `registry/repo-tools.yaml` の `install` と同じ文字列にする。
+- 利用者の FB から足した具体例（モデルごとの反復数の例・Biome での外し方と `--error-on-warnings`）は、実物で確かめた版を書く。Biome は 2.6.11 で確かめた。`todo.json` などの state ファイルの置き場所は変えない方針（多くのコアが作業フォルダの外へ書けないため）なので、lint の回避策は利用者側で外す書き方のままにする
 - インストールと設定の作成は扱わない（[tool-companion-skills](../../../../../maintenance/docs/tool-companion-skills.md)）。

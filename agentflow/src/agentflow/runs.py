@@ -84,15 +84,52 @@ def _commit_cell(it: IterationRecord) -> str:
     return cell
 
 
+def _command_status(c: dict[str, Any]) -> str:
+    """verify.json の commands の 1 件の終わり方。"""
+    if c.get("timed_out"):
+        return "タイムアウト"
+    if c.get("error"):
+        return f"起動できません: {c['error']}"
+    return f"終了コード {c.get('exit_code')}"
+
+
+def _failed_command(verify: dict[str, Any]) -> dict[str, Any] | None:
+    """verify.json の commands のうち失敗したもの（最初の失敗で止まるので最初の非 0）。"""
+    return next(
+        (
+            c
+            for c in verify.get("commands") or []
+            if isinstance(c, dict) and c.get("exit_code") != 0
+        ),
+        None,
+    )
+
+
 def _verify_cell(it: IterationRecord) -> str:
-    """pass / fail に、verify.json の tail の最後の空でない行を要約として添える。"""
+    """pass / fail に要約を添える。
+
+    失敗なら、失敗したコマンドと終わり方（verify.json の commands）。成功のときと commands の無い古い記録は、
+    tail の最後の空でない行（pytest なら件数）。
+    """
     if it.verify is None:
         return "-"
     ok = it.verify.get("ok")
     cell = "pass" if ok is True else "fail" if ok is False else "?"
+    failed = _failed_command(it.verify) if ok is False else None
+    if failed is not None:
+        command = _cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
+        return f"{cell} ({command} — {_command_status(failed)})"
     lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
     summary = lines[-1].strip().strip("=").strip() if lines else ""
     return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+
+
+def _last_verify_failed(iterations: list[IterationRecord]) -> IterationRecord | None:
+    """最後に検証した反復の検証が失敗していれば、その反復。"""
+    last = next((it for it in reversed(iterations) if it.verify is not None), None)
+    if last is not None and last.verify is not None and last.verify.get("ok") is False:
+        return last
+    return None
 
 
 def _newly_done(it: IterationRecord) -> list[str] | None:
@@ -327,6 +364,12 @@ def cmd_show(args: argparse.Namespace) -> None:
         for number, titles in newly_done.items():
             if titles and len(titles) >= 2:
                 print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
+        failed_last = _last_verify_failed(iterations)
+        if meta.get("stop_reason") == "all_done" and failed_last is not None:
+            print(
+                f"警告: 最後の検証（反復 {failed_last.number:02d}）が失敗したまま全タスクが完了しました"
+                f"（{_verify_cell(failed_last)}）"
+            )
     else:
         print("（反復の記録なし）")
 
@@ -437,14 +480,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     print(f"検証: {_verify_cell(it)}")
     if it.verify is not None:
         for c in it.verify.get("commands") or []:
-            status = (
-                "タイムアウト"
-                if c.get("timed_out")
-                else f"起動できません: {c['error']}"
-                if c.get("error")
-                else f"終了コード {c.get('exit_code')}"
-            )
-            print(f"  $ {c.get('command')}  （{status}、{c.get('duration_s')} 秒）")
+            print(f"  $ {c.get('command')}  （{_command_status(c)}、{c.get('duration_s')} 秒）")
         print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
         tail = it.verify.get("tail")
         if tail:

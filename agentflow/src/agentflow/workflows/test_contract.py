@@ -162,3 +162,25 @@ def test_verify_commands_in_system_prompt(workflow, run, run_workflow):
 
     assert f"- `{_VERIFY_PASS}`" in with_verify[0].system_prompt
     assert "検証（アプリが実行する）" not in without[0].system_prompt
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize(
+    "command, expected_code",
+    [pytest.param(_VERIFY_FAIL, 1, id="fail"), pytest.param(_VERIFY_PASS, 0, id="pass")],
+)
+def test_require_verify_when_all_done_at_start(
+    workflow, run, command, expected_code, run_workflow, workdir, log_file
+):
+    """起動時点で全完了でも、--require-verify なら検証の結果で終了コードが決まる（stop_reason は all_done）。"""
+    (workdir / "todo.json").write_text(
+        '{"tasks": [{"id": 1, "title": "t1", "status": "done"}]}', encoding="utf-8"
+    )
+
+    code, requests = run_workflow(workflow, run, [], verify=(command,), require_verify=True)
+
+    assert code == expected_code
+    assert requests == []
+    (run_dir,) = (log_file.parent / "runs").iterdir()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert (meta["exit_code"], meta["stop_reason"]) == (expected_code, "all_done")

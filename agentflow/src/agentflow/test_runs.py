@@ -188,7 +188,7 @@ def test_show_commit_and_verify_columns(tmp_path, capsys):
 
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
     line = next(line for line in out.splitlines() if line.startswith("01 "))
-    assert "01234567 +3/-1" in line and line.endswith("fail (boom)")
+    assert "01234567 +3/-1" in line and line.endswith("fail (pytest -x — 終了コード 1)")
 
     (it_dir / COMMIT_FILE).write_text("null", encoding="utf-8")
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
@@ -423,3 +423,62 @@ def test_show_resumed_from(tmp_path, capsys):
 
     _, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file))
     assert "続き: 20261130T000000Z-todo_runner-ffff" in out
+
+
+def test_show_verify_failure_names_command_not_last_line(tmp_path, capsys):
+    """make 経由の失敗でも、出力の最終行（make: Leaving directory ...）ではなく失敗したコマンドを出す。"""
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    (recorder.iteration_dir(1) / VERIFY_FILE).write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "tail": "error TS2304\nmake: Leaving directory '/x'",
+                "commands": [
+                    {"command": "make test", "exit_code": 0},
+                    {"command": "make lint", "exit_code": 2},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert line.endswith("fail (make lint — 終了コード 2)")
+    # 最後の検証が失敗したまま all_done（make_run は all_done で終える）
+    assert "警告: 最後の検証（反復 01）が失敗したまま全タスクが完了しました" in out
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ({"command": "slow", "exit_code": None, "timed_out": True}, "fail (slow — タイムアウト)"),
+        (
+            {"command": "nope", "exit_code": None, "error": "not found"},
+            "fail (nope — 起動できません: not found)",
+        ),
+    ],
+)
+def test_show_verify_failure_timeout_and_start_error(tmp_path, capsys, command, expected):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    (recorder.iteration_dir(1) / VERIFY_FILE).write_text(
+        json.dumps({"ok": False, "tail": "", "commands": [command]}), encoding="utf-8"
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert line.endswith(expected)
+
+
+def test_show_verify_failure_without_commands_falls_back_to_tail(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    (recorder.iteration_dir(1) / VERIFY_FILE).write_text(
+        json.dumps({"ok": False, "tail": "boom"}), encoding="utf-8"
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    line = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert line.endswith("fail (boom)")

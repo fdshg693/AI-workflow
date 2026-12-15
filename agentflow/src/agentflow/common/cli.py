@@ -132,7 +132,7 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --verify-timeout。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --verify-timeout。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -180,6 +180,14 @@ def add_loop_args(
         ),
     )
     parser.add_argument(
+        "--require-verify",
+        action="store_true",
+        help=(
+            "全タスクが完了しても最後の検証が失敗していたら終了コードを 1 にする（--verify が要る。"
+            "stop_reason は all_done のまま）。起動時点で全完了なら検証を 1 回走らせて決める"
+        ),
+    )
+    parser.add_argument(
         "--verify-timeout",
         type=int,
         default=VERIFY_TIMEOUT_SECONDS,
@@ -197,6 +205,8 @@ def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config
             f"不明な --model {args.model!r}（許可: {config.catalog.allowed_text()}）。"
             "実 ID はカタログの id に書いてください"
         )
+    if getattr(args, "require_verify", False) and not getattr(args, "verify", None):
+        parser.error("--require-verify は --verify と一緒に使います")
     for command in getattr(args, "verify", None) or ():
         try:
             parse_command(command)

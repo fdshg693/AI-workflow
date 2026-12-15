@@ -165,10 +165,12 @@ async def run(
     commit: bool = False,
     verify: Sequence[str] = (),
     verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
+    require_verify: bool = False,
 ) -> int:
     """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
 
-    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する
+    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する。
+    require_verify（--require-verify）は最後の検証が失敗したままの全完了を終了コード 1 にする
     （common/loop.py の run_loop を参照）。
     """
     max_iterations, max_stagnant = resolve_loop_limits(
@@ -257,6 +259,7 @@ async def run(
         commit=commit,
         verify=tuple(verify),
         verify_timeout=verify_timeout,
+        require_verify=require_verify,
     )
 
 
@@ -285,6 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             commit=args.commit,
             verify=args.verify or (),
             verify_timeout=args.verify_timeout,
+            require_verify=args.require_verify,
         )
     )
     return exit_code

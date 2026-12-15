@@ -287,3 +287,20 @@ def test_accept_commit_run_in_another_repository(tmp_path, monkeypatch, capsys):
     # (3) `agentflow runs list` が既定（作業先の .agentflow/logs/）でその実行を出す
     assert cli.main(["runs", "list"]) == 0
     assert run_id in capsys.readouterr().out
+
+
+def test_require_verify_without_verify_is_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(
+            [
+                "todo_runner",
+                "goal",
+                "--config",
+                str(EXAMPLE_CONFIG),
+                "--workdir",
+                str(tmp_path),
+                "--require-verify",
+            ]
+        )
+    assert exc_info.value.code == 2
+    assert "--require-verify は --verify と一緒に使います" in capsys.readouterr().err

@@ -677,3 +677,84 @@ def test_max_iterations_message_names_remaining_tasks_and_how_to_resume(
     assert "イテレーション上限（1 回）に達しました。中断します。" in out
     assert "残り 2 / 3 タスク" in out
     assert "同じ目標・同じ --workdir で起動し直すと続きから始まります" in out
+
+
+# --- 最後の検証が失敗したままの全完了（--require-verify） ---
+
+ALWAYS_FAIL = _py("import sys; print('lint error'); sys.exit(3)")
+ALWAYS_PASS = _py("print('ok')")
+
+
+@pytest.mark.parametrize(("require_verify", "exit_code"), [(False, 0), (True, 1)])
+def test_all_done_with_failed_last_verify_warns(
+    tmp_path, loop_setup, capsys, require_verify, exit_code
+):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        recorder=recorder,
+        verify=(ALWAYS_FAIL,),
+        require_verify=require_verify,
+    )
+
+    assert code == exit_code
+    meta = read_meta(recorder)
+    assert (meta["exit_code"], meta["stop_reason"]) == (exit_code, "all_done")
+    out = capsys.readouterr().out
+    assert "警告: 最後の検証が失敗したまま全タスクが完了しました" in out
+    assert "終了コード 3" in out
+    assert ("--require-verify のため終了コードは 1 です" in out) is require_verify
+
+
+def test_all_done_with_passing_verify_has_no_warning(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        verify=(ALWAYS_PASS,),
+        require_verify=True,
+    )
+
+    assert code == 0
+    assert "警告" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("command", "exit_code"), [(ALWAYS_FAIL, 1), (ALWAYS_PASS, 0)])
+def test_require_verify_runs_verify_when_all_done_at_start(
+    tmp_path, loop_setup, command, exit_code
+):
+    """起動時点で全完了でも、--require-verify なら検証を 1 回走らせて終了コードを決める（0 に化けない）。"""
+    core, _, _ = loop_setup
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path, lambda _: 0, recorder=recorder, verify=(command,), require_verify=True
+    )
+
+    assert code == exit_code
+    assert core.requests == []
+    assert read_meta(recorder)["stop_reason"] == "all_done"
+    assert (recorder.iteration_dir(1) / "stop.json").is_file()
+    assert (recorder.iteration_dir(1) / "verify.json").is_file()
+
+
+def test_without_require_verify_all_done_at_start_skips_verify(tmp_path, loop_setup, capsys):
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(tmp_path, lambda _: 0, recorder=recorder, verify=(ALWAYS_FAIL,))
+
+    assert code == 0
+    assert not (recorder.iteration_dir(1) / "verify.json").exists()
+
+
+def test_require_verify_needs_verify(tmp_path, loop_setup):
+    with pytest.raises(ValueError, match="verify"):
+        run_test_loop(tmp_path, lambda _: 0, require_verify=True)

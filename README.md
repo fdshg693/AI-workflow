@@ -2,7 +2,7 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここに置くものは `registry/repo-tools.yaml`・`ai-tools.yaml` に登録せず、付属スキル（`_plugin`）も持たない。
+`tools/` の配布 CLI と違い、ここに置くものは既定では `registry/repo-tools.yaml` に登録せず、付属スキルも持たない。例外は、他のリポジトリから使うインストール型の CLI（現在は `agentflow` だけ）。これは登録し、使い方スキルを [`_plugin/workflow-tools`](_plugin/workflow-tools/README.md) に置く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
@@ -15,7 +15,8 @@
 ### AI コーディングツールの CLI ラッパー
 
 - [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
-  - 他のリポジトリで使う: `uv tool install --editable '<AI>/workflow/agentflow[claude,codex,cursor,copilot]'`（使うコアの extra だけ）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
+  - 他のリポジトリで使う: `skill-tools install-tools agentflow`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
+  - 使い方スキル: [`agentflow-cli`](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)（`skill-tools install-skills agentflow-cli`）
 
 ### トリガーとアクション
 

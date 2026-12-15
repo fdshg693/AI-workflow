@@ -306,14 +306,22 @@ Copilot SDK は初回実行時に GitHub Releases から Copilot CLI を取得�
 ### 他のリポジトリで使う
 
 ```sh
-uv tool install --editable '<AI>/workflow/agentflow[claude,codex,cursor,copilot]'  # 使うコアの extra だけでよい
-agentflow list                                                                      # 登録済みワークフロー
+skill-tools install-tools agentflow   # claude コアだけ入る。source がローカル clone のときだけ使える
+agentflow list                        # 登録済みワークフロー
 mkdir -p ~/.config/agentflow && cp <AI>/workflow/agentflow/config.example.toml ~/.config/agentflow/config.toml
 cd <別のリポジトリ> && agentflow minimal_agent --model <エイリアス>
 ```
 
+- claude 以外のコアも使うなら、使う extra をすべて並べて入れ直す。skill-tools を使わずに入れるときも同じコマンドでよい
+
+  ```sh
+  uv tool install --reinstall --editable "<AI>/workflow/agentflow[claude,codex,cursor,copilot]"
+  ```
+
+- `skill-tools install-tools agentflow`（引数なしの `install-tools` も含む）をもう一度実行すると、extra は `[claude]` だけに戻る。ほかのコアを使っていたら上のコマンドで入れ直す
+- 使い方スキルは `skill-tools install-skills agentflow-cli` で入れる
 - 作業先だけ設定を変えるなら `<project_root>/.agentflow/config.toml` に置く（手で作ってよい。`.agentflow/.gitignore` は agentflow が書く）。API キーは `~/.config/agentflow/.env` か環境変数に置く（[設定とログの場所](#設定とログの場所)）
-- editable なのでワークフローを足しても入れ直しは要らない（`workflows/registry.py` に 1 行足すだけ）。extra を変えたときだけ `uv tool install --editable ... --reinstall`
+- editable なのでワークフローを足しても入れ直しは要らない（`workflows/registry.py` に 1 行足すだけ）。extra を変えたときだけ上のコマンドで入れ直す
 - cline コアは editable インストールでだけ動く（bridge の `node_modules` はアンブレラで `pnpm install` したソースツリーにある）
 - アンブレラの中で CLI を入れずに使うなら `uv run agentflow <workflow>`
 

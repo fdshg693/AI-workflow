@@ -10,6 +10,7 @@
 | [copilot](copilot/AGENTS.md)         | GitHub Copilot SDK                                                      |
 | [copilot_cli](copilot_cli/AGENTS.md) | GitHub Copilot CLI（SDK ではなく `copilot` コマンドを子プロセスで起動） |
 | [cline](cline/AGENTS.md)             | Cline SDK（Node。ブリッジ経由）                                         |
+| [agy](agy/AGENTS.md)                 | Antigravity CLI（`agy` コマンドを子プロセスで起動）                     |
 
 各コアの挙動（権限・保護・上限・認証）と確認状況は [`../AGENTS.md` のコア一覧](../../../AGENTS.md#コア一覧)、コアを足す手順は [同・コアを足す手順](../../../AGENTS.md#コアを足す手順)。
 
@@ -27,7 +28,7 @@
 
 例外: SDK が Node 専用のコア（cline）は、SDK を遅延 import する代わりに `run()` の中で Node のブリッジを子プロセスとして起動する。依存は extra ではなく pnpm のパッケージ（`cores/<name>/bridge/`）で、契約テストは `NODE_BRIDGES` に載せて「依存が無いときのエラーに `pnpm install` が入る」ことを確かめる。
 
-例外: 手元の CLI を包むコア（copilot_cli）は、`run()` の中で CLI のバイナリ（`[cores.<name>] command` で場所を変えられる）を `shutil.which` で解決して子プロセスとして起動する。依存は extra でも pnpm でもなく、契約テストは `CLI_BINARIES` に載せて「バイナリが無いときのエラーにインストール方法が入る」ことを、PATH を空にして本物の CLI を起動せずに確かめる。単体テストは SDK のスタブの代わりに偽の CLI のスクリプトを使う。
+例外: 手元の CLI を包むコア（copilot_cli、agy）は、`run()` の中で CLI のバイナリ（`[cores.<name>] command` で場所を変えられる）を `shutil.which` で解決して子プロセスとして起動する。依存は extra でも pnpm でもなく、契約テストは `CLI_BINARIES` に載せて「バイナリが無いときのエラーにインストール方法が入る」ことを、PATH を空にして本物の CLI を起動せずに確かめる。単体テストは SDK のスタブの代わりに偽の CLI のスクリプトを使う。
 
 型引数（`Core[Config, Provider, Limits, Options]`）は parse_* の戻り値の型で、同じ値が `AgentRequest[...]` の同名フィールドで run() に届く。プロバイダに対応しないコアは Provider を `NoReturn` にし、parse_provider で `checker.fail` する。
 

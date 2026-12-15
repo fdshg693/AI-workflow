@@ -14,7 +14,7 @@
 
 ### AI コーディングツールの CLI ラッパー
 
-- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
+- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
   - 他のリポジトリで使う: `uv tool install --editable '<AI>/workflow/agentflow[claude,codex,cursor,copilot]'`（使うコアの extra だけ）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
 
 ### トリガーとアクション

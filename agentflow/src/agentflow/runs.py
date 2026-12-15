@@ -156,6 +156,12 @@ def _copilot_cli_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, 
     return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
 
 
+def _agy_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
+    return {
+        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show antigravity:{result['session_id']}"
+    }
+
+
 def _codex_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
     home = (result.get("extra") or {}).get("codex_home") or log_dir / "codex_home"
     return {
@@ -173,6 +179,7 @@ TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = 
     "codex": _codex_transcript,
     "cline": _cline_transcript,
     "copilot_cli": _copilot_cli_transcript,
+    "agy": _agy_transcript,
 }
 
 

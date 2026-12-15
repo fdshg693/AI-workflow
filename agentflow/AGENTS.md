@@ -1,6 +1,6 @@
 # agentflow/ — AI エージェント非依存のワークフロー基盤
 
-`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
+`claude-wrapper` の 3 ワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）を、Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）のどれでも動かせるようにするための置き場。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）を、設定ファイルでエージェントごと差し替えられる。
 
 各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
 
@@ -133,7 +133,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-dir`（ワークフローと同じ解決順）か `--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の agentflow のログなど）を読める
-- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex は `AGENT_LOGS_CODEX_DIR=<専用 home> uv run --project <アンブレラ> agent-logs show codex:<session_id>` を出す（実データの読み出しを確認済み。思考は記録される範囲のみ）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl`、cline は `<ログディレクトリ>/cline_home/<session_id>.jsonl` のパスを出す。未対応のコアは `--iteration N --events` を見る
+- セッションの全文は読み込まず、`show` の末尾に開き方を出す。claude コアは `uv run --project <アンブレラ> agent-logs show claude:<session_id>`、agy コアは `uv run --project <アンブレラ> agent-logs show antigravity:<session_id>`（思考・ツール呼び出し・結果まで読める）。codex は `AGENT_LOGS_CODEX_DIR=<専用 home> uv run --project <アンブレラ> agent-logs show codex:<session_id>` を出す（実データの読み出しを確認済み。思考は記録される範囲のみ）。copilot_cli は専用 home の `session-state/<session_id>/events.jsonl`、cline は `<ログディレクトリ>/cline_home/<session_id>.jsonl` のパスを出す。未対応のコアは `--iteration N --events` を見る
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
 - 表の VERIFY は `pass` / `fail` に、`verify.json` の `tail` の最後の空でない行（前後の `=` を除く）を括弧で添える。成功なら最後のコマンド、失敗なら失敗したコマンドの出力の最終行（pytest なら `185 passed, 1 skipped in 3.2s`）
@@ -150,7 +150,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の依存の区分のどれか 1 つに足す。Python の SDK は `SDK_MODULES`、Node のブリッジは `NODE_BRIDGES`、CLI のバイナリを子プロセスで起動するコアは `CLI_BINARIES`。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
-   - 手元の CLI を子プロセスで起動するコア（例: copilot_cli）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
+   - 手元の CLI を子プロセスで起動するコア（例: copilot_cli、agy）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方を決める
 
 ## コア一覧
@@ -163,6 +163,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 | [copilot](src/agentflow/cores/copilot/core.py)         | `copilot` | SDK スタブで確認済み。実 API は未確認                                                                                         |
 | [copilot_cli](src/agentflow/cores/copilot_cli/core.py) | （CLI）   | 実 API で確認済み（2026-12-04。CLI 1.0.119。3 ワークフロー・Claude との混在・todo.json の読み書きの拒否・上限・タイムアウト） |
 | [cline](src/agentflow/cores/cline/core.py)             | （pnpm）  | 実 API で確認済み（2026-11-26。3 ワークフロー・Claude との混在・保護・上限・中断）                                            |
+| [agy](src/agentflow/cores/agy/core.py)                 | （CLI）   | 実 CLI で確認済み（2026-12-04。Windows・3 ワークフロー・Claude との混在・保護・上限・タイムアウト・`runs.py`）                |
 
 ### cores/claude
 
@@ -262,6 +263,27 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
 
+### cores/agy
+
+- Antigravity CLI バイナリ（`agy`、`[cores.agy] command` で差し替え可、既定 `agy`）を子プロセス実行する（追加の Python extra・pnpm 依存は不要）。`--input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> [--effort <effort>] --settings <一時 JSON>` で起動し、プロンプトは `stdin` に 1 行の JSON（`{"event":"user","message":{"content": ...}}`）として渡してすぐ閉じる（Windows のコマンドライン長・改行・先頭 `-` の問題を回避）。一時 JSON は終了時に削除する
+- `--system-prompt` フラグが無いため `system_prompt = "prepend"` とし、共通層がプロンプト先頭へ付与する
+- 権限・保護は一時 `--settings` JSON の `permissions.deny`（常に `Deny > Ask > Allow`）で事前に拒否する（`can_disable_shell = true`、`protection = "pre-deny"`）。常時 `command(*)`・`mcp(*)`・`read_url(*)`・`execute_url(*)` を拒否し、`read-only` では `agentMode = ""` と `write_file(*)` 拒否、`workspace-write` では `agentMode = "accept-edits"`・`toolPermission = "request-review"`・`allowNonWorkspaceAccess = false`・`enableTerminalSandbox = false`・`artifactReviewPolicy = "always-proceed"`・`disableSlashCommands = true` を設定する。`protected_paths` は `workdir` 配下なら相対 POSIX パス、外なら絶対 POSIX パスに変換し、`read_file(<path>)` と `write_file(<path>)` の両方を `deny` に入れる（`write_file(<path>)` ルールは `write_file` だけでなく `edit_file` も事前拒否することを実 CLI で確認済み）。さらに共通層の事後検査が重なる
+- 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）
+- `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` 累計および `result.usage` の `total_tokens`）が必須。上限を超えたら子プロセスを終了して `limit_exceeded` を返す。`cost_usd` は取得できないため常に null
+- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-4-hydrogen-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
+- ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `runs.py show` が出す `agent-logs show antigravity:<session_id>` で参照できる
+
+実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。以下はアンブレラのルートから実行する。
+
+```sh
+uv run agentflow minimal_agent --model agy-hydrogen
+uv run agentflow todo_runner "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-hydrogen
+uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-hydrogen" --workdir <dir> --model haiku
+```
+
+読み取り専用の確認では `write_file(*)` が事前拒否されてファイルは生成されず、保護ファイル（`todo.json`）では `read_file`・`write_file`・`edit_file` のいずれも事前拒否されて `violations` は空だった。極小の `max_steps` / `max_total_tokens` で `limit_exceeded`、短い `timeout_seconds` で `timeout` となり子プロセス `agy.exe` が残留しないこと、`options.agy.effort = "low"`（ベーススラッグ `gemini-4-hydrogen`）および `runs.py` / `agent-logs show antigravity:<session_id>` も確認済み。
+
 ## セットアップ
 
 ```sh
@@ -270,6 +292,7 @@ cp .env.example .env                 # 使うコアの API キーだけ埋める
 uv sync --package agentflow --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
 CODEX_HOME="$(pwd)/.agentflow/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき（ログディレクトリごとに要る）
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
+agy auth login                       # agy を使うとき（事前に https://antigravity.google/docs/install から導入。GEMINI_API_KEY 等でも可）
 ```
 
 Codex の専用 home はユーザーの設定・認証を引き継がない。ログディレクトリを消すと認証と rollout も消える。

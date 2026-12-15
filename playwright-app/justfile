@@ -14,8 +14,13 @@ setup:
     mise exec -- pnpm install
 
 # Create .env from .env.example (no-op when it already exists)
+[windows]
 env:
     if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+
+[unix]
+env:
+    [ -e .env ] || cp .env.example .env
 
 # Install the browser binaries Playwright needs
 install-browsers:
@@ -46,6 +51,12 @@ cost-html target="tests/generated/" html="cost_dashboard.html":
     mise exec -- uv run python -m scripts.internal.cost_summary {{target}} --html {{html}}
 
 # Delete __pycache__ / playwright-report / test-results
+[windows]
 clean:
     Get-ChildItem -Path . -Recurse -Directory -Filter __pycache__ | Where-Object { $_.FullName -notmatch 'node_modules' } | Remove-Item -Recurse -Force
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue playwright-report, test-results
+
+[unix]
+clean:
+    find . -name node_modules -prune -o -type d -name __pycache__ -prune -exec rm -rf {} +
+    rm -rf playwright-report test-results

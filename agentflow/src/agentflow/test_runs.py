@@ -149,6 +149,24 @@ def test_show_table_and_transcript(tmp_path, capsys):
     assert data["transcripts"][0]["command"].endswith("agent-logs show claude:sess-1234-abcd")
 
 
+def test_show_transcript_for_agy_core(tmp_path, capsys):
+    run_id = "20261204T000000Z-todo_runner-abcd"
+    recorder, log_file = make_run(tmp_path, run_id, session_id="conv-agy-9999")
+    result_path = recorder.iteration_dir(1) / "result.json"
+    result_data = json.loads(result_path.read_text(encoding="utf-8"))
+    result_data["core"] = "agy"
+    result_path.write_text(json.dumps(result_data), encoding="utf-8")
+    capsys.readouterr()
+
+    code, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file))
+    assert code == 0
+    assert "agent-logs show antigravity:conv-agy-9999" in out
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file), "--json")
+    data = json.loads(out)
+    assert data["transcripts"][0]["command"].endswith("agent-logs show antigravity:conv-agy-9999")
+
+
 def test_show_commit_and_verify_columns(tmp_path, capsys):
     recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
     it_dir = recorder.iteration_dir(1)

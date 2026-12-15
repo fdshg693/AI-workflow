@@ -19,6 +19,7 @@ CORE_MODULES: dict[str, str] = {
     "copilot": "agentflow.cores.copilot",
     "copilot_cli": "agentflow.cores.copilot_cli",
     "cline": "agentflow.cores.cline",
+    "agy": "agentflow.cores.agy",
 }
 
 

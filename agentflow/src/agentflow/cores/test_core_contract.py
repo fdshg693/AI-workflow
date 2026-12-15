@@ -36,6 +36,7 @@ NODE_BRIDGES = {
 # 依存は extra でも pnpm でもない手元の CLI なので、無いときのエラーにはインストール方法が入る
 CLI_BINARIES = {
     "copilot_cli": "copilot",
+    "agy": "agy",
 }
 NAMES = sorted(CORE_MODULES)
 checker = Checker(Path("config.toml"))

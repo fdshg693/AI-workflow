@@ -1,6 +1,7 @@
 """単一コマンド `agentflow`（cli.py）・ワークフロー登録表・--config / --log-dir の事前パースのテスト。"""
 
 import inspect
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,19 @@ def test_help_prints_usage(capsys):
     code, out, _ = run_cli(capsys, "help")
     assert code == 0
     assert "usage: agentflow" in out
+
+
+def test_version_prints_one_line_without_config(tmp_path, monkeypatch, capsys):
+    """設定がどこにも無くても、pyproject.toml の版数だけを出し、何も作らない。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENTFLOW_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    pyproject = tomllib.loads((AGENTFLOW_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    code, out, err = run_cli(capsys, "--version")
+    assert code == 0
+    assert out == f"agentflow {pyproject['project']['version']}\n"
+    assert err == ""
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_unknown_workflow_fails_with_known_names(capsys):

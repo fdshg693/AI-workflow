@@ -29,6 +29,13 @@ def count_done(state: dict | None) -> int:
     return sum(1 for t in state["tasks"] if isinstance(t, dict) and t.get("status") == "done")
 
 
+def count_open(state: dict | None) -> int:
+    """done でないタスクの数（todo.json が無い・壊れていれば 0）。"""
+    if not state:
+        return 0
+    return len(state["tasks"]) - count_done(state)
+
+
 def is_all_done(state: dict | None) -> bool:
     if not state or state["parse_error"] or not state["tasks"]:
         return False

@@ -2,7 +2,8 @@
 
 起動ごとに run_id を振り、`<log_file の親>/runs/<run_id>/` に次を残す。
 
-- meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限）と終わり方（exit_code・stop_reason・合計）
+- meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限・続きにあたる前の run_id）と
+  終わり方（exit_code・stop_reason・合計）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
   prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.paths import default_log_file, prepare_log_dir
+from agentflow.common.todo import is_all_done, load_todo_state
 
 if TYPE_CHECKING:
     from agentflow.common.verify import VerifyResult
@@ -109,6 +111,13 @@ def git_info(workdir: Path) -> dict[str, str | None] | None:
     }
 
 
+def _real(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path.absolute()
+
+
 def _sha256(path: Path | None) -> str | None:
     if path is None or not path.is_file():
         return None
@@ -157,6 +166,7 @@ class RunRecorder:
             "state_files": list(self.state_files),
             "limits": {},
             "components": {},
+            "resumed_from": None,
             "started_at": None,
             "finished_at": None,
             "exit_code": None,
@@ -172,10 +182,41 @@ class RunRecorder:
     def start(self, **limits: int) -> None:
         """実行ディレクトリと meta.json（開始時点）を作り、run_id を表示する。"""
         prepare_log_dir(self.run_dir.parent.parent)
+        resumed_from = self._find_resumed_run()
         self.run_dir.mkdir(parents=True, exist_ok=False)
-        self._meta.update(started_at=_iso(_now()), limits=limits, git=git_info(self.workdir))
+        self._meta.update(
+            started_at=_iso(_now()),
+            limits=limits,
+            git=git_info(self.workdir),
+            resumed_from=resumed_from,
+        )
         self._write_meta()
         print(f"実行 ID: {self.run_id}（記録: {self.run_dir}）", flush=True)
+        if resumed_from is not None:
+            print(f"続き: {resumed_from}（未完了の todo.json から再開）", flush=True)
+
+    def _find_resumed_run(self) -> str | None:
+        """未完了の todo.json があるとき、その続きにあたる前の run_id を返す。
+
+        同じログディレクトリの記録のうち、ワークフローと workdir の実パスが一致し、
+        stop_reason が all_done 以外の最新のもの。todo.json が無い・全完了・壊れている・見つからないなら None。
+        """
+        state = load_todo_state(self.workdir)
+        if state is None or state["parse_error"] or is_all_done(state):
+            return None
+        workdir = _real(self.workdir)
+        for run_dir in list_run_dirs_in(self.run_dir.parent):
+            if run_dir.name == self.run_id:
+                continue
+            try:
+                meta = read_meta(run_dir)
+            except (OSError, ValueError):
+                continue
+            if meta.get("workflow") != self.workflow or meta.get("stop_reason") == "all_done":
+                continue
+            if meta.get("workdir") and _real(Path(meta["workdir"])) == workdir:
+                return str(meta.get("run_id") or run_dir.name)
+        return None
 
     def finish(
         self, exit_code: int | None, stop_reason: StopReason, error: str | None = None
@@ -340,7 +381,11 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 def list_run_dirs(log_file: Path | None = None) -> list[Path]:
     """meta.json を持つ実行ディレクトリを新しい順に返す（run_id の名前順 = 時刻順）。"""
-    root = runs_dir(log_file)
+    return list_run_dirs_in(runs_dir(log_file))
+
+
+def list_run_dirs_in(root: Path) -> list[Path]:
+    """root（runs/）の下の、meta.json を持つ実行ディレクトリを新しい順に返す。"""
     if not root.is_dir():
         return []
     dirs = [d for d in root.iterdir() if (d / META_FILE).is_file()]

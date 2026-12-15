@@ -652,3 +652,28 @@ def test_verify_output_formatter_change_is_committed(tmp_path, loop_setup):
     files = git(workdir, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert sorted(files) == ["a.txt", "formatted.txt"]
     assert "Verify: pass (1)" in git(workdir, "log", "-1", "--format=%b")
+
+
+def test_max_iterations_message_names_remaining_tasks_and_how_to_resume(
+    tmp_path, loop_setup, capsys
+):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    (tmp_path / "todo.json").write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {"id": 1, "status": "done"},
+                    {"id": 2, "status": "pending"},
+                    {"id": 3, "status": "in_progress"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert run_test_loop(tmp_path, lambda _: call, max_iterations=1) == 1
+    out = capsys.readouterr().out
+    assert "イテレーション上限（1 回）に達しました。中断します。" in out
+    assert "残り 2 / 3 タスク" in out
+    assert "同じ目標・同じ --workdir で起動し直すと続きから始まります" in out

@@ -20,7 +20,13 @@ from agentflow.common.git_step import (
 from agentflow.common.interface import Access, AgentEvent, AgentResult
 from agentflow.common.run import print_event, run_agent
 from agentflow.common.run_record import RunRecorder, StopReason
-from agentflow.common.todo import load_todo_state, newly_done_titles
+from agentflow.common.todo import (
+    TODO_FILE,
+    count_open,
+    is_all_done,
+    load_todo_state,
+    newly_done_titles,
+)
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, VerifyResult, failure_prompt, run_verify
 
 PostRun = TypeVar("PostRun")
@@ -222,8 +228,21 @@ async def _iterate(
                 print(stagnant_message(stagnant), flush=True)
                 return 1, "stagnant"
 
-    print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
+    print(max_iterations_message(workdir, max_iterations), flush=True)
     return 1, "max_iterations"
+
+
+def max_iterations_message(workdir: Path, max_iterations: int) -> str:
+    """上限で止まったときの表示。todo.json が読めれば残りのタスク数と、続きから再開する方法を添える。"""
+    lines = [f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。"]
+    state = load_todo_state(workdir)
+    if state is not None and not state["parse_error"] and not is_all_done(state):
+        lines.append(
+            f"残り {count_open(state)} / {len(state['tasks'])} タスク（{workdir / TODO_FILE}）。"
+            f"{TODO_FILE} を残したまま同じ目標・同じ --workdir で起動し直すと続きから始まります"
+            "（--max-iterations は残りの分でよい）。"
+        )
+    return "\n".join(lines)
 
 
 def _commit(

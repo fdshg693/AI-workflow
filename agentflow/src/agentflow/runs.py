@@ -271,6 +271,10 @@ def cmd_show(args: argparse.Namespace) -> None:
     print(f"ワークフロー: {meta.get('workflow')}  workdir: {meta.get('workdir')}")
     print(f"目標: {_cut(meta.get('goal'), 200)}")
     print(f"開始: {meta.get('started_at')}  終了: {meta.get('finished_at') or '（未記録）'}")
+    if meta.get("resumed_from"):
+        print(
+            f"続き: {meta['resumed_from']}（この実行は、その実行の todo.json の続きから始まった）"
+        )
     print(
         f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
         + (f"  error: {_cut(meta.get('error'), 120)}" if meta.get("error") else "")

@@ -410,3 +410,16 @@ def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
         shlex.split(runs._transcript(result, logs)["command"])[0]
         == f"AGENT_LOGS_CODEX_DIR={logs / 'codex_home'}"
     )
+
+
+def test_show_resumed_from(tmp_path, capsys):
+    run_id = "20261201T000000Z-todo_runner-aaaa"
+    recorder, log_file = make_run(tmp_path, run_id)
+    meta_path = recorder.run_dir / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["resumed_from"] = "20261130T000000Z-todo_runner-ffff"
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file))
+    assert "続き: 20261130T000000Z-todo_runner-ffff" in out

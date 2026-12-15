@@ -57,6 +57,14 @@ def test_refuses_other_branch(tmp_path):
     assert "dogfood/" in check_commit_ready(repo, STATE)
 
 
+def test_custom_branch_prefixes(tmp_path):
+    repo = make_repo(tmp_path / "repo", branch="feature/agent-x")
+    assert check_commit_ready(repo, STATE, ("agent/", "feature/")) is None
+    reason = check_commit_ready(repo, STATE, ("agent/",))
+    assert "agent/" in reason and "feature/agent-x" in reason
+    assert "dogfood/" in check_commit_ready(repo, STATE)  # 既定は dogfood/
+
+
 def test_refuses_detached_head(tmp_path):
     repo = make_repo(tmp_path / "repo")
     git(repo, "switch", "-q", "--detach")

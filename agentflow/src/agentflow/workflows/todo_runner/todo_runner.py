@@ -260,6 +260,7 @@ async def run(
         verify=tuple(verify),
         verify_timeout=verify_timeout,
         require_verify=require_verify,
+        commit_branch_prefixes=config.commit_branch_prefixes,
     )
 
 

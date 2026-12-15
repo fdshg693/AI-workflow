@@ -106,7 +106,8 @@ ID を通知するコアでは、タイムアウト時も判明済みの `sessio
 
 `todo_runner` / `todo_detail_runner` に `--commit` を付けると、各反復の後（`after_run` と state の写しの後、異常終了の判定の前）で workdir 配下の差分を `git commit --no-verify` する。ドッグフーディング用で、既定では無効。
 
-- 起動できるのは、workdir が Git のワークツリーで、ブランチが `dogfood/` で始まり、state ファイル（`todo.json` / `NEXT.md` / `RESULT.json`）以外に未コミットの変更が無く、リポジトリ全体でステージ済みの変更も無いときだけ。満たさなければ実行ディレクトリを作らずに exit 1
+- 起動できるのは、workdir が Git のワークツリーで、ブランチが許可した接頭辞（既定 `dogfood/`）で始まり、state ファイル（`todo.json` / `NEXT.md` / `RESULT.json`）以外に未コミットの変更が無く、リポジトリ全体でステージ済みの変更も無いときだけ。満たさなければ実行ディレクトリを作らずに exit 1
+- 許可する接頭辞は `config.toml` の省略可能な表 `[git]` の `commit_branch_prefixes`（文字列の配列、既定 `["dogfood/"]`）で変えられる。空の配列・空文字は拒否する（全ブランチで動いてしまうため）。0.2.0 より前の agentflow はこの表を未知のキーとして拒否する
 - ステージは `git add -A -- . ':(exclude)<state ファイル>'`（cwd = workdir）。workdir の外と state ファイルはコミットしない（state の推移は実行ディレクトリの写しで追う）
 - 異常終了・違反の回もコミットしてから中断する。キャンセル（Ctrl+C）の回はコミットしない。コミットに失敗したら `stop_reason = commit_failed` で中断
 - 件名は `dogfood(<workflow>): iter <N> <新しく done になったタスク名、無ければ outcome>`。本文のトレーラは `Run-Id:` / `Iteration:` / `Component:` / `Model:` / `Outcome:`（`success` / `failed` などの status、違反があれば `violation`）/ `Verify:`（`--verify` のときだけ。`pass (<コマンド数>)` か `fail (<何番目>/<実行数>: <終了コード N・タイムアウトなど>)`）

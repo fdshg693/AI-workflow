@@ -9,7 +9,7 @@ description: Runs one dogfooding cycle of workflow/agentflow — has todo_runner
 meta:
   tag: []
   description: no description
-  version: 1.0.2
+  version: 1.0.3
 ---
 
 # agentflow のドッグフーディング
@@ -94,4 +94,4 @@ findings の改善案を `backlog.md` に足す（agentflow 自身の改善を�
 - worktree の中の `dogfood.py` を実行する（アンブレラが見つからないので止まる）。必ずメインのチェックアウトの `<S>`
 - dogfood ブランチを push する、メインのブランチへ直接 merge する（取り込みは squash + committing だけ）
 - `--verify` に秘密情報を出すコマンドを渡す（出力が次のプロンプトに入る）
-- 普段のブランチで `--commit` を使う（`dogfood/` 以外では起動を拒否される）
+- 普段のブランチで `--commit` を使う（既定では `dogfood/` 以外のブランチで起動を拒否される。接頭辞は `config.toml` の `[git] commit_branch_prefixes` で変えられるが、ドッグフーディングでは `dogfood/<slug>` の worktree を使う）

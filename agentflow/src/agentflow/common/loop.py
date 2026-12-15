@@ -12,6 +12,7 @@ import anyio
 
 from agentflow.common.config import Config, Resolved
 from agentflow.common.git_step import (
+    DEFAULT_COMMIT_BRANCH_PREFIXES,
     GitStepError,
     build_message,
     check_commit_ready,
@@ -72,6 +73,7 @@ async def run_loop(
     verify: tuple[str, ...] = (),
     verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
     require_verify: bool = False,
+    commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す。
 
@@ -87,7 +89,7 @@ async def run_loop(
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
     渡さなければ記録はせず、写しや保存の手順も飛ばす。prepare が 0/1 を返した回は stop.json に理由を残す。
 
-    commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（dogfood/ ブランチ・
+    commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（commit_branch_prefixes で始まるブランチ・
     state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
     common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
 
@@ -119,7 +121,7 @@ async def run_loop(
     if commit:
         if recorder is None:
             raise ValueError("commit=True には recorder が必要です")
-        reason = check_commit_ready(workdir, recorder.state_files)
+        reason = check_commit_ready(workdir, recorder.state_files, commit_branch_prefixes)
         if reason is not None:
             print(f"--commit で起動できません: {reason}", flush=True)
             return 1

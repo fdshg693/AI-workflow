@@ -165,7 +165,8 @@ def add_loop_args(
         action="store_true",
         help=(
             "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
-            "dogfood/ で始まるブランチで、開始時に差分が無いときだけ起動できる"
+            f"{' / '.join(config.commit_branch_prefixes)} で始まるブランチ（config.toml の"
+            " [git] commit_branch_prefixes）で、開始時に差分が無いときだけ起動できる"
         ),
     )
     parser.add_argument(

@@ -184,3 +184,22 @@ def test_require_verify_when_all_done_at_start(
     (run_dir,) = (log_file.parent / "runs").iterdir()
     meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
     assert (meta["exit_code"], meta["stop_reason"]) == (expected_code, "all_done")
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_branch_prefixes_from_config(workflow, run, run_workflow, workdir, log_file):
+    """config.toml の [git] commit_branch_prefixes が run_loop の起動時検査に渡る。"""
+    make_repo(workdir, branch="agent/x")
+
+    _, requests = run_workflow(
+        workflow,
+        run,
+        [FakeStep()],
+        max_iterations=1,
+        commit=True,
+        config_extra='[git]\ncommit_branch_prefixes = ["agent/"]',
+    )
+
+    assert requests  # 起動できた
+    _, refused = run_workflow(workflow, run, [FakeStep()], max_iterations=1, commit=True)
+    assert refused == []

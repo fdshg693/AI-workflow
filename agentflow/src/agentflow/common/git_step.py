@@ -1,6 +1,6 @@
 """反復ごとの強制コミット（`--commit`）。
 
-`dogfood/` で始まるブランチでだけ使う。各反復の後で workdir 配下の差分（state ファイルを除く）を
+許可したブランチ（既定は `dogfood/` で始まるもの。config.toml の `[git] commit_branch_prefixes` で変えられる）でだけ使う。各反復の後で workdir 配下の差分（state ファイルを除く）を
 `git commit --no-verify` で確定し、トレーラ（`Run-Id:` / `Iteration:` など）で実行記録と結ぶ。
 コミットの作成者は Git の設定のまま（identity や署名の設定は呼び出し側のリポジトリに任せる）。
 """
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-DOGFOOD_BRANCH_PREFIX = "dogfood/"
+DEFAULT_COMMIT_BRANCH_PREFIXES: tuple[str, ...] = ("dogfood/",)
 GIT_TIMEOUT_SECONDS = 60
 SUBJECT_WIDTH = 72  # コミット件名の目安の字数（超えたら末尾を … に置き換える）
 
@@ -76,18 +76,23 @@ def repo_state(workdir: Path, exclude: Sequence[str] = ()) -> RepoState:
     )
 
 
-def check_commit_ready(workdir: Path, exclude: Sequence[str] = ()) -> str | None:
-    """`--commit` で起動できるなら None、できなければ理由を返す。"""
+def check_commit_ready(
+    workdir: Path,
+    exclude: Sequence[str] = (),
+    prefixes: Sequence[str] = DEFAULT_COMMIT_BRANCH_PREFIXES,
+) -> str | None:
+    """`--commit` で起動できるなら None、できなければ理由を返す。prefixes はブランチ名に許す接頭辞。"""
     try:
         state = repo_state(workdir, exclude)
     except GitStepError as exc:
         return str(exc)
     if not state.is_repo:
         return f"{workdir} は Git のワークツリーではありません"
-    if state.branch is None or not state.branch.startswith(DOGFOOD_BRANCH_PREFIX):
+    if state.branch is None or not state.branch.startswith(tuple(prefixes)):
         return (
-            f"--commit は {DOGFOOD_BRANCH_PREFIX} で始まるブランチでだけ使えます"
-            f"（今: {state.branch or 'detached HEAD'}）"
+            f"--commit は {' / '.join(prefixes)} で始まるブランチでだけ使えます"
+            f"（今: {state.branch or 'detached HEAD'}。"
+            "変えるには config.toml の [git] commit_branch_prefixes）"
         )
     if state.dirty or state.staged:
         excluded = "・".join(exclude)

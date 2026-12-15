@@ -43,6 +43,6 @@ agentflow todo_runner "達成したい目標" --workdir <作業ディレクト�
 
 主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 呼び出し 1 行で記録する。
 
-`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
+`--commit` を付けると各反復の差分を `git commit --no-verify` する（許可した接頭辞のブランチ。既定は `dogfood/` で始まるもので、`config.toml` の `[git] commit_branch_prefixes` で変えられる。開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
 
 `--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。最後の検証が失敗したまま全完了したら警告を出し、`--require-verify` ならそのとき終了コードを 1 にする。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとの検証--verify)。

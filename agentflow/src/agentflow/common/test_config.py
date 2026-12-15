@@ -255,6 +255,22 @@ def test_provider_parsed_by_core(mixed):
             "[workflows.todo_detail_runner.components.other]",
             "workflows.todo_detail_runner.components.other",
         ),
+        (
+            "[cores.claude]",
+            "[git]\ncommit_branch_prefixes = []\n[cores.claude]",
+            "git.commit_branch_prefixes",
+        ),
+        (
+            "[cores.claude]",
+            '[git]\ncommit_branch_prefixes = [""]\n[cores.claude]',
+            "git.commit_branch_prefixes[0]",
+        ),
+        (
+            "[cores.claude]",
+            '[git]\ncommit_branch_prefixes = "agent/"\n[cores.claude]',
+            "git.commit_branch_prefixes",
+        ),
+        ("[cores.claude]", "[git]\nother = 1\n[cores.claude]", "git.other"),
     ],
 )
 def test_invalid_config(mixed, old, new, key):
@@ -285,3 +301,18 @@ def test_unreferenced_provider(mixed):
     mixed.write_text(MIXED + '\n[providers.unused]\napi_key_env = "X"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="providers.unused"):
         load(mixed)
+
+
+def test_commit_branch_prefixes_default_and_override(mixed):
+    mixed.write_text(MIXED, encoding="utf-8")
+    assert load(mixed).commit_branch_prefixes == ("dogfood/",)
+
+    mixed.write_text(
+        MIXED.replace(
+            "[cores.claude]",
+            '[git]\ncommit_branch_prefixes = ["agent/", "bot/"]\n[cores.claude]',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    assert load(mixed).commit_branch_prefixes == ("agent/", "bot/")

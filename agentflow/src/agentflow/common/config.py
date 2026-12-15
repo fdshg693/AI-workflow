@@ -1,6 +1,6 @@
 """agentflow/config.toml の読み込みと検証。
 
-共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds）はここで検証する。
+共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]）はここで検証する。
 コア固有の部分（`[cores.<name>]`・`[providers.<p>]`・`limits.<core>`・`options.<core>`）は、
 登録表から引いたコアの parse_* に渡して検証させる。秘密キーの検出はそれより先に設定全体へかける。
 設定キーの意味は agentflow/config.example.toml のコメントが正。
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agentflow.common.git_step import DEFAULT_COMMIT_BRANCH_PREFIXES
 from agentflow.common.interface import Core
 from agentflow.common.paths import resolve_config_path
 from agentflow.common.registry import Registry, default_registry
@@ -144,6 +145,8 @@ class Config:
         repr=False
     )  # プロバイダ名 → コア名 → parse_provider の戻り値
     cores: dict[str, Core] = field(repr=False)
+    # `--commit` を許すブランチ名の接頭辞（[git] commit_branch_prefixes）
+    commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
 
     def workflow(self, name: str) -> WorkflowConfig:
         return self.workflows[name]
@@ -217,7 +220,7 @@ def load_config(
     specs = WORKFLOW_SPECS if workflows is None else workflows
     c = Checker(path)
     c.no_secrets(data)
-    c.table(data, "config", {"models", "cores", "providers", "workflows"})
+    c.table(data, "config", {"models", "cores", "providers", "workflows", "git"})
 
     # --- コア ---
     cores: dict[str, Core] = {}
@@ -321,7 +324,13 @@ def load_config(
             )
         result[wname] = WorkflowConfig(wname, allowed, settings, components)
 
-    return Config(path, catalog, result, core_configs, providers, cores)
+    # --- [git]（省略可） ---
+    raw_git = c.table(data.get("git", {}), "git", {"commit_branch_prefixes"})
+    prefixes = DEFAULT_COMMIT_BRANCH_PREFIXES
+    if "commit_branch_prefixes" in raw_git:  # 空の配列・空文字は拒む（全ブランチで動いてしまう）
+        prefixes = c.string_list(raw_git["commit_branch_prefixes"], "git.commit_branch_prefixes")
+
+    return Config(path, catalog, result, core_configs, providers, cores, prefixes)
 
 
 def _component(

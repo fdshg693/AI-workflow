@@ -234,7 +234,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # [git]（省略可）: --commit の設定。
 #   commit_branch_prefixes : --commit を許すブランチ名の接頭辞（空でない文字列の配列。既定 ["dogfood/"]）。
 #                            ブランチ名に規約のあるリポジトリで変える。空の配列・空文字は拒否する
-# 0.2.0 より前の agentflow はこの表を未知のキーとして拒否する。
+# 0.2.2 より前の agentflow はこの表を未知のキーとして拒否する。
 # ---------------------------------------------------------------------------
 # [git]
 # commit_branch_prefixes = ["dogfood/", "agent/"]

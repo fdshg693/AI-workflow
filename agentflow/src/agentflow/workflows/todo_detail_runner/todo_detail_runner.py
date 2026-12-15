@@ -88,6 +88,20 @@ __all__ = [
 ]
 
 
+def configured_models(config: Config) -> dict[str, str]:
+    """設定から決まるコンポーネントごとのエイリアス（components.<c>.model → models.default）。
+
+    タスクの model がこれを上書きしたかを runs show が知らせるために meta.json に残す。決められないものは省く。
+    """
+    models: dict[str, str] = {}
+    for component in sorted(config.workflow(WORKFLOW).components):
+        try:
+            models[component] = config.resolve_component(WORKFLOW, component).alias
+        except ValueError:
+            continue
+    return models
+
+
 def component_for(state: dict | None, target: dict | None) -> str:
     """今回の呼び出しを担うコンポーネント。todo.json が無ければ plan、detail=true なら split、ほかは execute。"""
     if state is None:
@@ -268,6 +282,7 @@ async def run(
         config_path=config.path,
         argv=argv,
         log_file=log_file,
+        configured_models=None if cli_model else configured_models(config),
     )
     return await run_loop(
         workdir,

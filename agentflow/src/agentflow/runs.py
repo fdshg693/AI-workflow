@@ -124,6 +124,28 @@ def _verify_cell(it: IterationRecord) -> str:
     return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
 
 
+def _model_mismatches(
+    meta: dict[str, Any], iterations: list[IterationRecord]
+) -> list[dict[str, Any]]:
+    """meta.json の configured_models と、反復で実際に使ったエイリアスが違うもの。
+
+    コンポーネントと使ったエイリアスごとに 1 件（反復の番号のリスト付き）。configured_models の無い記録
+    （--model で上書きした実行・古い記録・todo_runner）は空。
+    """
+    configured = meta.get("configured_models") or {}
+    found: dict[tuple[str, str], list[int]] = {}
+    for it in iterations:
+        r = it.result or {}
+        component, alias = r.get("component"), r.get("alias")
+        expected = configured.get(component)
+        if expected and alias and alias != expected:
+            found.setdefault((component, alias), []).append(it.number)
+    return [
+        {"component": c, "configured": configured[c], "used": a, "iterations": numbers}
+        for (c, a), numbers in found.items()
+    ]
+
+
 def _last_verify_failed(iterations: list[IterationRecord]) -> IterationRecord | None:
     """最後に検証した反復の検証が失敗していれば、その反復。"""
     last = next((it for it in reversed(iterations) if it.verify is not None), None)
@@ -277,6 +299,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     transcripts = [t for it in iterations if (t := _transcript(it.result, args.log_file.parent))]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
+    mismatches = _model_mismatches(meta, iterations)
 
     if args.json:
         data = {
@@ -295,6 +318,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                 for it in iterations
             ],
             "final_next": final_next,
+            "model_mismatches": mismatches,
             "agent_records": agent_records(run_id, args.log_file),
             "commits": commits,
             "transcripts": transcripts,
@@ -324,6 +348,12 @@ def cmd_show(args: argparse.Namespace) -> None:
         print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
     if meta.get("limits"):
         print("上限: " + " ".join(f"{k}={v}" for k, v in meta["limits"].items()))
+    for m in mismatches:
+        numbers = "・".join(f"{n:02d}" for n in m["iterations"])
+        print(
+            f"注意: components.{m['component']}.model={m['configured']} だが、"
+            f"反復 {numbers} は {m['used']} で実行された（タスクの model が設定より優先される）"
+        )
     print()
 
     if iterations:

@@ -19,7 +19,7 @@ import json
 import secrets
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -145,7 +145,11 @@ class RunRecorder:
         argv: Sequence[str] | None = None,
         log_file: Path | None = None,
         run_id: str | None = None,
+        configured_models: Mapping[str, str] | None = None,
     ):
+        """configured_models は、設定から解決したコンポーネントごとのエイリアス（タスクの model と
+        --model を除く。--model で上書きした実行では渡さない）。runs show が実際に使ったモデルと比べる。
+        """
         self.workflow = workflow
         self.run_id = run_id or new_run_id(workflow)
         self.run_dir = runs_dir(log_file) / self.run_id
@@ -166,6 +170,7 @@ class RunRecorder:
             "state_files": list(self.state_files),
             "limits": {},
             "components": {},
+            "configured_models": dict(configured_models) if configured_models is not None else None,
             "resumed_from": None,
             "started_at": None,
             "finished_at": None,

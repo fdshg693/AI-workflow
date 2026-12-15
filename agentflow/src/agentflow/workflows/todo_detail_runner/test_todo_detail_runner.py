@@ -357,7 +357,9 @@ class PromptModelTest(unittest.TestCase):
         )
         self.assertIn("`haiku`", text)
         self.assertIn(CATALOG.get("fable").note, text)
-        self.assertIn(f"省略時の model は `{FALLBACK}`", text)
+        self.assertIn(f"model は省略すると `{FALLBACK}` で実行される", text)
+        self.assertIn("既定から変える理由があるタスク", text)
+        self.assertIn("理由が無ければ省略する", text)
 
     def test_split_prompt_mentions_parent_model(self):
         target = {
@@ -378,7 +380,8 @@ class PromptModelTest(unittest.TestCase):
             resolved_model="opus",
         )
         self.assertIn('"model": "opus"', text)
-        self.assertIn("省略時は親の `opus`", text)
+        self.assertIn("省略すると親の `opus` を引き継ぐ", text)
+        self.assertIn("変える理由がある子タスクにだけ", text)
 
 
 class SystemPromptTest(unittest.TestCase):
@@ -616,3 +619,39 @@ def test_bad_result_is_stagnant(tmp_path, bad):
     save_todo(workdir, [{"id": 1, "title": "a", "status": "pending", "detail": False}])
     assert go(config, workdir, tmp_path) == 1
     assert load_todo_state(workdir)["tasks"][0]["status"] == "pending"
+
+
+def _only_meta(tmp_path):
+    (run_dir,) = (tmp_path / "runs").iterdir()
+    return run_dir, json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+
+
+def test_configured_models_recorded_and_task_model_override_shown(tmp_path, capsys):
+    """設定上のモデルを meta に残し、タスクの model で別のモデルが使われたら runs show の冒頭で知らせる。"""
+    from agentflow import runs
+
+    config, _, workdir = make_loop(tmp_path, [complete_step()], [complete_step()])
+    save_todo(
+        workdir,
+        [
+            {"id": 1, "title": "t1", "status": "pending", "detail": False, "model": "b1"},
+            {"id": 2, "title": "t2", "status": "pending", "detail": False},
+        ],
+    )
+    assert go(config, workdir, tmp_path) == 0
+    run_dir, meta = _only_meta(tmp_path)
+    assert meta["configured_models"] == {"execute": "a1", "plan": "a2", "split": "b1"}
+    capsys.readouterr()
+
+    runs.main(["show", run_dir.name, "--log-file", str(tmp_path / "agent.jsonl")])
+    out = capsys.readouterr().out
+    assert "注意: components.execute.model=a1 だが、反復 01 は b1 で実行された" in out
+    assert "反復 02" not in out.split("注意:")[1].splitlines()[0]
+
+
+def test_configured_models_not_recorded_with_cli_model(tmp_path):
+    config, _, workdir = make_loop(tmp_path, [complete_step()])
+    save_todo(workdir, [{"id": 1, "title": "t1", "status": "pending", "detail": False}])
+    assert go(config, workdir, tmp_path, cli_model="a2") == 0
+    _, meta = _only_meta(tmp_path)
+    assert meta["configured_models"] is None

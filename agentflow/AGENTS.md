@@ -333,6 +333,7 @@ cd <別のリポジトリ> && agentflow minimal_agent --model <エイリアス>
   ```
 
 - `skill-tools tools install agentflow`（引数なしの `tools install` も含む）をもう一度実行すると、extra は `[claude]` だけに戻る。ほかのコアを使っていたら上のコマンドで入れ直す
+- 起動時（`--help` を除く。エージェントを呼ぶ前）に、そのワークフローのコンポーネントが使いうるコア（`model`・`allowed_models`・`--model` から決まる）の SDK が入っているかを確かめ、足りなければ終了コード 1 で止める。案内には足りない extra と入っている extra を合わせた入れ直しのコマンド（`uv tool install --reinstall --editable "<agentflow のパス>[...]"` と `uv sync --package agentflow --extra ...`）が出る。使わないコアの extra は要求しない。検査は `common/cli.py` の `check_core_dependencies`、各コアの判定は `Core.missing_dependency()`
 - 使い方スキルは `skill-tools skills install agentflow-cli` で入れる
 - 作業先だけ設定を変えるなら `<project_root>/.agentflow/config.toml` に置く（手で作ってよい。`.agentflow/.gitignore` は agentflow が書く）。API キーは `~/.config/agentflow/.env` か環境変数に置く（[設定とログの場所](#設定とログの場所)）
 - editable なのでワークフローを足しても入れ直しは要らない（`workflows/registry.py` に 1 行足すだけ）。extra を変えたときだけ上のコマンドで入れ直す

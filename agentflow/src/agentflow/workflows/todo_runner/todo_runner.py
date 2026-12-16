@@ -33,6 +33,7 @@ from agentflow.common.cli import (
     add_model_arg,
     apply_max_turns,
     check_args,
+    check_core_dependencies,
     load_config_or_exit,
     preparse_path_args,
     recorded_argv,
@@ -274,6 +275,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_loop_args(parser, config, WORKFLOW, workdir_default="todo_workspace")
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    check_core_dependencies(config, WORKFLOW, args.model)
     print(paths.describe(), flush=True)
     exit_code = anyio.run(
         lambda: run(

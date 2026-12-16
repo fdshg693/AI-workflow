@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentflow.common.config import Config, Resolved, load_config
+from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
 from agentflow.common.paths import (
+    AGENTFLOW_ROOT,
     CONFIG_ENV,
     LOG_DIR_ENV,
     ensure_state_dir,
@@ -218,6 +220,69 @@ def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config
             parse_command(command)
         except ValueError as exc:
             parser.error(f"--verify {command!r} を分けられません: {exc}")
+
+
+def core_names(config: Config, workflow: str, cli_model: str | None = None) -> set[str]:
+    """ワークフローのコンポーネントが使いうるコア（model・allowed_models から決まる）と、--model のコア。"""
+    names: set[str] = set()
+    for component in config.workflow(workflow).components.values():
+        names |= component.cores
+    if cli_model is not None:
+        model = config.catalog.get(cli_model)
+        if model is not None:
+            names.add(model.core)
+    return names
+
+
+def missing_extras(config: Config, names: set[str]) -> list[str]:
+    """names のコアのうち SDK が入っていないものの extra 名（重複なし・ソート済み）。"""
+    return sorted(
+        {e for n in names if n in config.cores and (e := config.cores[n].missing_dependency())}
+    )
+
+
+def installed_extras() -> list[str]:
+    """登録済みのコアのうち、SDK が入っている extra 名（入れ直しで落とさないため案内に含める）。"""
+    registry = Registry()
+    extras = set()
+    for name in CORE_MODULES:
+        core = registry.get(name)
+        if core.sdk_extra is not None and core.missing_dependency() is None:
+            extras.add(core.sdk_extra)
+    return sorted(extras)
+
+
+def install_hint(extras: list[str]) -> str:
+    """足りない extra を入れ直すコマンド。agentflow のソース（pyproject.toml）が見つからなければプレースホルダにする。"""
+    root = (
+        str(AGENTFLOW_ROOT)
+        if (AGENTFLOW_ROOT / "pyproject.toml").is_file()
+        else "<agentflow のパス>"
+    )
+    joined = ",".join(extras)
+    flags = " ".join(f"--extra {e}" for e in extras)
+    return (
+        f'  uv tool で入れているなら: uv tool install --reinstall --editable "{root}[{joined}]"\n'
+        f"  アンブレラの中で使うなら: uv sync --package agentflow {flags}\n"
+        "`skill-tools tools install agentflow` を実行し直すと extra は [claude] だけに戻るので、"
+        "そのときはもう一度入れ直してください"
+    )
+
+
+def check_core_dependencies(config: Config, workflow: str, cli_model: str | None = None) -> None:
+    """起動時（エージェントを呼ぶ前）に、使いうるコアの SDK が入っているかを確かめ、足りなければ終了する。
+
+    実行の途中でタスクの model のコアに切り替わって初めて import に失敗するのを防ぐ。
+    --help では呼ばない（各ワークフローの main が parse_args の後で呼ぶ）。
+    """
+    missing = missing_extras(config, core_names(config, workflow, cli_model))
+    if not missing:
+        return
+    extras = sorted(set(missing) | set(installed_extras()))
+    raise SystemExit(
+        f"[workflows.{workflow}] が使いうるコアの SDK が入っていません（足りない extra: "
+        f"{', '.join(missing)}）。入っている extra と合わせて入れ直してください:\n{install_hint(extras)}"
+    )
 
 
 def apply_max_turns(resolved: Resolved, max_turns: int | None) -> Resolved:

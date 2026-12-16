@@ -8,6 +8,7 @@ import pytest
 
 from agentflow import cli
 from agentflow.common.cli import PathArgs, preparse_path_args, recorded_argv
+from agentflow.common.interface import Core
 from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.workflows.registry import RESERVED_NAMES, WORKFLOWS, load_main
 
@@ -202,6 +203,9 @@ def test_workflow_main_passes_log_dir_and_recorded_argv(tmp_path, monkeypatch):
         return 0
 
     monkeypatch.setattr(todo_runner, "run", fake_run)
+    monkeypatch.setattr(
+        Core, "missing_dependency", lambda self: None
+    )  # テスト環境に extra が無くてよい
     argv = ["todo_runner", "g", "--config", str(EXAMPLE_CONFIG), "--log-dir", str(tmp_path)]
     assert cli.main(argv) == 0
     assert seen["goal"] == "g"
@@ -319,3 +323,83 @@ def test_require_verify_without_verify_is_rejected(tmp_path, capsys):
         )
     assert exc_info.value.code == 2
     assert "--require-verify は --verify と一緒に使います" in capsys.readouterr().err
+
+
+# --- 起動時の extra の検査 ---
+def _deps_config(tmp_path: Path) -> Path:
+    """claude（既定）と codex（allowed_models だけ）、cursor（どこからも使わない）を持つ minimal_agent の設定。"""
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "\n".join(
+            [
+                "[models]",
+                'default = "c"',
+                '[models.c]\ncore = "claude"\nid = "c-id"\nnote = "n"',
+                '[models.x]\ncore = "codex"\nid = "x-id"\nnote = "n"',
+                '[models.u]\ncore = "cursor"\nid = "u-id"\nnote = "n"',
+                "[workflows.minimal_agent]",
+                'allowed_models = ["c", "x"]',
+                "[workflows.minimal_agent.components.agent]",
+                "limits.timeout_seconds = 5",
+                "limits.claude = { max_turns = 3, max_budget_usd = 1.0 }",
+                "limits.codex = { max_items = 3, max_total_tokens = 100 }",
+                "limits.cursor = { max_turns = 3, max_total_tokens = 100 }",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _fake_installed(monkeypatch, installed: set[str]) -> None:
+    def missing(self):
+        return None if self.sdk_extra is None or self.sdk_extra in installed else self.sdk_extra
+
+    monkeypatch.setattr(Core, "missing_dependency", missing)
+
+
+def test_missing_extra_stops_before_running_with_reinstall_command(tmp_path, monkeypatch):
+    """allowed_models だけで使う codex の extra が無ければ、エージェントを呼ぶ前に入っている extra と合わせて案内する。"""
+    from agentflow.workflows.minimal_agent import minimal_agent
+
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("検査の前にエージェントを呼んだ")
+
+    monkeypatch.setattr(minimal_agent, "run", must_not_run)
+    _fake_installed(monkeypatch, {"claude", "copilot"})
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["minimal_agent", "--config", str(_deps_config(tmp_path))])
+    message = str(exc_info.value.code)
+    assert "足りない extra: codex）" in message
+    assert f'"{AGENTFLOW_ROOT}[claude,codex,copilot]"' in message  # 入っている extra を落とさない
+    assert "--extra claude --extra codex --extra copilot" in message
+    assert "skill-tools tools install agentflow" in message
+
+
+def test_cli_model_outside_allowed_models_is_checked(tmp_path, monkeypatch):
+    from agentflow.workflows.minimal_agent import minimal_agent
+
+    async def fake_run(*args, **kwargs):
+        return 0
+
+    monkeypatch.setattr(minimal_agent, "run", fake_run)
+    _fake_installed(monkeypatch, {"claude", "codex"})
+    config = str(_deps_config(tmp_path))
+    assert cli.main(["minimal_agent", "--config", config]) == 0  # 使わない cursor は要求しない
+    with pytest.raises(SystemExit, match="足りない extra: cursor"):
+        cli.main(["minimal_agent", "--config", config, "--model", "u"])
+
+
+def test_help_does_not_require_extras(tmp_path, monkeypatch, capsys):
+    _fake_installed(monkeypatch, set())
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["minimal_agent", "--config", str(_deps_config(tmp_path)), "--help"])
+    assert exc_info.value.code == 0
+
+
+def test_install_hint_uses_placeholder_without_source(monkeypatch, tmp_path):
+    from agentflow.common import cli as common_cli
+
+    monkeypatch.setattr(common_cli, "AGENTFLOW_ROOT", tmp_path)
+    assert '"<agentflow のパス>[claude,codex]"' in common_cli.install_hint(["claude", "codex"])

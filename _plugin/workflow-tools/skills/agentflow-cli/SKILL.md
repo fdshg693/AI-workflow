@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.1.0
+  version: 1.2.0
 ---
 
 # agentflow CLI の使い方
@@ -35,7 +35,9 @@ meta:
 次の 2 つを順に確かめる。どちらも API を呼ばない。
 
 1. `agentflow list` — コマンドの有無。設定が無くても動く
-2. `agentflow <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。使えるモデルのエイリアスもここに出る
+2. `agentflow <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。`config.toml` に `[workflows.<workflow>]` が無いときも失敗する（使わないワークフローのテーブルは無くてよい）。使えるモデルのエイリアスもここに出る
+
+起動すると（`--help` では検査しない）、選んだモデルのコアの SDK が入っているかを確かめ、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。
 
 足りなければ、自分でインストールや設定の作成をせず、[agentflow/AGENTS.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow/AGENTS.md) の「セットアップ」「他のリポジトリで使う」と [config.example.toml](https://github.com/fdshg693/AI-workflow/blob/main/agentflow/config.example.toml) をユーザーに案内して止まる。必要な API キーやログインは、選んだモデルのコアによって違う。
 
@@ -58,6 +60,7 @@ API の課金を伴い、ファイルを書き換える。次をユーザーと�
 - **目標**: エージェントは今の会話を知らない。対象ファイル・完了の条件・触ってはいけないものまで、1 つの文章で伝わるように書く
 - **作業フォルダ**（`--workdir`）: 既存のコードを直させるなら明示する。省略すると cwd の下の新しいフォルダで動く。未コミットの変更があれば、先にユーザーに伝える
 - **モデル**（`--model`）: `--help` に出るエイリアスから選ぶ。`sonnet[1m]` のような括弧付きは引用符で囲む
+  - Copilot CLI のコア（`copilot_cli`）のエージェントには検索ツールが無く（読めるのはファイル・フォルダの一覧と中身だけ）、Claude 系のモデルは新しいフォルダを作れない（GPT 系は作れる）。Claude 系で新しいフォルダが要る目標なら、別のコアのエイリアスを選ぶか、既存のフォルダに置くよう目標文に書く
 - **上限**: 反復回数は `--max-iterations`、1 回あたりの上限は `config.toml`。最悪の費用は「反復回数 × 1 回の上限」になる。初めての目標は反復を少なくして試す
   - 反復の数はモデルのタスクの分け方で大きく変わる。1 反復で 1 タスクなので、細かく分けるモデル（haiku など）ほど増える（同種の課題で sonnet は 2 反復、haiku は 7 タスクに分けて 4 反復の上限で止まった例がある）。足りなければ続きから再開できるので（下の「結果を読む」）、最初から大きくしない
 
@@ -81,6 +84,7 @@ agentflow todo_runner "<目標>" --workdir <作業フォルダ> --model <エイ�
   - lint は警告だけなら終了コードが 0 のことがあり、そのまま通ってしまう。CI が警告でも落とすリポジトリでは、警告でも失敗するオプションを付ける（Biome なら `biome lint --error-on-warnings`）
   - 作業フォルダの `todo.json`・`NEXT.md`・`RESULT.json` は、リポジトリ全体の lint・整形検査に掛かることがある（置き場所は変えられない）。検査の対象から外すか、`--verify` には対象を絞ったコマンドを渡す。Biome 2 なら `biome.json` の `files.includes` に `"!**/todo.json"`・`"!**/RESULT.json"` を足す。リポジトリの設定を変えるので、ユーザーに確認してから行う
   - `--require-verify` を付けると、最後の検証が失敗したまま全タスクが完了したときに終了コードが 1 になる。スクリプトから起動して終了コードで判定するなら付ける
+  - `--fix-final-verify`（`todo_runner`・`todo_detail_runner`）を付けると、全タスクが完了した時点で最後の検証が失敗していれば、検証の失敗を直すだけの反復を 1 回だけ足す。`--max-iterations` に余りが無いと足さないので、タスク数より 1 つ以上多めに取る。`--require-verify` と組み合わせられる
 - **`--commit`**: 反復ごとに `git commit --no-verify` する。許可した接頭辞（既定 `dogfood/`、`config.toml` の `[git] commit_branch_prefixes` で変えられる）で始まるブランチで、未コミットの変更が無いときだけ起動できる。拒否されても、普段のブランチの名前を変えて通そうとしない。接頭辞の設定を変えるのはユーザーに確認してから
 
 ## 結果を読む
@@ -105,7 +109,7 @@ agentflow runs show <run_id> --iteration N --events
 | `commit_failed`・`error` | 標準出力と `show` の `error` を読む                                                          |
 | `cancelled`              | 途中の変更が作業フォルダに残っている。差分を確かめる                                         |
 
-- `all_done` は、エージェントが全タスクを `done` にしたという意味で、**成果物が正しい保証ではない**。`--verify` が失敗したままでも `all_done`（`--require-verify` が無ければ終了コード 0）で終わる。そのときは標準出力と `show` に「警告: 最後の検証が失敗したまま…」が出る
+- `all_done` は、エージェントが全タスクを `done` にしたという意味で、**成果物が正しい保証ではない**。`--verify` が失敗したままでも `all_done`（`--require-verify` が無ければ終了コード 0）で終わる。そのときは標準出力と `show` に「警告: 最後の検証が失敗したまま…」が出る。`--fix-final-verify` の修正反復は `show` の OUTCOME に `（修正）` と出て、その回の検証が最後の検証になる
 - `show` の VERIFY 列は、失敗なら失敗したコマンドと終了コードを出す。複数ファイルにまたがる変更では、途中の反復の失敗は普通（移動した後、import を付け替える前など）で、次の反復で直る。途中の失敗だけで中断や失敗の判断をせず、**最後の反復の VERIFY** を見る
 - 原因を確かめずに上限だけを上げて再実行しない。再実行にも課金がかかるので、ユーザーに結果と費用を伝えてから決める
 - 報告には、終了の理由・反復数・費用・変更したファイルを入れる。費用が空欄なら、0 ではなく取得できなかったと書く

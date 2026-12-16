@@ -17,5 +17,5 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.1.0
+  version: 1.2.0
 ---

@@ -9,7 +9,7 @@ workflows と cores の両方から import される。common から workflows�
 - `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
 - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定・残りのタスク数・新しく done になったタスク（コミットの件名用）
-- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決
+- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決。`fix_final_verify`（ワークフローが渡す修正用 `IterationCall` を作るコールバック）を渡すと、全完了の時点で最後の検証が失敗していれば修正反復を 1 回足す（`--fix-final-verify`）
 - `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`。未完了の `todo.json` から起動したら続きにあたる前の実行を `resumed_from` に残す）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（許可した接頭辞のブランチ。既定 `dogfood/`・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）

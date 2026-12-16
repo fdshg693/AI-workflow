@@ -151,6 +151,21 @@ def build_prompt(goal: str, workdir: Path, state: dict | None, handoff: str) -> 
     return "\n".join(parts)
 
 
+def build_fix_prompt(goal: str, workdir: Path) -> str:
+    """最後の検証の修正反復（--fix-final-verify）のプロンプト。失敗の出力は run_loop が末尾に足す。"""
+    return "\n".join(
+        [
+            f"目標: {goal}",
+            f"作業ディレクトリ: {workdir}",
+            "",
+            f"{TODO_FILE} の全タスクは完了していますが、最後の検証が失敗しています。",
+            "今回は、この下の検証の失敗を直すことだけをしてください。",
+            f"{TODO_FILE} は変えず（書き込みはアプリが拒否する）、新しいタスクも作らない。"
+            f"{NEXT_FILE} は書き換えなくてよい。",
+        ]
+    )
+
+
 async def run(
     goal: str,
     workdir: Path,
@@ -167,12 +182,14 @@ async def run(
     verify: Sequence[str] = (),
     verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
     require_verify: bool = False,
+    fix_final_verify: bool = False,
 ) -> int:
     """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
 
     commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する。
-    require_verify（--require-verify）は最後の検証が失敗したままの全完了を終了コード 1 にする
-    （common/loop.py の run_loop を参照）。
+    require_verify（--require-verify）は最後の検証が失敗したままの全完了を終了コード 1 にする。
+    fix_final_verify（--fix-final-verify）は、全完了の時点で最後の検証が失敗していれば、
+    検証を通すことだけをする反復を 1 回足す（common/loop.py の run_loop を参照）。
     """
     max_iterations, max_stagnant = resolve_loop_limits(
         config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
@@ -214,6 +231,14 @@ async def run(
         return IterationCall(
             resolved,
             prompt=prompt,
+            system_prompt=system_prompt,
+            access="workspace-write",
+        )
+
+    def fix_call(_iteration: int) -> IterationCall:
+        return IterationCall(
+            resolved,
+            prompt=build_fix_prompt(goal, workdir),
             system_prompt=system_prompt,
             access="workspace-write",
         )
@@ -261,6 +286,7 @@ async def run(
         verify=tuple(verify),
         verify_timeout=verify_timeout,
         require_verify=require_verify,
+        fix_final_verify=fix_call if fix_final_verify else None,
         commit_branch_prefixes=config.commit_branch_prefixes,
     )
 
@@ -292,6 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             verify=args.verify or (),
             verify_timeout=args.verify_timeout,
             require_verify=args.require_verify,
+            fix_final_verify=args.fix_final_verify,
         )
     )
     return exit_code

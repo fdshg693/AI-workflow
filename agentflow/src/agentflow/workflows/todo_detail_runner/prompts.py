@@ -87,6 +87,22 @@ def build_system_prompt(workdir: Path, tool_guidance: str = "", verify: Sequence
     ) + verify_guidance(verify)
 
 
+def build_fix_prompt(goal: str, workdir: Path) -> str:
+    """最後の検証の修正反復（--fix-final-verify）のプロンプト。失敗の出力は run_loop が末尾に足す。"""
+    return "\n".join(
+        [
+            f"目標: {goal}",
+            f"作業ディレクトリ: {workdir}",
+            "",
+            "今回の対象: 最後の検証の修正。",
+            "全タスクは完了していますが、最後の検証が失敗しています。"
+            "今回は、この下の検証の失敗を直すことだけをしてください。",
+            f"{TODO_FILE} は触らず、{RESULT_FILE} は書かない（今回の結果は適用されない）。"
+            f"{NEXT_FILE} も書かなくてよい。",
+        ]
+    )
+
+
 def public_task(task: dict, model: str) -> dict:
     """エージェントへ渡す 1 件。リスト全体は含めない。model は実際に使うエイリアス。"""
     return {

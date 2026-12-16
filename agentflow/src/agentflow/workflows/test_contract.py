@@ -203,3 +203,76 @@ def test_commit_branch_prefixes_from_config(workflow, run, run_workflow, workdir
     assert requests  # 起動できた
     _, refused = run_workflow(workflow, run, [FakeStep()], max_iterations=1, commit=True)
     assert refused == []
+
+
+_VERIFY_UNLESS_FIXED = shlex.join(
+    [
+        sys.executable,
+        "-c",
+        "import os, sys; ok = os.path.exists('fixed.txt'); print('ok' if ok else 'verify-boom'); "
+        "sys.exit(0 if ok else 1)",
+    ]
+)
+
+
+def _finish_only_task(workflow):
+    """1 件だけの未完了タスクを終わらせる 1 回目の台本（todo_runner は todo.json、detail は RESULT.json）。"""
+    if workflow == "todo_runner":
+        done = '{"tasks": [{"id": 1, "title": "t1", "status": "done"}]}'
+        return FakeStep(writes={"todo.json": done})
+    return FakeStep(writes={"RESULT.json": '{"action": "complete"}'})
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize(
+    "fix_writes, expected_code",
+    [pytest.param({"fixed.txt": "y"}, 0, id="fixed"), pytest.param({}, 1, id="still_failing")],
+)
+def test_fix_final_verify(
+    workflow, run, fix_writes, expected_code, run_workflow, workdir, log_file
+):
+    """--fix-final-verify: 反復の中で全完了したとき最後の検証が失敗していれば、直すだけの反復を 1 回足す。"""
+    (workdir / "todo.json").write_text(
+        '{"tasks": [{"id": 1, "title": "t1", "status": "pending", "detail": false}]}',
+        encoding="utf-8",
+    )
+    steps = [_finish_only_task(workflow), FakeStep(writes=fix_writes), FakeStep()]
+
+    code, requests = run_workflow(
+        workflow,
+        run,
+        steps,
+        verify=(_VERIFY_UNLESS_FIXED,),
+        require_verify=True,
+        fix_final_verify=True,
+    )
+
+    assert code == expected_code
+    assert len(requests) == 2
+    fix = requests[1]
+    assert "検証の失敗を直すことだけ" in fix.prompt and "verify-boom" in fix.prompt
+    assert (workdir / "todo.json").resolve() in fix.protected_paths
+    (run_dir,) = (log_file.parent / "runs").iterdir()
+    meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    assert (meta["exit_code"], meta["stop_reason"]) == (expected_code, "all_done")
+    result = json.loads((run_dir / "iterations" / "02" / "result.json").read_text(encoding="utf-8"))
+    assert result["fix_final_verify"] is True
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_fix_final_verify_off_keeps_old_ending(workflow, run, run_workflow, workdir):
+    (workdir / "todo.json").write_text(
+        '{"tasks": [{"id": 1, "title": "t1", "status": "pending", "detail": false}]}',
+        encoding="utf-8",
+    )
+
+    code, requests = run_workflow(
+        workflow,
+        run,
+        [_finish_only_task(workflow), FakeStep()],
+        verify=(_VERIFY_UNLESS_FIXED,),
+        require_verify=True,
+    )
+
+    assert code == 1
+    assert len(requests) == 1

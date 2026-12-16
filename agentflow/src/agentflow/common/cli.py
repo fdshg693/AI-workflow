@@ -139,7 +139,7 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --verify-timeout。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -196,6 +196,15 @@ def add_loop_args(
         ),
     )
     parser.add_argument(
+        "--fix-final-verify",
+        action="store_true",
+        help=(
+            "反復の中で全タスクが完了したとき最後の検証が失敗していたら、--max-iterations の残りから"
+            "検証を通すことだけをする反復を 1 回足す（--verify が要る。todo.json は書き込み禁止）。"
+            "上限の回に全完了したとき・起動時点で全完了のときは足さない"
+        ),
+    )
+    parser.add_argument(
         "--verify-timeout",
         type=int,
         default=VERIFY_TIMEOUT_SECONDS,
@@ -215,6 +224,8 @@ def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config
         )
     if getattr(args, "require_verify", False) and not getattr(args, "verify", None):
         parser.error("--require-verify は --verify と一緒に使います")
+    if getattr(args, "fix_final_verify", False) and not getattr(args, "verify", None):
+        parser.error("--fix-final-verify は --verify と一緒に使います")
     for command in getattr(args, "verify", None) or ():
         try:
             parse_command(command)

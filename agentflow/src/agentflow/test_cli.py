@@ -308,21 +308,23 @@ def test_accept_commit_run_in_another_repository(tmp_path, monkeypatch, capsys):
     assert run_id in capsys.readouterr().out
 
 
-def test_require_verify_without_verify_is_rejected(tmp_path, capsys):
+@pytest.mark.parametrize("workflow", ["todo_runner", "todo_detail_runner"])
+@pytest.mark.parametrize("flag", ["--require-verify", "--fix-final-verify"])
+def test_verify_options_without_verify_are_rejected(tmp_path, capsys, workflow, flag):
     with pytest.raises(SystemExit) as exc_info:
         cli.main(
             [
-                "todo_runner",
+                workflow,
                 "goal",
                 "--config",
                 str(EXAMPLE_CONFIG),
                 "--workdir",
                 str(tmp_path),
-                "--require-verify",
+                flag,
             ]
         )
     assert exc_info.value.code == 2
-    assert "--require-verify は --verify と一緒に使います" in capsys.readouterr().err
+    assert f"{flag} は --verify と一緒に使います" in capsys.readouterr().err
 
 
 # --- 起動時の extra の検査 ---

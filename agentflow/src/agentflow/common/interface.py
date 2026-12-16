@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -122,6 +123,9 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - name: 空でない識別子。`common/registry.py` の登録名・`cores/<name>/` のフォルダ名と同じ
     - capabilities: `CoreCapabilities`。共通層とワークフローはこれを見て振る舞いを変えるので、実装と食い違わせない
     - requires_provider: True なら、このコアのエイリアスに provider が無いと設定の読み込みで止める（既定 False）
+    - sdk_module / sdk_extra: Python の SDK を extra で入れるコアは、run() で import する SDK のトップレベル名と
+      extra 名を書く（両方か、両方 None）。missing_dependency() が起動時の検査に使う。
+      Node のブリッジ・CLI のバイナリを使うコアは None のまま（依存は run() の中で確かめる）
 
     parse_*（設定ファイルのうちコア固有の部分を検証し、run() で使う値に変える）
     - 渡る raw はテーブル（dict）。テーブルが無いときは空の dict
@@ -152,6 +156,21 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     name: str
     capabilities: CoreCapabilities
     requires_provider: bool = False
+    sdk_module: str | None = None
+    sdk_extra: str | None = None
+
+    def missing_dependency(self) -> str | None:
+        """SDK が入っていなければ extra 名を返す（入っている・extra を使わないコアは None）。
+
+        ワークフローの起動時（エージェントを呼ぶ前）に共通層が呼ぶ。SDK は import せず find_spec で確かめる。
+        """
+        if self.sdk_module is None or self.sdk_extra is None:
+            return None
+        try:
+            found = importlib.util.find_spec(self.sdk_module) is not None
+        except (ImportError, ValueError):  # sys.modules に None が入っているときなど
+            found = False
+        return None if found else self.sdk_extra
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -203,4 +222,6 @@ def check_core(core: object, expected_name: str | None = None) -> Core:
         raise TypeError(f"{where}.name が登録名と違います: {name!r}（登録名: {expected_name!r}）")
     if not isinstance(getattr(core, "capabilities", None), CoreCapabilities):
         raise TypeError(f"{where}.capabilities は CoreCapabilities が必要です")
+    if (getattr(core, "sdk_module", None) is None) != (getattr(core, "sdk_extra", None) is None):
+        raise TypeError(f"{where}.sdk_module と sdk_extra は両方書くか、両方 None にしてください")
     return core

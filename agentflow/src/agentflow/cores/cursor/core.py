@@ -65,6 +65,8 @@ async def billed_cost(agent: AsyncAgent) -> float | None:
 
 class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
     name = "cursor"
+    sdk_module = "cursor_sdk"  # run() で import する名前（起動時の検査に使う）
+    sdk_extra = "cursor"
     capabilities = CoreCapabilities(
         can_disable_shell=True,
         protection="post-check",

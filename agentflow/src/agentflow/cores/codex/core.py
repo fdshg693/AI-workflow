@@ -235,6 +235,8 @@ def to_result(
 
 class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
     name = "codex"
+    sdk_module = "openai_codex"  # run() で import する名前（起動時の検査に使う）
+    sdk_extra = "codex"
     capabilities = CoreCapabilities(
         can_disable_shell=False,
         protection="post-check",

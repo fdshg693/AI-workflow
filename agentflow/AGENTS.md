@@ -157,9 +157,9 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 ## コアを足す手順
 
 1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。守ること（parse_* と run() の決まり）は `common/interface.py` の `Core` の docstring にある。`capabilities` は SDK の能力に合わせる
-2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の依存の区分のどれか 1 つに足す。Python の SDK は `SDK_MODULES`、Node のブリッジは `NODE_BRIDGES`、CLI のバイナリを子プロセスで起動するコアは `CLI_BINARIES`。契約テストが新しいコアにもかかる
+2. `common/registry.py` の `CORE_MODULES` と、`cores/test_core_contract.py` の依存の区分のどれか 1 つに足す。Python の SDK はコアのクラス属性 `sdk_module`（import する名前）・`sdk_extra`（extra 名）を書く（契約テストの `SDK_MODULES` はそこから作る）、Node のブリッジは `NODE_BRIDGES`、CLI のバイナリを子プロセスで起動するコアは `CLI_BINARIES`。契約テストが新しいコアにもかかる
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
-   - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `SDK_MODULES` ではなく `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
+   - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `sdk_module` を書かずに `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
    - 手元の CLI を子プロセスで起動するコア（例: copilot_cli、agy）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
 4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方を決める
 

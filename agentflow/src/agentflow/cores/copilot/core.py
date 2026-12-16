@@ -308,6 +308,8 @@ async def _stop_client(client: Any) -> None:
 
 class CopilotCore(Core[CopilotConfig, CopilotProvider, CopilotLimits, None]):
     name = "copilot"
+    sdk_module = "copilot"  # run() で import する名前（起動時の検査に使う）
+    sdk_extra = "copilot"
     capabilities = CoreCapabilities(
         can_disable_shell=True,
         protection="pre-deny",

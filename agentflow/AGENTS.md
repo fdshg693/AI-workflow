@@ -263,7 +263,7 @@ agentflow todo_detail_runner "タスクを1件だけ作る: todo.json を読ん�
 
 - 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
 
-実 API の確認では `minimax` を ClinePass のエイリアスにし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
+実 API の確認では `minimax` を ClinePass のエイリアス（ID は `config.example.toml` の例と同じ `cline-pass/minimax-m3.1-flash`。2026-12-16 に `cline-pass/minimax-m3` は `model not found` だった）にし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
 
 ```sh
 agentflow minimal_agent --model minimax

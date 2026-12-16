@@ -60,10 +60,10 @@ note = "長いコンテキスト"
 # note = "通常の作業（Cursor）"
 
 # Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
-# 単体テストのみで、実 API は未確認。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
+# 実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
 # [models.cline-pass]
 # core = "cline"
-# id = "cline-pass/minimax-m3" # cline-pass のモデル ID は接頭辞付き
+# id = "cline-pass/minimax-m3.1-flash" # cline-pass のモデル ID は接頭辞付き
 # note = "通常の作業（Cline）"
 # provider = "cline-pass"
 

@@ -122,7 +122,7 @@ def test_build_argv_read_only(tmp_path):
     assert argv[argv.index("--output-format") + 1] == "json"
     assert argv[argv.index("--model") + 1] == "claude-haiku-4.5"
     assert "--secret-env-vars=A_KEY" in argv
-    assert argv[argv.index("--available-tools") :] == ["--available-tools", "view", "grep", "glob"]
+    assert argv[argv.index("--available-tools") :] == ["--available-tools", "view", "glob"]
     assert "--deny-tool" not in argv
     for forbidden in (
         "--allow-all",
@@ -160,7 +160,17 @@ def test_build_argv_write_and_protected(tmp_path):
         "read(/elsewhere/x)",
         "write(/elsewhere/x)",
     ]
-    assert argv[tools + 1 :] == ["view", "grep", "glob", "create", "edit"]
+    assert argv[tools + 1 :] == ["view", "glob", "create", "edit", "apply_patch"]
+
+
+@pytest.mark.parametrize("access", ["read-only", "workspace-write"])
+def test_build_argv_hides_search_and_shell_tools(tmp_path, access):
+    """検索ツールは保護ファイルの中身を返し、シェルは read / write の拒否をすり抜けるので見せない。"""
+    argv = build_argv("copilot", _request(tmp_path, access=access), "sid", tmp_path, [])
+    tools = argv[argv.index("--available-tools") + 1 :]
+    for hidden in ("grep", "rg", "bash", "shell", "powershell"):
+        assert hidden not in tools
+    assert ("apply_patch" in tools) == (access == "workspace-write")
 
 
 def test_build_env_isolates_user_settings(monkeypatch, tmp_path):

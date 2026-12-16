@@ -37,9 +37,12 @@ INSTALL_HINT = (
 HOME_NAME = "copilot_cli_home"  # ログディレクトリの下に置く専用 COPILOT_HOME の名前
 PROVIDER_TYPES = ("openai", "azure", "anthropic", "google")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# モデルに見せるツール（Step 1 で実ツール名を確認）。shell・Web・ask_user・サブエージェントは見せない
-READ_TOOLS = ("view", "grep", "glob")
-WRITE_TOOLS = ("create", "edit")
+# モデルに見せるツール（CLI 1.0.125 で確認）。知らない名前は黙って無視されるので、モデル系統ごとの名前を並べる
+# （Claude 系: create / edit、GPT 系: apply_patch）。shell・Web・ask_user・サブエージェントは見せない。
+# 検索ツール（grep / rg）は見せない: `read(<path>)` の拒否は引数のパスにしか効かず、
+# ディレクトリ全体の検索で保護ファイル（todo.json・.env など）の中身が返るため
+READ_TOOLS = ("view", "glob")
+WRITE_TOOLS = ("create", "edit", "apply_patch")
 # 安全側に固定するフラグ。ユーザー設定（指示ファイル・組み込み MCP・自動更新・履歴同期・質問フォーム）を切る
 FIXED_FLAGS = (
     "--no-custom-instructions",
@@ -390,7 +393,10 @@ class CopilotCliCore(Core[CopilotCliConfig, CopilotCliProvider, CopilotCliLimits
         can_disable_shell=True,
         protection="pre-deny",
         system_prompt="prepend",
-        tool_guidance="ファイルは view / grep / glob で読み取り、書き込みは create / edit を使う。",
+        tool_guidance=(
+            "ファイルは view / glob で読み取る（検索ツールは無い）。書き込みは create / edit か apply_patch を使う。"
+            "create は親フォルダを作れないので、新しいフォルダが要るときは apply_patch を使うか、既存のフォルダに置く。"
+        ),
     )
 
     def parse_config(self, raw: dict, checker: Checker, key: str) -> CopilotCliConfig:

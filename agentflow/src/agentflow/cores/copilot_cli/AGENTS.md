@@ -17,6 +17,14 @@
 - 入力トークンは stdout に出ない。`session.usage_record`（`inputTokens` / `outputTokens` / `cacheReadTokens` / `cacheWriteTokens` / `reasoningTokens`）が専用 home のセッションの記録にだけ書かれるので、`assistant.message` を受けるたびに追いかけて読む
 - 知らないイベント・JSON でない行は無視する（JSON でない行は `extra.non_json_lines` に数だけ残す）
 
+## ツール名（CLI 1.0.125 で確認）
+
+- 実際にモデルに出たツールはセッションの記録の `session.tool_baseline` で分かる
+- Claude 系（`anthropic:capi:...`）: `view` / `glob` / `grep` / `create` / `edit`。GPT 系（`responses:capi:...`）: `view` / `glob` / `rg` / `apply_patch`
+- `--available-tools` に並べた名前のうち、そのモデルに無いもの・存在しないものはエラーにならず黙って落ちる
+- `create` の引数は `path` / `file_text` だけで、親フォルダを作れない。`apply_patch` の `*** Add File:` は親フォルダを作る。`write(<path>)` の拒否は `apply_patch` にも効く（パッチは部分適用される）
+- `read(<path>)` の拒否は `grep` / `rg` の引数のパスにしか照合されず、結果に含まれるファイルは外されない。だから検索ツールは見せない
+
 ## 変更するとき
 
 - 挙動を変えたら `../../AGENTS.md` の該当節とコア一覧の状態を更新する

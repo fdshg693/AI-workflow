@@ -218,10 +218,14 @@ agentflow todo_runner "俳句を3つ作り haiku1.txt〜haiku3.txt に書く" --
 
 ### cores/copilot_cli
 
-- 手元の `copilot` コマンド（GitHub Copilot CLI。CLI 1.0.119 で確認）を、`run()` のたびに `--prompt=<text> --output-format json` の非対話モードで 1 回起動し、stdout の JSONL を読んで結果を正規化する。コマンドは `[cores.copilot_cli] command`（既定 `copilot`）。ファイルの役割と出力の読み方は [cores/copilot_cli/AGENTS.md](src/agentflow/cores/copilot_cli/AGENTS.md)
+- 手元の `copilot` コマンド（GitHub Copilot CLI。CLI 1.0.119 で確認、ツール名は 1.0.125 で再確認）を、`run()` のたびに `--prompt=<text> --output-format json` の非対話モードで 1 回起動し、stdout の JSONL を読んで結果を正規化する。コマンドは `[cores.copilot_cli] command`（既定 `copilot`）。ファイルの役割と出力の読み方は [cores/copilot_cli/AGENTS.md](src/agentflow/cores/copilot_cli/AGENTS.md)
 - SDK コア `copilot` との選び分け: extra を入れず、手で使っている CLI とその認証・バージョンで動かしたいなら `copilot_cli`。SDK のフック・権限コールバックでツール呼び出しごとに判定したいなら `copilot`
 - 実行ごとに新しい uuid4 を `--session-id` に渡す（resume しない）。`-C` と子プロセスの cwd を作業ディレクトリにし、`--add-dir` / `--allow-all` / `--allow-all-paths` / `--allow-all-urls` / 共有系のフラグは使わない
-- ツール: `--allow-all-tools` と `--available-tools` の組み合わせで、モデルに見せるツールを絞る（read-only: `view` / `grep` / `glob`、workspace-write: ＋`create` / `edit`）。shell・Web・ask_user・サブエージェントは見せない
+- ツール: `--allow-all-tools` と `--available-tools` の組み合わせで、モデルに見せるツールを絞る（read-only: `view` / `glob`、workspace-write: ＋`create` / `edit` / `apply_patch`）。shell・Web・ask_user・サブエージェントは見せない
+  - モデル系統でツール名が違う（CLI 1.0.125 で確認）。Claude 系は `create` / `edit`、GPT 系は `apply_patch` だけが出る。`--available-tools` は知らない名前を黙って無視するので、系統を判定せず両方を並べる（BYOK も同じ）
+  - 検索ツール（Claude 系の `grep`、GPT 系の `rg`）は見せない。`read(<path>)` の拒否は検索ツールの引数のパスにしか効かず、ディレクトリ全体の検索で保護ファイル（`todo.json`・`.agentflow/.env` など）の中身が返るため。読み取りは `view`（ディレクトリの一覧とファイルの中身）と `glob` で行う
+  - Claude 系の `create` は親フォルダを作れない（`Parent directory does not exist`）。シェルを見せると `read` / `write` の拒否をすり抜けるので（`shell(mkdir)` の部分許可でもリダイレクトと読み取り専用コマンドが通る）、フォルダを作る手段は渡さない。`tool_guidance` で「新しいフォルダが要るときは `apply_patch` を使うか、既存のフォルダに置く」と伝える。GPT 系の `apply_patch` は親フォルダを作る
+  - `minimal_agent` の疎通は読み取り専用なので、編集ツールが渡っているかは分からない。編集の確認は `todo_runner` で行う
 - 保護: `protected_paths` を `--deny-tool` の `read(<path>)` / `write(<path>)` で事前に拒否する（`protection = pre-deny`）。作業ディレクトリ内は相対パスで書く（macOS の `/tmp` → `/private/tmp` で絶対パスが一致しないため）。さらに共通層の事後検査が重なる
 - システムプロンプトは CLI に専用のフラグが無いので、共通層がプロンプトの先頭に前置する（`system_prompt = "prepend"`）
 - ユーザー設定から切り離す: 専用の `COPILOT_HOME`（`<ログディレクトリ>/copilot_cli_home`）で動かし、`--no-custom-instructions` / `--disable-builtin-mcps` / `--no-auto-update` / `--sync-session=off` / `--no-ask-user` を付ける。親の環境から `COPILOT_HOME` / `COPILOT_ALLOW_ALL` / `COPILOT_MODEL` / `COPILOT_PROVIDER_*` などを外し、名前が `KEY` / `TOKEN` / `SECRET` / `PASSWORD` で終わる環境変数を `--secret-env-vars` に入れる。`--log-dir` は `<home>/agentflow-logs/<session_id>`

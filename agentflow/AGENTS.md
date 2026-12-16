@@ -36,7 +36,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 ## ワークフローの書き方
 
 - 新しいワークフローは [`workflows/registry.py`](src/agentflow/workflows/registry.py) の `WORKFLOWS` に 1 行（名前 → `module:main` と 1 行説明）登録し、`main(argv: Sequence[str] | None = None) -> int` を公開する。名前に予約語（`list` / `runs` / `help`）は使えない
-- `main(argv)` は `common.cli.preparse_path_args(argv)` で `--config` / `--log-dir` を先に読んでから `load_config_or_exit(paths.config)` を呼び、パーサは `common.cli.workflow_parser(WORKFLOW, 説明)` で作る（`prog` が `agentflow <workflow>` になり、`--config` / `--log-dir` が `--help` に出る）。`run()` には `log_file=paths.log_file` と `argv=recorded_argv(WORKFLOW, argv)` を渡す
+- `main(argv)` は `common.cli.preparse_path_args(argv)` で `--config` / `--log-dir` を先に読んでから `load_config_or_exit(paths.config, workflow=WORKFLOW)` を呼び（そのワークフローの `[workflows.<name>]` が無ければ `--help` でも終了する）、パーサは `common.cli.workflow_parser(WORKFLOW, 説明)` で作る（`prog` が `agentflow <workflow>` になり、`--config` / `--log-dir` が `--help` に出る）。`run()` には `log_file=paths.log_file` と `argv=recorded_argv(WORKFLOW, argv)` を渡す
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを `common.run.run_agent()` に渡す
 - 反復するワークフローは `common.loop.run_loop()` を使う。各回の準備と結果の処理をワークフロー側で定義し、`run_loop()` に渡す
 - 反復するワークフローは `common.run_record.RunRecorder` を作って `run_loop(recorder=)` に渡す（[実行記録](#実行記録)）
@@ -67,6 +67,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | `.env`        | `<project_root>/.agentflow/.env` → `$XDG_CONFIG_HOME/agentflow/.env` → `workflow/agentflow/.env` のうち、あるものを全部。先に読んだ値が優先（設定済みの環境変数は上書きしない）                                               |
 | ログ          | `--log-dir` → `AGENTFLOW_LOG_DIR` → `<project_root>/.agentflow/logs/`。`agent.jsonl`・`runs/`・コアの専用 home（`codex_home`・`copilot_cli_home`・`cline_home`）はすべてこの下                                                |
 
+- `config.toml` の `[workflows.<name>]` は起動するワークフローの分だけ書けばよい。無いワークフローを起動するとエラー（書いたテーブルは全キーを検証する）
 - 起動時に `設定: … ／ .env: …（読んだもの） ／ ログ: …` を 1 行出す。`meta.json` には `config.path` に加えて `log_dir` を残す
 - `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、自分で自分を ignore する。利用者が手で作った `.agentflow/`（`config.toml` だけを置いた場合など）にも、起動時（`preparse_path_args()`）に書く。作業先の `.gitignore` は触らず、`--commit` の起動時検査にも数えられない。守りはこの `.gitignore` だけ（作業先には secretlint も `registry/local-configs.yaml` の検査も効かない）
 - workdir と `<project_root>` のどちらかがもう一方を含むとき、`run_agent()` が `.agentflow/config.toml`・`.env`・`.gitignore` を `protected_paths` に足す。pre-deny のコアは読み取りも拒否するが、post-check のコア（codex・cursor）は読み取りを防げない。**API キーは作業先の `.agentflow/.env` ではなく、ユーザー共通の `.env` か環境変数に置く**

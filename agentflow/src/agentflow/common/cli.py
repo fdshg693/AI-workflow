@@ -106,14 +106,19 @@ def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
     return [PROG, workflow, *argv]
 
 
-def load_config_or_exit(path: Path | None = None) -> Config:
+def load_config_or_exit(path: Path | None = None, *, workflow: str | None = None) -> Config:
     """.env（common/paths.py の env_files()）を環境変数に読み込んでから config.toml を読む。
 
     path が None なら resolve_config_path() で探す。
+    workflow を渡すと、その [workflows.<name>] が無いときも（--help を含めて）ここで終了する。
+    ほかのワークフローのテーブルは無くてよい。
     """
     load_dotenv()
     try:
-        return load_config(path)
+        config = load_config(path)
+        if workflow is not None:
+            config.workflow(workflow)
+        return config
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         raise SystemExit(f"設定を読めません: {exc}") from exc
 

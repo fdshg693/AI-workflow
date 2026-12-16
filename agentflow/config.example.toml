@@ -139,6 +139,7 @@ note = "長いコンテキスト"
 
 # ---------------------------------------------------------------------------
 # ワークフロー。components.<c> は、そのワークフローの中で 1 回のエージェント呼び出しを担う部品。
+# [workflows.<name>] は起動するワークフローの分だけ書けばよい（無いワークフローを起動するとエラー）。
 #   allowed_models : 省略可。planner に見せる候補で、todo.json のタスクの model もこの中に限る。省略時はカタログ全体
 #   components.<c>.model : 省略可。省略時は models.default
 #   components.<c>.limits.timeout_seconds : 1 回の実行の秒数上限（全コア共通）

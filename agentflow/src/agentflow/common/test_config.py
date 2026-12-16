@@ -316,3 +316,47 @@ def test_commit_branch_prefixes_default_and_override(mixed):
         encoding="utf-8",
     )
     assert load(mixed).commit_branch_prefixes == ("agent/", "bot/")
+
+
+def _only_todo_runner() -> str:
+    """MIXED から [workflows.todo_runner] 以外のワークフローのテーブルを除いた設定。"""
+    head, rest = MIXED.split("[workflows.minimal_agent]", 1)
+    todo = rest[
+        rest.index("[workflows.todo_runner]") : rest.index("[workflows.todo_detail_runner]")
+    ]
+    return head + todo
+
+
+def test_only_used_workflow_table_is_required(mixed):
+    # 使うワークフローのテーブルだけでよい。無いワークフローは引いた時点で ValueError（パス付き）
+    mixed.write_text(_only_todo_runner(), encoding="utf-8")
+    config = load(mixed)
+    assert set(config.workflows) == {"todo_runner"}
+    assert config.resolve_component("todo_runner", "worker").alias == "sonnet"
+    for call in (
+        lambda: config.workflow("todo_detail_runner"),
+        lambda: config.allowed_catalog("todo_detail_runner"),
+        lambda: config.resolve_component("minimal_agent", "agent"),
+    ):
+        with pytest.raises(ValueError) as exc:
+            call()
+        assert str(mixed.resolve()) in str(exc.value)
+        assert "[workflows." in str(exc.value)
+
+
+def test_no_workflows_table_loads(mixed):
+    head = MIXED.split("[workflows.minimal_agent]", 1)[0]
+    mixed.write_text(head, encoding="utf-8")
+    assert load(mixed).workflows == {}
+
+
+def test_written_workflow_table_is_still_strict(mixed):
+    # 書かれたテーブルは従来どおり検証し、未知のワークフロー名も弾く
+    mixed.write_text(
+        _only_todo_runner().replace("max_stagnant = 2", "max_stagnant = 0"), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"workflows\.todo_runner\.max_stagnant"):
+        load(mixed)
+    mixed.write_text(_only_todo_runner() + "[workflows.other]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"workflows\.other"):
+        load(mixed)

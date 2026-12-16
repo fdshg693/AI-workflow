@@ -63,7 +63,7 @@ async def run(
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     paths = preparse_path_args(argv)
-    config = load_config_or_exit(paths.config)
+    config = load_config_or_exit(paths.config, workflow=WORKFLOW)
     parser = workflow_parser(WORKFLOW, "一回限りのクエリを送る最小動作確認（読み取り専用）")
     parser.add_argument(
         "prompt",

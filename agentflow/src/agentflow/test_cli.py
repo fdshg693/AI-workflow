@@ -161,6 +161,21 @@ def test_config_option_decides_parser_defaults(tmp_path, capsys):
     assert "既定: 7" in capsys.readouterr().out
 
 
+def test_config_without_other_workflow_tables(tmp_path, capsys):
+    """使うワークフローのテーブルだけの設定で --help が通り、無いワークフローは --help でも止まる。"""
+    text = EXAMPLE_CONFIG.read_text(encoding="utf-8")
+    cut = text.index("[workflows.todo_detail_runner]")
+    config = tmp_path / "config.toml"
+    config.write_text(text[:cut], "utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["todo_runner", "--config", str(config), "--help"])
+    assert exc.value.code == 0
+    assert "agentflow todo_runner" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["todo_detail_runner", "--config", str(config), "--help"])
+    assert "[workflows.todo_detail_runner] がありません" in str(exc.value.code)
+
+
 def test_missing_config_exits_with_its_path(tmp_path):
     missing = tmp_path / "none.toml"
     with pytest.raises(SystemExit) as exc:

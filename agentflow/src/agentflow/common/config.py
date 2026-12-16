@@ -149,11 +149,15 @@ class Config:
     commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
 
     def workflow(self, name: str) -> WorkflowConfig:
-        return self.workflows[name]
+        """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時は load_config_or_exit が先に検査する。"""
+        try:
+            return self.workflows[name]
+        except KeyError:
+            raise ValueError(f"{self.path}: [workflows.{name}] がありません") from None
 
     def allowed_catalog(self, workflow: str) -> ModelCatalog:
         """planner への提示（prompt_block）とタスクの model の検証に使う、allowed_models で絞ったカタログ。"""
-        return self.catalog.subset(self.workflows[workflow].allowed)
+        return self.catalog.subset(self.workflow(workflow).allowed)
 
     def resolve_component(
         self,
@@ -163,7 +167,7 @@ class Config:
         cli_model: str | None = None,
     ) -> Resolved:
         """モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default。"""
-        wf = self.workflows[workflow]
+        wf = self.workflow(workflow)
         comp = wf.components[component]
         key = f"workflows.{workflow}.components.{component}"
         if task_model:
@@ -292,9 +296,12 @@ def load_config(
         providers[pname] = {name: cores[name].parse_provider(pvalue, c, key) for name in users}
 
     # --- [workflows.<name>] ---
-    raw_workflows = c.table(data.get("workflows"), "workflows", set(specs))
+    # 書かれたテーブルだけ検証する。無いワークフローは起動時（Config.workflow）にエラーになる
+    raw_workflows = c.table(data.get("workflows", {}), "workflows", set(specs))
     result: dict[str, WorkflowConfig] = {}
     for wname, spec in specs.items():
+        if wname not in raw_workflows:
+            continue
         wkey = f"workflows.{wname}"
         raw = c.table(
             raw_workflows.get(wname), wkey, {"allowed_models", "components"} | spec.settings

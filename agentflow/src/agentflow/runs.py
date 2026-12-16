@@ -177,9 +177,11 @@ def _final_next(iterations: list[IterationRecord]) -> str | None:
 
 
 def _outcome_cell(it: IterationRecord) -> str:
-    """result.json の status。無い回は stop.json の理由（prepare で止まった回）、それも無ければ none。"""
+    """result.json の status（最後の検証の修正反復なら `（修正）` を添える）。無い回は stop.json の理由
+    （prepare で止まった回）、それも無ければ none。"""
     if it.result is not None:
-        return it.result.get("status") or "-"
+        status = it.result.get("status") or "-"
+        return f"{status}（修正）" if it.result.get("fix_final_verify") else status
     if it.stop is not None:
         return f"stop: {it.stop.get('reason') or '?'}"
     return "none"

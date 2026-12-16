@@ -6,7 +6,7 @@
   終わり方（exit_code・stop_reason・合計）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
-  prompt.md・system_prompt.md・result.json、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
+  prompt.md・system_prompt.md・result.json（`--fix-final-verify` の修正反復なら `fix_final_verify: true`）、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
   prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
@@ -180,7 +180,7 @@ class RunRecorder:
             "totals": {"iterations": 0, "cost_usd": None, "usage": {}},
         }
         self._iteration: int | None = None
-        self._last_call: dict[str, str] = {}
+        self._last_call: dict[str, Any] = {}
         self._cost_known = True
 
     # --- 起動と終了 ---
@@ -265,9 +265,19 @@ class RunRecorder:
                 shutil.copy2(source, dest)
 
     def save_call(
-        self, *, prompt: str, system_prompt: str | None, component: str, alias: str, core: str
+        self,
+        *,
+        prompt: str,
+        system_prompt: str | None,
+        component: str,
+        alias: str,
+        core: str,
+        fix_final_verify: bool = False,
     ) -> None:
-        """実際に渡したプロンプトを書き、使ったコンポーネントを meta に足す。"""
+        """実際に渡したプロンプトを書き、使ったコンポーネントを meta に足す。
+
+        fix_final_verify（最後の検証の修正反復）なら、result.json に `fix_final_verify: true` を残す。
+        """
         assert self._iteration is not None, "begin_iteration の前には呼べません"
         directory = self.iteration_dir(self._iteration)
         (directory / PROMPT_FILE).write_text(prompt, encoding="utf-8")
@@ -275,6 +285,8 @@ class RunRecorder:
             (directory / SYSTEM_PROMPT_FILE).write_text(system_prompt, encoding="utf-8")
         self._meta["components"].setdefault(component, {"alias": alias, "core": core})
         self._last_call = {"component": component, "alias": alias, "core": core}
+        if fix_final_verify:
+            self._last_call["fix_final_verify"] = True
 
     def save_result(self, result: AgentResult) -> None:
         """result.json を書き、合計に足す。"""

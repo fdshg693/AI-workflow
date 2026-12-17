@@ -1,93 +1,107 @@
 # cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
 # 秘密情報（API キー・トークン）はここに書かず .env へ（*_key / *_token / *_secret のキーは読み込み時にエラー）。
-# このままコピーすれば Claude を使う。Codex / Cursor / Copilot / Copilot CLI / Cline / Antigravity CLI (agy) の例はコメントで併記している。
+# このままコピーすれば Claude を使う推奨構成で動く。Codex / Cursor / Copilot / Copilot CLI / Cline / Antigravity CLI (agy) の例はコメントで併記している。
+# モデルの選び方と各コアの ID は、アンブレラ（fdshg693/AI）の registry/models.yaml（SSOT）に従う。
+# 選定基準は maintenance/docs/model-selection.md。ID を変えたらアンブレラで `just models-check` を通す。
 
 # ---------------------------------------------------------------------------
 # モデルカタログ。ワークフロー・todo.json・CLI の --model はエイリアス（[models.<alias>] の名前）で指す。
 #   core     : このモデルを動かすコア（cores/<name>/）。claude / codex / cursor / copilot / copilot_cli / cline / agy
 #   id       : SDK に渡す実 ID
-#   note     : 用途の説明（todo_detail_runner の planner に見せる）
-#   role     : 省略可。planner に見せる区分（simple / daily / complex など）
+#   note     : 用途と相対コストの説明（todo_detail_runner の planner に見せる）
+#   role     : 省略可。planner に見せる区分（simple / daily / complex。registry/models.yaml の roles と同じ）
 #   provider : 省略可。[providers.<name>] を指す。中身はそのエイリアスのコアが検証する
 # 同じコアの中で id が重複してはいけない。
+# claude コアの id はエイリアス（haiku / sonnet / opus / fable）。CLI が最新のモデルに解決し、解決後の実 ID は
+# 実行記録（result.json の model）に残る。現行の Claude はすべて 1M コンテキストなので [1m] のエイリアスは置かない。
 # ---------------------------------------------------------------------------
 [models]
-default = "haiku" # 既定のエイリアス。コンポーネントの model もタスクの model も無いときに使う
+default = "sonnet" # 既定のエイリアス。コンポーネントの model もタスクの model も無いときに使う
 
 [models.haiku]
 core = "claude"
 id = "haiku"
-note = "軽い作業"
+note = "要約・定型の軽い作業。最安（sonnet の約 1/4〜1/20）"
 role = "simple"
 [models.sonnet]
 core = "claude"
 id = "sonnet"
-note = "通常の作業"
+note = "通常のコード変更。既定"
 role = "daily"
 [models.opus]
 core = "claude"
 id = "opus"
-note = "複雑な作業"
+note = "計画・タスク分割・設計・難しいデバッグ。sonnet の約 2 倍"
 role = "complex"
 [models.fable]
 core = "claude"
 id = "fable"
-note = "複雑な作業"
-[models."sonnet[1m]"]
-core = "claude"
-id = "sonnet[1m]"
-note = "長いコンテキスト"
-[models."opus[1m]"]
-core = "claude"
-id = "opus[1m]"
-note = "長いコンテキスト"
+note = "opus でも難しい作業だけに明示して使う。opus の約 2 倍"
 
 # Codex を使う例（`uv sync --package agentflow --extra codex` と 専用 home での `codex login` が必要）。
 # 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
 # codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
-# [models.luna]
+# ID は未確認（`codex debug models` で確かめていない）。高額枠の gpt-6.3-astra（gpt-6.2-sol の約 4 倍）は既定にしない。
+# [models.terra]
 # core = "codex"
-# id = "gpt-5.6-luna"
+# id = "gpt-6.1-terra"
 # note = "通常の作業（Codex）"
 # role = "daily"
+# [models.sol]
+# core = "codex"
+# id = "gpt-6.2-sol"
+# note = "計画・分割・難しい作業（Codex）"
+# role = "complex"
 
 # Cursor / Copilot は SDK スタブで確認済み。実 API は未確認。
 # モデル例のコメントを外したら、使うコアの limits.<core> もコメントを外す。
 # allowed_models を省略したワークフローでは、全コンポーネントにそのコアの上限が必要。
-# [models.cursor-grok]
+# Cursor の ID は `agent --list-models` に載っていることだけ確認済み（2026-12-17、実行は未確認）。
+# 通常は Cursor 自社の composer-2.5（別料金枠）、grok-4.7-medium も同じ枠で使える。
+# 難しい作業は claude-opus-5-5-high / gpt-6.2-sol-high か、別のコアを使う。Gemini 系は不具合報告があるので使わない。
+# [models.cursor-composer]
 # core = "cursor"
-# id = "cursor-grok-4.5-medium"
+# id = "composer-2.5"
 # note = "通常の作業（Cursor）"
+# role = "daily"
 
 # Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
-# 実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
-# [models.cline-pass]
+# cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
+# ブリッジは実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。下の kimi-k3.1-pro は未確認。
+# [models.cline-kimi]
 # core = "cline"
-# id = "cline-pass/minimax-m3.1-flash" # cline-pass のモデル ID は接頭辞付き
-# note = "通常の作業（Cline）"
+# id = "cline-pass/kimi-k3.1-pro" # cline-pass のモデル ID は接頭辞付き
+# note = "通常の作業（Cline）。ClinePass の定額枠"
+# role = "daily"
 # provider = "cline-pass"
 
 # Copilot CLI（手元の `copilot` コマンドを子プロセスで起動する。extra は不要）。id は `copilot --model` に渡す名前。
 # 認証は COPILOT_GITHUB_TOKEN / GH_TOKEN / GITHUB_TOKEN か GitHub CLI のログイン。ユーザーの ~/.copilot は使わない
 # （専用の logs/copilot_cli_home で動く）。provider を付けると BYOK（type / base_url / api_key_env など）。
+# ID は Copilot CLI の設定ドキュメントのモデル一覧にあることだけ確認済み（実行は未確認）。
 # [models.copilot-haiku]
 # core = "copilot_cli"
-# id = "claude-haiku-4.5"
+# id = "claude-haiku-5.5"
 # note = "軽い作業（Copilot CLI）"
+# role = "simple"
 
+# Copilot SDK の BYOK 例（OpenAI のキーで OpenAI のモデルを使う）。未確認。
 # [models.copilot-byok]
 # core = "copilot"
-# id = "gpt-4.1"
+# id = "gpt-6.1-terra"
 # note = "通常の作業（Copilot BYOK）"
 # provider = "copilot-openai"
 
 # Antigravity CLI（agy）を使う例。事前に agy CLI のインストール（https://antigravity.google/docs/install）と
-# `agy auth login`（または GEMINI_API_KEY 等の環境変数）が必要。実 CLI で確認済み（Windows）。
+# `agy auth login`（または GEMINI_API_KEY 等の環境変数）が必要。
 # agy のエイリアスは provider を持てない。options.agy.effort を使う場合は effort 無しのベーススラッグを指定する。
+# gemini-4-hydrogen は実 CLI で確認済み（2026-12-04、Windows）。軽い作業は gemini-3.8-flash、
+# 難しい作業は gemini-4-neon（どちらも未確認）。
 # [models.agy-hydrogen]
 # core = "agy"
 # id = "gemini-4-hydrogen"
 # note = "通常の作業（Antigravity CLI）"
+# role = "daily"
 
 # ---------------------------------------------------------------------------
 # コア固有の設定。キーは各コアが検証する（未知のキーはエラー）。テーブルを省略すると空として扱う。
@@ -165,6 +179,8 @@ note = "長いコンテキスト"
 #       agy   : effort（low / medium / high / xhigh / max。ベーススラッグ専用。
 #               gemini-4-hydrogen-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
 # モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default
+# limits.claude.max_budget_usd = 5.0 は 1 回の呼び出しの安全上限。sonnet で 1 回 $0.1 前後の見込み（haiku 4.5 時代の実測
+# $0.02〜0.05 を単価比で換算した値。要再測定）に対し、暴走したときだけ止まる値にしている。
 # ---------------------------------------------------------------------------
 
 # 一回限りのクエリを送る動作確認。agent は読み取り専用で 1 回呼ぶ。
@@ -201,8 +217,12 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 [workflows.todo_detail_runner]
 max_iterations = 20
 max_stagnant = 3
-# allowed_models = ["haiku", "sonnet", "luna"]
+# 推奨（このリポジトリのドッグフードも同じ）: 全コンポーネントが既定の sonnet、planner の候補は Claude の 3 つ。
+# 目標が大きく分割が難しいときは plan / split に model = "opus" を書く（sonnet の約 2 倍）。
+# 他のコアを混ぜるときは、そのエイリアスを足し、各コンポーネントに limits.<core> を足す。
+allowed_models = ["haiku", "sonnet", "opus"]
 [workflows.todo_detail_runner.components.plan]
+# model = "opus"
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.codex = { max_items = 60, max_total_tokens = 200000 }
@@ -212,8 +232,8 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 # limits.agy = { max_steps = 30, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.execute]
-# Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする
-# model = "luna"
+# Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする（allowed_models にも "terra" を足す）
+# model = "terra"
 # limits.codex = { max_items = 120, max_total_tokens = 400000 }
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
@@ -223,6 +243,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 # limits.agy = { max_steps = 30, max_total_tokens = 200000 }
 [workflows.todo_detail_runner.components.split]
+# model = "opus"
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }

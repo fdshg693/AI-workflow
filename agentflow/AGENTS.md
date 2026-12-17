@@ -4,6 +4,14 @@
 
 各ワークフローで使うコアは `config.toml` のモデルカタログとコンポーネント設定から選べる。
 
+## モデルの選び方
+
+- 推奨構成は [`config.example.toml`](config.example.toml) が正（既定は Claude の `sonnet`、`todo_detail_runner` の候補は `haiku` / `sonnet` / `opus`）。コピーすればそのまま推奨構成で動く
+- サンプルのモデル ID（コメントの他コアの例を含む）は、アンブレラの [`registry/models.yaml`](../../registry/models.yaml)（モデル選定の SSOT。選定基準は `maintenance/docs/model-selection.md`）に従う。ID を変えたらアンブレラで `just models-check` を通す。未確認の ID はサンプルのコメントに「未確認」と書く
+- claude コアの `id` はエイリアス（`haiku` / `sonnet` / `opus` / `fable`）のまま。解決後の実 ID は `result.json` の `model` で確かめる
+- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新）を取り込むなら手で写す
+- 下の各コアの節にある日付付きの実 API 確認記録は当時の ID のまま残す（書き換えると事実と食い違う）
+
 ## 構成と依存の向き
 
 ```

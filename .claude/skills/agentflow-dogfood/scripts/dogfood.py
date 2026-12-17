@@ -2,7 +2,7 @@
 """agentflow のドッグフーディング用 worktree を作り、todo_runner を走らせ、片付ける。
 
     python dogfood.py start --slug <s> --goal "<目標>" [--verify-preset agentflow|automation|issue-to-pr|none]
-                            [--verify "<cmd>"]... [--model haiku] [--max-iterations 6] [--base HEAD]
+                            [--verify "<cmd>"]... [--model sonnet] [--max-iterations 6] [--base HEAD]
                             [-- <todo_runner へそのまま渡す引数>]
     python dogfood.py cleanup --slug <s> [--keep-branch] [--force]
     python dogfood.py list
@@ -394,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("start", help="worktree を作り todo_runner を --commit 付きで走らせる")
     p.add_argument("--slug", required=True, help="worktree とブランチ dogfood/<slug> の名前")
     p.add_argument("--goal", required=True, help="todo_runner に渡す目標")
-    p.add_argument("--model", default="haiku", help="既定: haiku")
+    p.add_argument("--model", default="sonnet", help="既定: sonnet")
     p.add_argument("--max-iterations", type=int, default=6, help="既定: 6")
     p.add_argument(
         "--base", default="HEAD", help="worktree の起点（既定: HEAD。未コミットの変更は入らない）"

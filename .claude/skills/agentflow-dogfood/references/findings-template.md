@@ -10,7 +10,8 @@
 | ブランチ | dogfood/<slug>                                             |
 | ネタ     | backlog.md の見出し（またはその要約）                      |
 | 目標     | --goal にそのまま渡した文                                  |
-| モデル   | haiku（実 ID）                                             |
+| モデル   | sonnet（実 ID: claude-sonnet-5-5 など。runs show の値）    |
+| SSOT     | registry/models.yaml の reviewed_at（例: 2026-12-17）      |
 | 反復     | <数> / 上限 <max_iterations>（stop_reason: <stop_reason>） |
 | コスト   | $<合計>                                                    |
 | 検証     | <preset>、pass/fail の回                                   |

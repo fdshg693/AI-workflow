@@ -9,7 +9,7 @@ description: Runs one dogfooding cycle of workflow/agentflow — has todo_runner
 meta:
   tag: []
   description: no description
-  version: 1.0.4
+  version: 1.0.5
 ---
 
 # agentflow のドッグフーディング

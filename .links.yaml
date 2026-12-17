@@ -53,3 +53,6 @@ links:
   - path: _umbrella/maintenance-docs
     target: maintenance/docs
     why: repository conventions (repo-layout.md decides what belongs in workflow/)
+  - path: _umbrella/registry
+    target: registry
+    why: SSOT yaml (models.yaml decides the model IDs in agentflow's config example and docs)

@@ -210,7 +210,7 @@ class ApplyTest(unittest.TestCase):
         after, err = apply_plan(
             [
                 {"title": "a", "detail": "auto"},
-                {"title": "b", "detail": "false", "model": "fable"},
+                {"title": "b", "detail": "false", "model": "opus"},
             ],
             fallback_model=FALLBACK,
             catalog=CATALOG,
@@ -228,7 +228,7 @@ class ApplyTest(unittest.TestCase):
         )
         self.assertEqual(after[1]["id"], 2)
         self.assertIs(after[1]["detail"], False)
-        self.assertEqual(after[1]["model"], "fable")
+        self.assertEqual(after[1]["model"], "opus")
 
 
 class ApplyResultToTodoTest(unittest.TestCase):
@@ -356,7 +356,7 @@ class PromptModelTest(unittest.TestCase):
             resolved_model=FALLBACK,
         )
         self.assertIn("`haiku`", text)
-        self.assertIn(CATALOG.get("fable").note, text)
+        self.assertIn(CATALOG.get("opus").note, text)
         self.assertIn(f"model は省略すると `{FALLBACK}` で実行される", text)
         self.assertIn("既定から変える理由があるタスク", text)
         self.assertIn("理由が無ければ省略する", text)

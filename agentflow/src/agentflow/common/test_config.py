@@ -86,13 +86,13 @@ def mixed(tmp_path):
 def test_example_loads():
     # 見本は本物の登録表（cores.claude）で読む。SDK は run() まで import しないので extra は要らない
     config = load_config(EXAMPLE)
-    assert config.catalog.default_id == "haiku"
-    assert config.catalog.is_allowed("sonnet[1m]")
+    assert config.catalog.default_id == "sonnet"
+    assert config.catalog.is_allowed("fable")
     assert config.catalog.get("haiku").core == "claude"
     assert "`opus`" in config.catalog.prompt_block()
     assert config.workflow("todo_runner").settings == {"max_iterations": 20, "max_stagnant": 3}
     resolved = config.resolve_component("minimal_agent", "agent")
-    assert resolved.alias == "haiku"
+    assert resolved.alias == "sonnet"
     assert (resolved.limits.max_turns, resolved.limits.max_budget_usd) == (1, 5.0)
     assert resolved.timeout_seconds == 1800
 
@@ -100,7 +100,7 @@ def test_example_loads():
 @pytest.mark.parametrize(
     ("core", "alias", "provider"),
     [
-        ("cursor", "cursor-grok", None),
+        ("cursor", "cursor-composer", None),
         ("copilot", "copilot-byok", "copilot-openai"),
         ("agy", "agy-hydrogen", None),
     ],

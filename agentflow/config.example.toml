@@ -60,10 +60,10 @@ note = "長いコンテキスト"
 # note = "通常の作業（Cursor）"
 
 # Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
-# 単体テストのみで、実 API は未確認。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
+# 実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
 # [models.cline-pass]
 # core = "cline"
-# id = "cline-pass/minimax-m3" # cline-pass のモデル ID は接頭辞付き
+# id = "cline-pass/minimax-m3.1-flash" # cline-pass のモデル ID は接頭辞付き
 # note = "通常の作業（Cline）"
 # provider = "cline-pass"
 
@@ -139,6 +139,7 @@ note = "長いコンテキスト"
 
 # ---------------------------------------------------------------------------
 # ワークフロー。components.<c> は、そのワークフローの中で 1 回のエージェント呼び出しを担う部品。
+# [workflows.<name>] は起動するワークフローの分だけ書けばよい（無いワークフローを起動するとエラー）。
 #   allowed_models : 省略可。planner に見せる候補で、todo.json のタスクの model もこの中に限る。省略時はカタログ全体
 #   components.<c>.model : 省略可。省略時は models.default
 #   components.<c>.limits.timeout_seconds : 1 回の実行の秒数上限（全コア共通）
@@ -229,3 +230,12 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 15, max_total_tokens = 200000 }
 # limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
 # limits.agy = { max_steps = 30, max_total_tokens = 200000 }
+
+# ---------------------------------------------------------------------------
+# [git]（省略可）: --commit の設定。
+#   commit_branch_prefixes : --commit を許すブランチ名の接頭辞（空でない文字列の配列。既定 ["dogfood/"]）。
+#                            ブランチ名に規約のあるリポジトリで変える。空の配列・空文字は拒否する
+# 0.2.2 より前の agentflow はこの表を未知のキーとして拒否する。
+# ---------------------------------------------------------------------------
+# [git]
+# commit_branch_prefixes = ["dogfood/", "agent/"]

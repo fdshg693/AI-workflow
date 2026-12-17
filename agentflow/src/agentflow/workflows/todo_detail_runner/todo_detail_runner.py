@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +36,7 @@ from agentflow.common.cli import (
     add_model_arg,
     apply_max_turns,
     check_args,
+    check_core_dependencies,
     load_config_or_exit,
     preparse_path_args,
     recorded_argv,
@@ -54,7 +56,7 @@ from agentflow.common.run_record import RunRecorder
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS
 from agentflow.common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 from .constants import NEXT_FILE, RESULT_FILE
-from .prompts import build_prompt, build_system_prompt
+from .prompts import build_fix_prompt, build_prompt, build_system_prompt
 from .result import (
     apply_result_to_todo,
     clear_result_file,
@@ -88,6 +90,20 @@ __all__ = [
 ]
 
 
+def configured_models(config: Config) -> dict[str, str]:
+    """設定から決まるコンポーネントごとのエイリアス（components.<c>.model → models.default）。
+
+    タスクの model がこれを上書きしたかを runs show が知らせるために meta.json に残す。決められないものは省く。
+    """
+    models: dict[str, str] = {}
+    for component in sorted(config.workflow(WORKFLOW).components):
+        try:
+            models[component] = config.resolve_component(WORKFLOW, component).alias
+        except ValueError:
+            continue
+    return models
+
+
 def component_for(state: dict | None, target: dict | None) -> str:
     """今回の呼び出しを担うコンポーネント。todo.json が無ければ plan、detail=true なら split、ほかは execute。"""
     if state is None:
@@ -112,11 +128,15 @@ async def run(
     commit: bool = False,
     verify: Sequence[str] = (),
     verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
+    require_verify: bool = False,
+    fix_final_verify: bool = False,
 ) -> int:
     """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
 
-    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する
-    （common/loop.py の run_loop を参照）。
+    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する。
+    require_verify（--require-verify）は最後の検証が失敗したままの全完了を終了コード 1 にする。
+    fix_final_verify（--fix-final-verify）は、全完了の時点で最後の検証が失敗していれば、
+    最後の反復と同じモデル（execute）で検証を通すことだけをする反復を 1 回足す（common/loop.py の run_loop を参照）。
     """
     max_iterations, max_stagnant = resolve_loop_limits(
         config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
@@ -131,6 +151,7 @@ async def run(
     )
 
     iteration_state: tuple[dict | None, dict | None, str]
+    last_call: IterationCall | None = None  # 修正反復は最後に呼んだモデルとシステムプロンプトを使う
 
     def finished() -> bool:
         """全タスクが done なら完了の行を出して真。prepare（起動時点）と run_loop（反復の後）で共有する。"""
@@ -141,7 +162,7 @@ async def run(
         return True
 
     def prepare(iteration: int) -> IterationCall | Literal[0, 1]:
-        nonlocal iteration_state
+        nonlocal iteration_state, last_call
         state = load_todo_state(workdir)
         if finished():
             return 0
@@ -201,7 +222,7 @@ async def run(
 
         clear_result_file(workdir)
         iteration_state = state, target, detail
-        return IterationCall(
+        last_call = IterationCall(
             resolved,
             prompt=prompt,
             system_prompt=build_system_prompt(
@@ -210,6 +231,13 @@ async def run(
             access="workspace-write",
             protected_paths=(workdir / TODO_FILE,),
         )
+        return last_call
+
+    def fix_call(_iteration: int) -> IterationCall:
+        # 修正反復は反復の中で全完了した後にだけ呼ばれるので、last_call は必ずある
+        assert last_call is not None
+        clear_result_file(workdir)
+        return replace(last_call, prompt=build_fix_prompt(goal, workdir))
 
     def after_run(result: AgentResult) -> tuple[int, str | None]:
         state, target, detail = iteration_state
@@ -266,6 +294,7 @@ async def run(
         config_path=config.path,
         argv=argv,
         log_file=log_file,
+        configured_models=None if cli_model else configured_models(config),
     )
     return await run_loop(
         workdir,
@@ -282,13 +311,16 @@ async def run(
         commit=commit,
         verify=tuple(verify),
         verify_timeout=verify_timeout,
+        require_verify=require_verify,
+        fix_final_verify=fix_call if fix_final_verify else None,
+        commit_branch_prefixes=config.commit_branch_prefixes,
     )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     paths = preparse_path_args(argv)
-    config = load_config_or_exit(paths.config)
+    config = load_config_or_exit(paths.config, workflow=WORKFLOW)
     parser = workflow_parser(
         WORKFLOW, "detail フィールド付き todo.json 駆動ループ（1 件だけ渡してアプリが差し替え）"
     )
@@ -297,6 +329,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_loop_args(parser, config, WORKFLOW, workdir_default="todo_detail_workspace")
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    check_core_dependencies(config, WORKFLOW, args.model)
     print(paths.describe(), flush=True)
     exit_code = anyio.run(
         lambda: run(
@@ -312,6 +345,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             commit=args.commit,
             verify=args.verify or (),
             verify_timeout=args.verify_timeout,
+            require_verify=args.require_verify,
+            fix_final_verify=args.fix_final_verify,
         )
     )
     return exit_code

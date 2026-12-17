@@ -652,3 +652,279 @@ def test_verify_output_formatter_change_is_committed(tmp_path, loop_setup):
     files = git(workdir, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert sorted(files) == ["a.txt", "formatted.txt"]
     assert "Verify: pass (1)" in git(workdir, "log", "-1", "--format=%b")
+
+
+def test_max_iterations_message_names_remaining_tasks_and_how_to_resume(
+    tmp_path, loop_setup, capsys
+):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    (tmp_path / "todo.json").write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {"id": 1, "status": "done"},
+                    {"id": 2, "status": "pending"},
+                    {"id": 3, "status": "in_progress"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert run_test_loop(tmp_path, lambda _: call, max_iterations=1) == 1
+    out = capsys.readouterr().out
+    assert "イテレーション上限（1 回）に達しました。中断します。" in out
+    assert "残り 2 / 3 タスク" in out
+    assert "同じ目標・同じ --workdir で起動し直すと続きから始まります" in out
+
+
+# --- 最後の検証が失敗したままの全完了（--require-verify） ---
+
+ALWAYS_FAIL = _py("import sys; print('lint error'); sys.exit(3)")
+ALWAYS_PASS = _py("print('ok')")
+
+
+@pytest.mark.parametrize(("require_verify", "exit_code"), [(False, 0), (True, 1)])
+def test_all_done_with_failed_last_verify_warns(
+    tmp_path, loop_setup, capsys, require_verify, exit_code
+):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        recorder=recorder,
+        verify=(ALWAYS_FAIL,),
+        require_verify=require_verify,
+    )
+
+    assert code == exit_code
+    meta = read_meta(recorder)
+    assert (meta["exit_code"], meta["stop_reason"]) == (exit_code, "all_done")
+    out = capsys.readouterr().out
+    assert "警告: 最後の検証が失敗したまま全タスクが完了しました" in out
+    assert "終了コード 3" in out
+    assert ("--require-verify のため終了コードは 1 です" in out) is require_verify
+
+
+def test_all_done_with_passing_verify_has_no_warning(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    core.steps.append(FakeStep())
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        verify=(ALWAYS_PASS,),
+        require_verify=True,
+    )
+
+    assert code == 0
+    assert "警告" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("command", "exit_code"), [(ALWAYS_FAIL, 1), (ALWAYS_PASS, 0)])
+def test_require_verify_runs_verify_when_all_done_at_start(
+    tmp_path, loop_setup, command, exit_code
+):
+    """起動時点で全完了でも、--require-verify なら検証を 1 回走らせて終了コードを決める（0 に化けない）。"""
+    core, _, _ = loop_setup
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path, lambda _: 0, recorder=recorder, verify=(command,), require_verify=True
+    )
+
+    assert code == exit_code
+    assert core.requests == []
+    assert read_meta(recorder)["stop_reason"] == "all_done"
+    assert (recorder.iteration_dir(1) / "stop.json").is_file()
+    assert (recorder.iteration_dir(1) / "verify.json").is_file()
+
+
+def test_without_require_verify_all_done_at_start_skips_verify(tmp_path, loop_setup, capsys):
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(tmp_path, lambda _: 0, recorder=recorder, verify=(ALWAYS_FAIL,))
+
+    assert code == 0
+    assert not (recorder.iteration_dir(1) / "verify.json").exists()
+
+
+def test_require_verify_needs_verify(tmp_path, loop_setup):
+    with pytest.raises(ValueError, match="verify"):
+        run_test_loop(tmp_path, lambda _: 0, require_verify=True)
+
+
+# --- 最後の検証の修正反復（--fix-final-verify） ---
+
+
+def fix_setup(tmp_path, loop_setup):
+    """反復 1 で全完了し（finished は反復の後に真）、修正反復のプロンプトを "fix" にする。"""
+    core, _, call = loop_setup
+    fix_numbers = []
+
+    def fix_call(number):
+        fix_numbers.append(number)
+        return replace(call, prompt="fix")
+
+    return core, call, fix_call, fix_numbers
+
+
+def test_fix_final_verify_runs_one_fix_iteration_and_passes(tmp_path, loop_setup, capsys):
+    core, call, fix_call, fix_numbers = fix_setup(tmp_path, loop_setup)
+    core.steps.extend([FakeStep(), FakeStep(writes={"fixed.txt": "y"})])
+    recorder = make_recorder(tmp_path)
+    posts = []
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        after_run=posts.append,
+        finished=lambda: True,
+        recorder=recorder,
+        verify=(FAIL_UNLESS_FIXED,),
+        require_verify=True,
+        fix_final_verify=fix_call,
+    )
+
+    assert code == 0
+    assert fix_numbers == [2]
+    assert len(core.requests) == 2 and len(posts) == 1  # 修正反復では after_run を呼ばない
+    fix_request = core.requests[1]
+    assert (
+        fix_request.prompt.startswith("fix\n\n前回の検証結果（失敗）")
+        and "boom" in fix_request.prompt
+    )
+    assert (tmp_path / "todo.json").resolve() in fix_request.protected_paths
+    result = json.loads((recorder.iteration_dir(2) / "result.json").read_text(encoding="utf-8"))
+    assert result["fix_final_verify"] is True
+    assert "fix_final_verify" not in json.loads(
+        (recorder.iteration_dir(1) / "result.json").read_text(encoding="utf-8")
+    )
+    verify = json.loads((recorder.iteration_dir(2) / "verify.json").read_text(encoding="utf-8"))
+    assert verify["ok"] is True
+    assert (read_meta(recorder)["exit_code"], read_meta(recorder)["stop_reason"]) == (0, "all_done")
+    out = capsys.readouterr().out
+    assert "=== イテレーション 2（最後の検証の修正） ===" in out
+    assert "警告" not in out
+
+
+@pytest.mark.parametrize(("require_verify", "exit_code"), [(False, 0), (True, 1)])
+def test_fix_final_verify_still_failing_ends_as_before(
+    tmp_path, loop_setup, capsys, require_verify, exit_code
+):
+    core, call, fix_call, fix_numbers = fix_setup(tmp_path, loop_setup)
+    core.steps.extend([FakeStep(), FakeStep()])
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        verify=(ALWAYS_FAIL,),
+        require_verify=require_verify,
+        fix_final_verify=fix_call,
+    )
+
+    assert code == exit_code
+    assert fix_numbers == [2]  # 1 回だけ
+    assert len(core.requests) == 2
+    assert "警告: 最後の検証が失敗したまま全タスクが完了しました" in capsys.readouterr().out
+
+
+def test_fix_final_verify_needs_remaining_iteration(tmp_path, loop_setup, capsys):
+    core, call, fix_call, fix_numbers = fix_setup(tmp_path, loop_setup)
+    core.steps.append(FakeStep())
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        max_iterations=1,
+        finished=lambda: True,
+        verify=(ALWAYS_FAIL,),
+        require_verify=True,
+        fix_final_verify=fix_call,
+    )
+
+    assert code == 1
+    assert fix_numbers == [] and len(core.requests) == 1
+    assert (
+        "イテレーション上限（1 回）に達しているため修正の反復はしません" in capsys.readouterr().out
+    )
+
+
+def test_fix_final_verify_skipped_when_verify_passes(tmp_path, loop_setup):
+    core, call, fix_call, fix_numbers = fix_setup(tmp_path, loop_setup)
+    core.steps.append(FakeStep())
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        verify=(ALWAYS_PASS,),
+        fix_final_verify=fix_call,
+    )
+
+    assert code == 0
+    assert fix_numbers == [] and len(core.requests) == 1
+
+
+def test_fix_final_verify_not_used_when_all_done_at_start(tmp_path, loop_setup):
+    core, _, fix_call, fix_numbers = fix_setup(tmp_path, loop_setup)
+
+    code = run_test_loop(
+        tmp_path, lambda _: 0, verify=(ALWAYS_FAIL,), require_verify=True, fix_final_verify=fix_call
+    )
+
+    assert code == 1
+    assert fix_numbers == [] and core.requests == []
+
+
+def test_fix_final_verify_agent_failure(tmp_path, loop_setup):
+    core, call, fix_call, _ = fix_setup(tmp_path, loop_setup)
+    core.steps.extend([FakeStep(), FakeStep(result=AgentResult(status="failed"))])
+    recorder = make_recorder(tmp_path)
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        finished=lambda: True,
+        recorder=recorder,
+        verify=(ALWAYS_FAIL,),
+        fix_final_verify=fix_call,
+    )
+
+    assert code == 1
+    assert read_meta(recorder)["stop_reason"] == "agent_failed"
+
+
+def test_fix_final_verify_commit_has_trailer(tmp_path, loop_setup):
+    core, call, fix_call, _ = fix_setup(tmp_path, loop_setup)
+    workdir, recorder = make_commit_setup(tmp_path)
+    core.steps.extend([FakeStep(writes={"a.txt": "a"}), FakeStep(writes={"fixed.txt": "y"})])
+
+    code = run_commit_loop(
+        workdir,
+        recorder,
+        lambda _: call,
+        finished=lambda: True,
+        verify=(FAIL_UNLESS_FIXED,),
+        fix_final_verify=fix_call,
+    )
+
+    assert code == 0
+    subject = git(workdir, "log", "-1", "--format=%s")
+    assert subject == "dogfood(test_loop): iter 2 最後の検証の修正 success"
+    body = git(workdir, "log", "-1", "--format=%b")
+    assert "Fix-Final-Verify: yes" in body and "Verify: pass (1)" in body
+    assert "Fix-Final-Verify" not in git(workdir, "log", "-1", "--skip=1", "--format=%b")
+
+
+def test_fix_final_verify_needs_verify(tmp_path, loop_setup):
+    _, _, fix_call, _ = fix_setup(tmp_path, loop_setup)
+    with pytest.raises(ValueError, match="verify"):
+        run_test_loop(tmp_path, lambda _: 0, fix_final_verify=fix_call)

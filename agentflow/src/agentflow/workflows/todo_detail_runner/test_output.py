@@ -100,6 +100,7 @@ def test_iteration_limit_output(run_workflow, workdir, capture_stdout):
 outcome=completed (detail=false, applied_by_app=True)
 
 イテレーション上限（1 回）に達しました。中断します。
+残り 1 / 2 タスク（<todo.json>）。todo.json を残したまま同じ目標・同じ --workdir で起動し直すと続きから始まります（--max-iterations は残りの分でよい）。
 実行 ID: <run_id> 終了（exit_code=1 stop_reason=max_iterations）
 """
     )

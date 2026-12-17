@@ -1,7 +1,8 @@
 """全コア共通の契約テスト（common.interface.Core の docstring にある決まりのうち、SDK なしで確かめられるもの）。
 
-コアを足したら CORE_MODULES と、SDK_MODULES（Python の SDK）・NODE_BRIDGES（Node のブリッジ）・
-CLI_BINARIES（子プロセスで起動する CLI のバイナリ）のどれか 1 つに足すだけで、このテストが新しいコアにもかかる。
+コアを足したら CORE_MODULES に足し、依存の区分を 1 つ決めるだけで、このテストが新しいコアにもかかる。
+Python の SDK はコアの sdk_module / sdk_extra（SDK_MODULES はそこから作る）、Node のブリッジは NODE_BRIDGES、
+子プロセスで起動する CLI のバイナリは CLI_BINARIES。
 """
 
 from __future__ import annotations
@@ -20,12 +21,11 @@ from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.validate import Checker
 
 PACKAGE = Path(__file__).resolve().parent.parent  # src/agentflow
-# コア名 → run() の中で遅延 import する SDK のトップレベルモジュール名
+# コア名 → run() の中で遅延 import する SDK のトップレベルモジュール名（コアの sdk_module が正）
 SDK_MODULES = {
-    "claude": "claude_agent_sdk",
-    "codex": "openai_codex",
-    "cursor": "cursor_sdk",
-    "copilot": "copilot",
+    name: core.sdk_module
+    for name in sorted(CORE_MODULES)
+    if (core := Registry().get(name)).sdk_module is not None
 }
 # コア名 → SDK が Node 専用で、子プロセスのブリッジ経由で使うコア（値は依存の有無を判定する bridge_client のモジュール）。
 # extra の代わりに pnpm のパッケージで依存を入れるので、無いときのエラーには `pnpm install` が入る
@@ -104,15 +104,37 @@ from agentflow.common.registry import Registry
 core = Registry().get({name!r})
 req = AgentRequest(prompt="p", system_prompt=None, workdir=Path("."), access="read-only",
                    alias="a", model_id="m", limits=None)
+assert core.missing_dependency() == core.sdk_extra, core.missing_dependency()
 try:
     asyncio.run(core.run(req))
 except RuntimeError as exc:
-    assert "--extra {name}" in str(exc), exc
+    assert f"--extra {{core.sdk_extra}}" in str(exc), exc
 else:
     raise SystemExit("RuntimeError が出ませんでした")
 """
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_missing_dependency(core, monkeypatch):
+    """SDK コアは find_spec で見つからなければ extra 名を返す。ほかのコアは常に None（依存は run() で確かめる）。"""
+    import importlib.util
+
+    if core.sdk_module is None:
+        assert core.sdk_extra is None
+        assert core.missing_dependency() is None
+        return
+    looked_up = []
+
+    def fake_find_spec(name, *args):
+        looked_up.append(name)
+        return None
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    assert core.missing_dependency() == core.sdk_extra
+    assert looked_up == [core.sdk_module]
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *args: object())
+    assert core.missing_dependency() is None
 
 
 @pytest.mark.parametrize("name", sorted(NODE_BRIDGES))
@@ -209,3 +231,7 @@ def test_check_core_rejects_non_core_and_bad_name():
         check_core(FakeCore(name="fake"), "other")
     with pytest.raises(TypeError, match="識別子"):
         check_core(FakeCore(name=""))
+    half = FakeCore(name="fake")
+    half.sdk_module = "some_sdk"
+    with pytest.raises(TypeError, match="sdk_extra"):
+        check_core(half)

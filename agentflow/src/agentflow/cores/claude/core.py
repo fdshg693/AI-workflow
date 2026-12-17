@@ -179,6 +179,8 @@ def status_of(subtype: str | None, is_error: bool | None) -> str:
 
 class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
     name = "claude"
+    sdk_module = "claude_agent_sdk"  # run() で import する名前（起動時の検査に使う）
+    sdk_extra = "claude"
     capabilities = CoreCapabilities(
         can_disable_shell=True,
         protection="pre-deny",

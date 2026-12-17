@@ -15,7 +15,7 @@ from .fire import fire
 from .sync import scheduler_backend, sync as sync_jobs
 
 app = typer.Typer(
-    help="設定YAMLの時刻ジョブを実行し、WindowsタスクスケジューラまたはmacOS LaunchAgentへ同期する",
+    help="設定YAMLの時刻ジョブを実行し、Windowsタスクスケジューラ・macOS LaunchAgent・Linux systemd --user タイマーへ同期する",
     no_args_is_help=True,
 )
 
@@ -35,7 +35,7 @@ def sync(
         False, "--dry-run", help="実際には変更せず、実行予定の操作のみ表示する"
     ),
 ) -> None:
-    """設定ファイルの内容を Windows タスクスケジューラまたは macOS LaunchAgent に同期する。"""
+    """設定ファイルの内容を Windows タスクスケジューラ・macOS LaunchAgent・Linux の systemd --user タイマーに同期する。"""
     try:
         backend = scheduler_backend()
         config = config.resolve()
@@ -84,7 +84,7 @@ def run(
 def list_jobs(
     config: Path = typer.Argument(..., help="時刻トリガーの設定YAMLのパス"),
 ) -> None:
-    """設定ファイルのジョブ一覧と、Windows または macOS での登録状況を表示する。"""
+    """設定ファイルのジョブ一覧と、Windows・macOS・Linux での登録状況を表示する。"""
     try:
         backend = scheduler_backend()
         jobs = load_config(config).jobs

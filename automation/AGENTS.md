@@ -51,6 +51,7 @@ jobs:
 - `run` は起動のたびに YAML を読み直す。コマンド・引数・`cwd`・タイムアウトの編集は次回起動から反映され、時刻・周期・登録の変更は `sync` で反映する。終了コードは子プロセスの値、起動・設定エラーは 1、タイムアウトは 124、シグナル n による終了は 128+n、無効・削除済みジョブのスキップは 0。
 - Windows は `schtasks.exe` で `\Automation\<name>` 配下を管理する。登録内容を照会しないため、有効なジョブは同期のたびに `/F` で上書きする。1 件の失敗では止めずに残りを適用する。
 - macOS はログインユーザーの `gui/<uid>` に登録する。plist は `~/Library/LaunchAgents/com.fdshg693.automation.timer.<hash>.plist`、出力は `~/Library/Logs/automation/`。ジョブ名に基づくラベル、plist の管理形式、ロード済みサービスの登録元を検証して操作対象を決める。同期はロックファイルで直列化し、1 件の失敗で止める。途中で残った未ロードの plist は次の同期で修復する。
+- Linux（WSL を含む）は systemd のユーザーインスタンス（`systemctl --user`）に登録する。ユニットは `~/.config/systemd/user/automation-timer-<hash>.service` と `.timer`（`<hash>` はジョブ名の SHA-256）、出力は journald。`.service` の管理形式（`ExecStart=` の起動引数）と、読み込み元（`FragmentPath`）が置いたファイルであることを検証して操作対象を決める。差分は生成したユニットファイルの内容との比較で決める。`daily`/`weekly` は `Persistent=true`。削除時は状態ファイル `~/.local/share/systemd/timers/stamp-<unit>.timer` も消す。同期はロックファイルで直列化し、1 件の失敗で止める。途中で残ったユニットは次の同期で修復する。root での実行と、ユーザーマネージャーに接続できない環境は拒否する。
 
 ### ファイルの分担
 
@@ -62,6 +63,7 @@ jobs:
 | `backends/__init__.py` | バックエンドの共通の型（`Change`・`Registered`・`Backend`）                 |
 | `backends/schtasks.py` | Windows のタスクの登録・照会・削除                                          |
 | `backends/launchd.py`  | macOS の plist 生成・検証と launchctl 操作                                  |
+| `backends/systemd.py`  | Linux のユニットファイル生成・検証と `systemctl --user` 操作                |
 | `cli.py`               | `sync`・`list`・`run` の引数処理と表示                                      |
 
 OS のバックエンドは「今の登録一覧（`registrations`）」と「1 件の作成・更新・修復・削除（`apply`）」だけを持ち、差分は `sync.plan` が決める。

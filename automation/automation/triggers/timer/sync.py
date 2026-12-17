@@ -28,7 +28,13 @@ def scheduler_backend() -> Backend:
         from .backends.schtasks import ScheduledTasks
 
         return ScheduledTasks()
-    raise ValueError(f"sync と list の対応 OS は Windows と macOS です (現在: {platform})")
+    if platform == "Linux":
+        from .backends.systemd import SystemdUserTimers
+
+        return SystemdUserTimers()
+    raise ValueError(
+        f"sync と list の対応 OS は Windows・macOS・Linux（systemd）です (現在: {platform})"
+    )
 
 
 def plan(desired: Mapping[str, object], installed: Mapping[str, Registered]) -> list[Change]:

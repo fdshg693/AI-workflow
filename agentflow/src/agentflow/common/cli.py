@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentflow.common.config import Config, Resolved, load_config
+from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
 from agentflow.common.paths import (
+    AGENTFLOW_ROOT,
     CONFIG_ENV,
     LOG_DIR_ENV,
     ensure_state_dir,
@@ -106,14 +108,19 @@ def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
     return [PROG, workflow, *argv]
 
 
-def load_config_or_exit(path: Path | None = None) -> Config:
+def load_config_or_exit(path: Path | None = None, *, workflow: str | None = None) -> Config:
     """.env（common/paths.py の env_files()）を環境変数に読み込んでから config.toml を読む。
 
     path が None なら resolve_config_path() で探す。
+    workflow を渡すと、その [workflows.<name>] が無いときも（--help を含めて）ここで終了する。
+    ほかのワークフローのテーブルは無くてよい。
     """
     load_dotenv()
     try:
-        return load_config(path)
+        config = load_config(path)
+        if workflow is not None:
+            config.workflow(workflow)
+        return config
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         raise SystemExit(f"設定を読めません: {exc}") from exc
 
@@ -132,7 +139,7 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --verify-timeout。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -165,7 +172,8 @@ def add_loop_args(
         action="store_true",
         help=(
             "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
-            "dogfood/ で始まるブランチで、開始時に差分が無いときだけ起動できる"
+            f"{' / '.join(config.commit_branch_prefixes)} で始まるブランチ（config.toml の"
+            " [git] commit_branch_prefixes）で、開始時に差分が無いときだけ起動できる"
         ),
     )
     parser.add_argument(
@@ -177,6 +185,23 @@ def add_loop_args(
             "各反復の後でアプリが workdir で実行する検証コマンド（複数回指定可。順に実行し最初の失敗で止める）。"
             "シェルを通さず shlex で分ける（環境変数は `env KEY=VALUE cmd`）。"
             "失敗したら出力の末尾を次の反復のプロンプトに足す。コマンドはエージェントが書き換えたコードを実行しうる"
+        ),
+    )
+    parser.add_argument(
+        "--require-verify",
+        action="store_true",
+        help=(
+            "全タスクが完了しても最後の検証が失敗していたら終了コードを 1 にする（--verify が要る。"
+            "stop_reason は all_done のまま）。起動時点で全完了なら検証を 1 回走らせて決める"
+        ),
+    )
+    parser.add_argument(
+        "--fix-final-verify",
+        action="store_true",
+        help=(
+            "反復の中で全タスクが完了したとき最後の検証が失敗していたら、--max-iterations の残りから"
+            "検証を通すことだけをする反復を 1 回足す（--verify が要る。todo.json は書き込み禁止）。"
+            "上限の回に全完了したとき・起動時点で全完了のときは足さない"
         ),
     )
     parser.add_argument(
@@ -197,11 +222,78 @@ def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config
             f"不明な --model {args.model!r}（許可: {config.catalog.allowed_text()}）。"
             "実 ID はカタログの id に書いてください"
         )
+    if getattr(args, "require_verify", False) and not getattr(args, "verify", None):
+        parser.error("--require-verify は --verify と一緒に使います")
+    if getattr(args, "fix_final_verify", False) and not getattr(args, "verify", None):
+        parser.error("--fix-final-verify は --verify と一緒に使います")
     for command in getattr(args, "verify", None) or ():
         try:
             parse_command(command)
         except ValueError as exc:
             parser.error(f"--verify {command!r} を分けられません: {exc}")
+
+
+def core_names(config: Config, workflow: str, cli_model: str | None = None) -> set[str]:
+    """ワークフローのコンポーネントが使いうるコア（model・allowed_models から決まる）と、--model のコア。"""
+    names: set[str] = set()
+    for component in config.workflow(workflow).components.values():
+        names |= component.cores
+    if cli_model is not None:
+        model = config.catalog.get(cli_model)
+        if model is not None:
+            names.add(model.core)
+    return names
+
+
+def missing_extras(config: Config, names: set[str]) -> list[str]:
+    """names のコアのうち SDK が入っていないものの extra 名（重複なし・ソート済み）。"""
+    return sorted(
+        {e for n in names if n in config.cores and (e := config.cores[n].missing_dependency())}
+    )
+
+
+def installed_extras() -> list[str]:
+    """登録済みのコアのうち、SDK が入っている extra 名（入れ直しで落とさないため案内に含める）。"""
+    registry = Registry()
+    extras = set()
+    for name in CORE_MODULES:
+        core = registry.get(name)
+        if core.sdk_extra is not None and core.missing_dependency() is None:
+            extras.add(core.sdk_extra)
+    return sorted(extras)
+
+
+def install_hint(extras: list[str]) -> str:
+    """足りない extra を入れ直すコマンド。agentflow のソース（pyproject.toml）が見つからなければプレースホルダにする。"""
+    root = (
+        str(AGENTFLOW_ROOT)
+        if (AGENTFLOW_ROOT / "pyproject.toml").is_file()
+        else "<agentflow のパス>"
+    )
+    joined = ",".join(extras)
+    flags = " ".join(f"--extra {e}" for e in extras)
+    return (
+        f'  uv tool で入れているなら: uv tool install --reinstall --editable "{root}[{joined}]"\n'
+        f"  アンブレラの中で使うなら: uv sync --package agentflow {flags}\n"
+        "`skill-tools tools install agentflow` を実行し直すと extra は [claude] だけに戻るので、"
+        "そのときはもう一度入れ直してください"
+    )
+
+
+def check_core_dependencies(config: Config, workflow: str, cli_model: str | None = None) -> None:
+    """起動時（エージェントを呼ぶ前）に、使いうるコアの SDK が入っているかを確かめ、足りなければ終了する。
+
+    実行の途中でタスクの model のコアに切り替わって初めて import に失敗するのを防ぐ。
+    --help では呼ばない（各ワークフローの main が parse_args の後で呼ぶ）。
+    """
+    missing = missing_extras(config, core_names(config, workflow, cli_model))
+    if not missing:
+        return
+    extras = sorted(set(missing) | set(installed_extras()))
+    raise SystemExit(
+        f"[workflows.{workflow}] が使いうるコアの SDK が入っていません（足りない extra: "
+        f"{', '.join(missing)}）。入っている extra と合わせて入れ直してください:\n{install_hint(extras)}"
+    )
 
 
 def apply_max_turns(resolved: Resolved, max_turns: int | None) -> Resolved:

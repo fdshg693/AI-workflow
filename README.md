@@ -2,7 +2,7 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここに置くものは `registry/repo-tools.yaml`・`ai-tools.yaml` に登録せず、付属スキル（`_plugin`）も持たない。
+`tools/` の配布 CLI と違い、ここに置くものは既定では `registry/repo-tools.yaml` に登録せず、付属スキルも持たない。例外は、他のリポジトリから使うインストール型の CLI（現在は `agentflow` だけ）。これは登録し、使い方スキルを [`_plugin/workflow-tools`](_plugin/workflow-tools/README.md) に置く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
@@ -15,15 +15,16 @@
 ### AI コーディングツールの CLI ラッパー
 
 - [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
-  - 他のリポジトリで使う: `uv tool install --editable '<AI>/workflow/agentflow[claude,codex,cursor,copilot]'`（使うコアの extra だけ）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
+  - 他のリポジトリで使う: `skill-tools tools install agentflow`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
+  - 使い方スキル: [`agentflow-cli`](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)（`skill-tools skills install agentflow-cli`）
 
 ### トリガーとアクション
 
-`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラと macOS の LaunchAgent は `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
+`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラ・macOS の LaunchAgent・Linux（WSL を含む）の systemd --user タイマーは `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
 
 ```mermaid
 flowchart LR
-    OS["Windows タスク / macOS LaunchAgent"] -->|"automation timer run"| Timer["timer トリガー"]
+    OS["Windows タスク / macOS LaunchAgent / Linux systemd --user"] -->|"automation timer run"| Timer["timer トリガー"]
     Timer --> Runner["runner（共通の実行）"]
     Runner --> Any["任意のコマンド"]
     Runner -->|"automation issue poll"| Issue["github_issue トリガー"]
@@ -33,7 +34,7 @@ flowchart LR
     PR --> Docker["claude-docker"]
 ```
 
-- [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent への同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows の確認項目を含む
+- [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent・Linux（WSL）の systemd --user タイマーへの同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows・Linux（WSL）の確認項目を含む
 - [issue-to-pr](issue-to-pr/README.md) — 認可済みの ISSUE 1 件を PR にする Docker worker。ISSUE の監視は持たず、automation の route から起動される
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 

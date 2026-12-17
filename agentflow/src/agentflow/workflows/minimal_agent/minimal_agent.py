@@ -15,6 +15,7 @@ import anyio
 from agentflow.common.cli import (
     add_model_arg,
     check_args,
+    check_core_dependencies,
     load_config_or_exit,
     preparse_path_args,
     workflow_parser,
@@ -63,7 +64,7 @@ async def run(
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     paths = preparse_path_args(argv)
-    config = load_config_or_exit(paths.config)
+    config = load_config_or_exit(paths.config, workflow=WORKFLOW)
     parser = workflow_parser(WORKFLOW, "一回限りのクエリを送る最小動作確認（読み取り専用）")
     parser.add_argument(
         "prompt",
@@ -74,6 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     add_model_arg(parser, config, "使うモデル")
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    check_core_dependencies(config, WORKFLOW, args.model)
     print(paths.describe(), flush=True)
     return anyio.run(
         lambda: run(config, prompt=args.prompt, cli_model=args.model, log_file=paths.log_file)

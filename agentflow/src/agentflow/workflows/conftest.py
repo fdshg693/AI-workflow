@@ -56,9 +56,10 @@ def capture_stdout(capsys, workdir, log_file):
 
 @pytest.fixture
 def run_workflow(tmp_path, workdir, log_file):
-    def invoke(workflow, run, steps, **options):
+    def invoke(workflow, run, steps, *, config_extra="", **options):
+        """config_extra は config.toml の先頭に足す TOML（[git] など）。"""
         spec = WORKFLOW_SPECS[workflow]
-        config_lines = [_MODELS, f"[workflows.{workflow}]"]
+        config_lines = [config_extra, _MODELS, f"[workflows.{workflow}]"]
         config_lines.extend(f"{key} = {_LOOP_SETTINGS[key]}" for key in sorted(spec.settings))
         for component in sorted(spec.components):
             config_lines.extend(

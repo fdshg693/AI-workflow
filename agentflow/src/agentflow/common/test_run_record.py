@@ -150,3 +150,68 @@ def test_git_info(tmp_path):
     assert info["head"] is None  # まだコミットが無い
     assert info["branch"] == "dogfood/x"
     assert info["common_dir"] == str((tmp_path / ".git").resolve())
+
+
+def write_todo(workdir, *statuses):
+    tasks = [{"id": i, "status": s} for i, s in enumerate(statuses, 1)]
+    (workdir / "todo.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+
+
+def finished_run(tmp_path, run_id, stop_reason, **kw):
+    recorder = make_recorder(tmp_path, run_id=run_id, **kw)
+    recorder.start(max_iterations=1)
+    recorder.finish(1 if stop_reason != "all_done" else 0, stop_reason)
+    return recorder
+
+
+def test_resumed_from_links_latest_unfinished_run_on_same_workdir(tmp_path, capsys):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    finished_run(tmp_path, "20261201T000000Z-wf-aaaa", "stagnant")
+    finished_run(tmp_path, "20261202T000000Z-wf-bbbb", "max_iterations")
+    finished_run(tmp_path, "20261203T000000Z-wf-cccc", "all_done")
+    other = tmp_path / "other"
+    other.mkdir()
+    finished_run(tmp_path, "20261204T000000Z-wf-dddd", "max_iterations", workdir=other)
+    write_todo(workdir, "done", "pending")
+    capsys.readouterr()
+
+    recorder = make_recorder(tmp_path, run_id="20261205T000000Z-wf-eeee")
+    recorder.start(max_iterations=1)
+
+    assert recorder.meta["resumed_from"] == "20261202T000000Z-wf-bbbb"
+    assert read_json(recorder.run_dir / "meta.json")["resumed_from"] == "20261202T000000Z-wf-bbbb"
+    assert "続き: 20261202T000000Z-wf-bbbb" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("statuses", [None, ("done", "done")])
+def test_resumed_from_is_none_without_open_todo(tmp_path, statuses):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    finished_run(tmp_path, "20261201T000000Z-wf-aaaa", "max_iterations")
+    if statuses:
+        write_todo(workdir, *statuses)
+
+    recorder = make_recorder(tmp_path, run_id="20261202T000000Z-wf-bbbb")
+    recorder.start(max_iterations=1)
+
+    assert recorder.meta["resumed_from"] is None
+
+
+def test_resumed_from_ignores_other_workflow(tmp_path):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    RunRecorder(
+        "other_wf",
+        goal="g",
+        workdir=workdir,
+        state_files=("todo.json",),
+        log_file=tmp_path / "logs" / "agent.jsonl",
+        run_id="20261201T000000Z-other_wf-aaaa",
+    ).start()
+    write_todo(workdir, "pending")
+
+    recorder = make_recorder(tmp_path, run_id="20261202T000000Z-wf-bbbb")
+    recorder.start(max_iterations=1)
+
+    assert recorder.meta["resumed_from"] is None

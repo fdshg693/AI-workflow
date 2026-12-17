@@ -84,15 +84,74 @@ def _commit_cell(it: IterationRecord) -> str:
     return cell
 
 
+def _command_status(c: dict[str, Any]) -> str:
+    """verify.json の commands の 1 件の終わり方。"""
+    if c.get("timed_out"):
+        return "タイムアウト"
+    if c.get("error"):
+        return f"起動できません: {c['error']}"
+    return f"終了コード {c.get('exit_code')}"
+
+
+def _failed_command(verify: dict[str, Any]) -> dict[str, Any] | None:
+    """verify.json の commands のうち失敗したもの（最初の失敗で止まるので最初の非 0）。"""
+    return next(
+        (
+            c
+            for c in verify.get("commands") or []
+            if isinstance(c, dict) and c.get("exit_code") != 0
+        ),
+        None,
+    )
+
+
 def _verify_cell(it: IterationRecord) -> str:
-    """pass / fail に、verify.json の tail の最後の空でない行を要約として添える。"""
+    """pass / fail に要約を添える。
+
+    失敗なら、失敗したコマンドと終わり方（verify.json の commands）。成功のときと commands の無い古い記録は、
+    tail の最後の空でない行（pytest なら件数）。
+    """
     if it.verify is None:
         return "-"
     ok = it.verify.get("ok")
     cell = "pass" if ok is True else "fail" if ok is False else "?"
+    failed = _failed_command(it.verify) if ok is False else None
+    if failed is not None:
+        command = _cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
+        return f"{cell} ({command} — {_command_status(failed)})"
     lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
     summary = lines[-1].strip().strip("=").strip() if lines else ""
     return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+
+
+def _model_mismatches(
+    meta: dict[str, Any], iterations: list[IterationRecord]
+) -> list[dict[str, Any]]:
+    """meta.json の configured_models と、反復で実際に使ったエイリアスが違うもの。
+
+    コンポーネントと使ったエイリアスごとに 1 件（反復の番号のリスト付き）。configured_models の無い記録
+    （--model で上書きした実行・古い記録・todo_runner）は空。
+    """
+    configured = meta.get("configured_models") or {}
+    found: dict[tuple[str, str], list[int]] = {}
+    for it in iterations:
+        r = it.result or {}
+        component, alias = r.get("component"), r.get("alias")
+        expected = configured.get(component)
+        if expected and alias and alias != expected:
+            found.setdefault((component, alias), []).append(it.number)
+    return [
+        {"component": c, "configured": configured[c], "used": a, "iterations": numbers}
+        for (c, a), numbers in found.items()
+    ]
+
+
+def _last_verify_failed(iterations: list[IterationRecord]) -> IterationRecord | None:
+    """最後に検証した反復の検証が失敗していれば、その反復。"""
+    last = next((it for it in reversed(iterations) if it.verify is not None), None)
+    if last is not None and last.verify is not None and last.verify.get("ok") is False:
+        return last
+    return None
 
 
 def _newly_done(it: IterationRecord) -> list[str] | None:
@@ -118,9 +177,11 @@ def _final_next(iterations: list[IterationRecord]) -> str | None:
 
 
 def _outcome_cell(it: IterationRecord) -> str:
-    """result.json の status。無い回は stop.json の理由（prepare で止まった回）、それも無ければ none。"""
+    """result.json の status（最後の検証の修正反復なら `（修正）` を添える）。無い回は stop.json の理由
+    （prepare で止まった回）、それも無ければ none。"""
     if it.result is not None:
-        return it.result.get("status") or "-"
+        status = it.result.get("status") or "-"
+        return f"{status}（修正）" if it.result.get("fix_final_verify") else status
     if it.stop is not None:
         return f"stop: {it.stop.get('reason') or '?'}"
     return "none"
@@ -240,6 +301,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     transcripts = [t for it in iterations if (t := _transcript(it.result, args.log_file.parent))]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
+    mismatches = _model_mismatches(meta, iterations)
 
     if args.json:
         data = {
@@ -258,6 +320,7 @@ def cmd_show(args: argparse.Namespace) -> None:
                 for it in iterations
             ],
             "final_next": final_next,
+            "model_mismatches": mismatches,
             "agent_records": agent_records(run_id, args.log_file),
             "commits": commits,
             "transcripts": transcripts,
@@ -271,6 +334,10 @@ def cmd_show(args: argparse.Namespace) -> None:
     print(f"ワークフロー: {meta.get('workflow')}  workdir: {meta.get('workdir')}")
     print(f"目標: {_cut(meta.get('goal'), 200)}")
     print(f"開始: {meta.get('started_at')}  終了: {meta.get('finished_at') or '（未記録）'}")
+    if meta.get("resumed_from"):
+        print(
+            f"続き: {meta['resumed_from']}（この実行は、その実行の todo.json の続きから始まった）"
+        )
     print(
         f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
         + (f"  error: {_cut(meta.get('error'), 120)}" if meta.get("error") else "")
@@ -283,6 +350,12 @@ def cmd_show(args: argparse.Namespace) -> None:
         print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
     if meta.get("limits"):
         print("上限: " + " ".join(f"{k}={v}" for k, v in meta["limits"].items()))
+    for m in mismatches:
+        numbers = "・".join(f"{n:02d}" for n in m["iterations"])
+        print(
+            f"注意: components.{m['component']}.model={m['configured']} だが、"
+            f"反復 {numbers} は {m['used']} で実行された（タスクの model が設定より優先される）"
+        )
     print()
 
     if iterations:
@@ -323,6 +396,12 @@ def cmd_show(args: argparse.Namespace) -> None:
         for number, titles in newly_done.items():
             if titles and len(titles) >= 2:
                 print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
+        failed_last = _last_verify_failed(iterations)
+        if meta.get("stop_reason") == "all_done" and failed_last is not None:
+            print(
+                f"警告: 最後の検証（反復 {failed_last.number:02d}）が失敗したまま全タスクが完了しました"
+                f"（{_verify_cell(failed_last)}）"
+            )
     else:
         print("（反復の記録なし）")
 
@@ -433,14 +512,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     print(f"検証: {_verify_cell(it)}")
     if it.verify is not None:
         for c in it.verify.get("commands") or []:
-            status = (
-                "タイムアウト"
-                if c.get("timed_out")
-                else f"起動できません: {c['error']}"
-                if c.get("error")
-                else f"終了コード {c.get('exit_code')}"
-            )
-            print(f"  $ {c.get('command')}  （{status}、{c.get('duration_s')} 秒）")
+            print(f"  $ {c.get('command')}  （{_command_status(c)}、{c.get('duration_s')} 秒）")
         print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
         tail = it.verify.get("tail")
         if tail:

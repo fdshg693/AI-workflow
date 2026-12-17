@@ -33,8 +33,9 @@ TODO リスト全体はアプリが管理する。{TODO_FILE} は読まず、書
 ## 結果の出し方
 
 処理結果は {RESULT_FILE} に JSON で書く。id や status は書いてはいけない
-（アプリが振る）。detail は false / "auto" / true。model はユーザープロンプトの
-カタログにあるエイリアスだけ（省略時の扱いはユーザープロンプトに従う）。
+（アプリが振る）。detail は false / "auto" / true。model は省略可で、付けるなら
+ユーザープロンプトのカタログにあるエイリアスだけ（省略時の扱いはユーザープロンプトに従う）。
+model を付けるのは、既定のモデルから変える理由があるタスクだけ。理由が無ければ省略する。
 
 実行完了:
 {{"action": "complete"}}
@@ -84,6 +85,22 @@ def build_system_prompt(workdir: Path, tool_guidance: str = "", verify: Sequence
         .replace("{{", "{")
         .replace("}}", "}")
     ) + verify_guidance(verify)
+
+
+def build_fix_prompt(goal: str, workdir: Path) -> str:
+    """最後の検証の修正反復（--fix-final-verify）のプロンプト。失敗の出力は run_loop が末尾に足す。"""
+    return "\n".join(
+        [
+            f"目標: {goal}",
+            f"作業ディレクトリ: {workdir}",
+            "",
+            "今回の対象: 最後の検証の修正。",
+            "全タスクは完了していますが、最後の検証が失敗しています。"
+            "今回は、この下の検証の失敗を直すことだけをしてください。",
+            f"{TODO_FILE} は触らず、{RESULT_FILE} は書かない（今回の結果は適用されない）。"
+            f"{NEXT_FILE} も書かなくてよい。",
+        ]
+    )
 
 
 def public_task(task: dict, model: str) -> dict:
@@ -147,10 +164,12 @@ def build_prompt(
         parts.append("今回の対象: 初回 plan。")
         parts.append(
             f'{RESULT_FILE} に {{"action": "plan", "tasks": [...]}} だけ書いて終了すること。'
-            '各タスクに detail（false / "auto" / true）と、カタログの model エイリアスを付ける。'
+            '各タスクに detail（false / "auto" / true）を付ける。'
             '1回で完了できるなら false、判断を任せるなら "auto"、'
-            "先に分割すべき入れ物なら true。難しさに合わせて model を選ぶ。"
-            f"省略時の model は {_fallback_text(fallback_model)}。"
+            "先に分割すべき入れ物なら true。"
+            f"model は省略すると {_fallback_text(fallback_model)} で実行される。"
+            "利用者が設定で選んだモデルを使うため、model は既定から変える理由があるタスク"
+            "（既定では明らかに力不足・過剰など）にだけ付け、理由が無ければ省略する。"
             "この実行では作業も split もするな。"
         )
     elif state["parse_error"]:
@@ -172,8 +191,9 @@ def build_prompt(
             # 親が model を持たず fallback も無いときは、子も model を持たず実行時に設定の既定で決まる
             inherited = target.get("model") or fallback_model
             parts.append(
-                "split する場合、各子タスクにカタログの model を付ける。"
-                f"省略時は親の {_fallback_text(inherited)} を引き継ぐ。"
+                "split する場合、子タスクの model は省略すると親の "
+                f"{_fallback_text(inherited)} を引き継ぐ。"
+                "変える理由がある子タスクにだけ、カタログの model を付ける。"
             )
     parts.append("")
     if handoff:

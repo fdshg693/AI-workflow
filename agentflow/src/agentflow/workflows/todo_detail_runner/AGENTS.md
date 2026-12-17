@@ -57,6 +57,8 @@
 | split の子が `model` を省略 | 親タスクの `model`（親にも無ければ付けない）          |
 | 候補に無いエイリアス        | 起動時 / RESULT 適用時に拒否                          |
 
+タスクの `model` は `components.<c>.model` より優先されるので、planner が全タスクに付けると execute 用に設定したモデルが使われない。planner と split には「`model` は既定から変える理由があるタスクにだけ付け、理由が無ければ省略する」と伝える（`prompts.py`）。起動時に設定から決まるモデルを `meta.json` の `configured_models` に残し、`runs show` は実際に使ったモデルと違う反復を冒頭で知らせる（`--model` で上書きした実行では知らせない）。
+
 旧版は省略した子に CLI の `--model` を書き込んでいた。コンポーネントごとのモデル設定を活かすため、移植版では書き込まない。
 
 ## 実行
@@ -67,6 +69,6 @@ agentflow todo_detail_runner "達成したい目標" [--model <エイリアス>]
 
 `--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
-`--commit` を付けると各反復の差分を `git commit --no-verify` する（`dogfood/` で始まるブランチで、開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
+`--commit` を付けると各反復の差分を `git commit --no-verify` する（許可した接頭辞のブランチ。既定は `dogfood/` で始まるもので、`config.toml` の `[git] commit_branch_prefixes` で変えられる。開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
 
-`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとの検証--verify)。
+`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。最後の検証が失敗したまま全完了したら警告を出し、`--require-verify` ならそのとき終了コードを 1 にする。`--fix-final-verify` を付けると、反復の中で全完了した時点で検証が失敗していれば、`--max-iterations` の残りから「検証の失敗を直すことだけ」をする反復を 1 回足す（`todo.json` は書き込み禁止、モデルは最後の反復と同じ・`RESULT.json` は書かせず適用もしない。プロンプトは `prompts.py` の `build_fix_prompt`）。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとの検証--verify)。

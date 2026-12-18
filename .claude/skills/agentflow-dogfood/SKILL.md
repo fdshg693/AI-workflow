@@ -10,7 +10,7 @@ description: Runs one dogfooding cycle of workflow/agentflow — has todo_runner
 meta:
   tag: []
   description: no description
-  version: 1.0.7
+  version: 1.0.8
 ---
 
 # agentflow のドッグフーディング
@@ -21,7 +21,7 @@ meta:
 
 ## 1. ネタを選ぶ
 
-`<W>/agentflow/dogfood/backlog.md` から 1 つ選び、ユーザーに対象ネタと課金（1 実行の目安 $1 以内。sonnet の単価からの見込みで要再測定）を確認する。粒度と目標の書き方は [references/task-ideas.md](references/task-ideas.md)。大きいネタは分けて backlog に戻す。
+`<W>/agentflow/dogfood/backlog.md` から 1 つ選び、ユーザーに対象ネタと課金（1 実行 $1 以内。sonnet の実測は 1 反復 平均 $0.08、6〜7 反復で $0.34〜0.52。Codex は USD が取れない）を確認する。粒度と目標の書き方、静的解析の指摘などをまとめて直すときの目標文の型と上限は [references/task-ideas.md](references/task-ideas.md)。モデルの選び方は [`model-comparison.md`](../../../agentflow/dogfood/model-comparison.md)。大きいネタは分けて backlog に戻す。
 
 worktree は `--base HEAD` から作るので、試したい変更（スキルや agentflow の直し）がメインのチェックアウトにコミット済みか先に確かめる。
 
@@ -39,6 +39,7 @@ python <S> start --slug <slug> (--goal "<目標>" | --goal-file <path>) [--repo 
 - `--verify-preset`:
   - agentflow を直すなら `agentflow`、`automation` / `issue-to-pr` を直すならその名前（どれも `--repo workflow` 専用）
   - それ以外の Python は `python-package --package <dir>`（ruff format・ruff check・pytest）。`--import-root` の既定は `<dir>/src` があれば `src`、無ければ `.`。テストが import 元の外にあれば `--test-path`（例: `mcps` の `dynamic_prompt` は `--test-path server/tests`）、落ちて当然のテストは `--deselect`（`--package` 基準の nodeid）
+  - 複数のパッケージをまとめて直すなら、`none` にして `--verify` をパッケージの数だけ並べる（プリセットの `--package` は 1 つの検証の組しか作れない）。TS/JS もプリセットが無いので同じ
   - テストの無いスクリプトは `ruff-only --package <dir>`、文書だけなら `none`。中身はスクリプトの `verify_commands`
 - 検証はアンブレラの venv で動くので、次の 2 つは worktree の変更を確かめられない。対象の選び方と `--deselect` に効く
   - editable インストールとコンソールスクリプトはメインのチェックアウトを指す。CLI をサブプロセスで呼ぶテストはメインのコードを試す
@@ -83,6 +84,7 @@ squash した差分（`git diff <base>..dogfood/<slug>`）をユーザーに見�
 - `git -C <repo> merge --squash dogfood/<slug>`（`<repo>` は `--repo` のメインのチェックアウト。`start` の出力の「取り込み」）のあと、committing スキルでそのリポジトリの作業ブランチにコミットする（lefthook あり、`--no-verify` は使わない）。本文に `Dogfood-Run: <run_id>` を入れる
 - `--repo` がサブモジュールなら、続けてアンブレラで `git add <repo>` してポインタを更新する（2 段階コミット）
 - 静的解析の指摘を直す実行では、解消数を数える。起動前に `python <S> count --repo <repo> --tool <tool> [--rule <rule>]...`（`<U>/temp/static-analysis/report.json` を読む）で件数を控え、`merge --squash` の後・コミットの前に `<U>` で `just analyze --only <tool>` を流して同じ `count` を取り直す。捨てる実行では `uv run --project <U> ruff check --config <U>/maintenance/scripts/analysis/ruff-analysis.toml --statistics <worktree>/<dir>` を起動前の base と比べる
+- 取り込む前に、触ったファイルへ同じ解析用の設定（`ruff-analysis.toml`）で ruff を流す。検証の ruff は標準の設定なので、直した跡に出た別の指摘（SIM102 → PERF401 など）は検証を通っても残る
 - `todo.json` / `NEXT.md` はコミットに含まれていない（state ファイルは除外されている）
 - 捨てる場合も findings は残す
 

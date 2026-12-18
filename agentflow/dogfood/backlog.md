@@ -14,6 +14,8 @@
 - **Codex に NEXT.md は起動時に無いと伝える** — todo_runner は `prepare` で NEXT.md を消すが、Codex は残っていると見て `apply_patch` の Update・Delete を書き、ほぼ毎反復 2 回失敗してから全文を書き直す。codex コアの `tool_guidance` か todo_runner のプロンプトに「NEXT.md は新しく作る（Add File）」と書く（[findings](findings/20261218T055212Z-todo_runner-2bb1.md)）
 - **dogfood.py の start で設定を先に検査する** — 今は `git worktree add` の後に agentflow が設定の不備で止まり、空の worktree の cleanup が要る（同じ findings）
 - **`runs show` の VERIFY 列で複数の検証を区別する** — 最後のコマンドの要約しか出ず、pytest を 2 つ流しても片方の件数しか分からない。コマンドの数か合計を出す（[findings](findings/20261218T061005Z-todo_runner-6f57.md)）
+- **worktree で作った agent-tooling の生成物の整形がずれる** — `build.py` の `ruff format` は設定を出力先から上へ探すので、アンブレラの外の worktree では `line-length` が既定の 88 になる。直す場所は agent-compat の `build.py`（設定を明示する）。それまでは取り込み時にメインで `generate` を流し直す（[findings](findings/20261218T062347Z-todo_runner-86e5.md)）
+- **dogfood.py の start で検証を base に流す** — 起動前から落ちる検証があると、直るまでの反復がすべて fail になり、`verify` は最初の失敗で止まるので後ろの pytest も流れない。worktree を作った直後に 1 回流し、落ちたら知らせる（[findings](findings/20261218T063519Z-todo_runner-64e2.md)）
 
 ## 済
 

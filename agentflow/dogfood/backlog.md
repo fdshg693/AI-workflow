@@ -10,6 +10,8 @@
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）
 - **検証の失敗の扱い** — 今は記録とプロンプトへの注入だけ。止めるか・前進判定に使うかを findings を見て決める。haiku で取った実行では検証の失敗が 1 度も起きず、判断材料が無い（sonnet での再測定待ち）
+- **退役モデルへの解決を警告する** — claude コアはエイリアス `sonnet` を SDK 同梱の Claude Code で解決し、版によっては registry/models.yaml の retired（Sonnet 5 の旧 ID）になる。起動時か `runs show` で、解決後の ID が retired に当たれば警告する（[findings](findings/20261218T045504Z-todo_runner-f36b.md)）
+- **dogfood.py の start で設定を先に検査する** — 今は `git worktree add` の後に agentflow が設定の不備で止まり、空の worktree の cleanup が要る（同じ findings）
 
 ## 済
 

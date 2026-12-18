@@ -41,7 +41,7 @@ note = "opus でも難しい作業だけに明示して使う。opus の約 2 �
 # Codex を使う例（`uv sync --package agentflow --extra codex` と 専用 home での `codex login` が必要）。
 # 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
 # codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
-# ID は未確認（`codex debug models` で確かめていない）。高額枠の gpt-6.3-astra（gpt-6.2-sol の約 4 倍）は既定にしない。
+# ID は `codex debug models` で確認済み（2026-12-18）。高額枠の gpt-6.3-astra（gpt-6.2-sol の約 4 倍）は既定にしない。
 # [models.terra]
 # core = "codex"
 # id = "gpt-6.1-terra"

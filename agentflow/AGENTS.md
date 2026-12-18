@@ -316,6 +316,7 @@ uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1�
 cp config.example.toml config.toml   # または ~/.config/agentflow/ か作業先の .agentflow/ に置く。設定キーの説明は config.example.toml のコメントが正
 cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）。~/.config/agentflow/.env でもよい
 uv sync --package agentflow --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
+mkdir -p .agentflow/logs/codex_home   # codex は CODEX_HOME のディレクトリを作らず、無いと止まる
 CODEX_HOME="$(pwd)/.agentflow/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき（ログディレクトリごとに要る）
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
 agy auth login                       # agy を使うとき（事前に https://antigravity.google/docs/install から導入。GEMINI_API_KEY 等でも可）

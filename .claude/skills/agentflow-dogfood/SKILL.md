@@ -2,7 +2,7 @@
 name: agentflow-dogfood
 # 前提: アンブレラ（fdshg693/AI）を clone し、workflow/ と対象のリポジトリ（--repo。サブモジュールかアンブレラ）がメインのチェックアウトであること。worktree の中からは動かない。
 #   workflow/agentflow/config.toml と agentflow/.env（メインのチェックアウトのもの。dogfood.py が --config と環境変数で渡す）で使うコアが動くこと。課金を伴う
-#   codex コアは workflow/agentflow/logs/codex_home で codex login 済みであること
+#   codex コアは workflow/agentflow/logs/codex_home で codex login 済みであること（先に mkdir -p。無いと codex が止まる）
 # 依存スキル: committing（取り込み）、agent-logs-cli・claude-logs-investigate（セッションの全文）、systematic-debugging（失敗の切り分け）
 #   どれも workflow/.links.yaml の Junction で見える
 # registry/ai-tools.yaml には載せない（このリポジトリ専用）
@@ -10,7 +10,7 @@ description: Runs one dogfooding cycle of workflow/agentflow — has todo_runner
 meta:
   tag: []
   description: no description
-  version: 1.0.6
+  version: 1.0.7
 ---
 
 # agentflow のドッグフーディング
@@ -35,6 +35,7 @@ python <S> start --slug <slug> (--goal "<目標>" | --goal-file <path>) [--repo 
 - Bash の**バックグラウンド実行**で起動する（終わるまで戻らない。完了の通知を待つ）
 - `--repo`: worktree を作るリポジトリ。アンブレラからの相対パスで、`.gitmodules` のサブモジュールかアンブレラ（`.`）。既定は `workflow`。アンブレラの worktree はサブモジュールを checkout しないので、`maintenance/` などアンブレラ本体だけを直す実行に使う
 - `--goal-file`: 長い目標（対象表を含むもの）はファイルで渡す。worktree の外（`<U>/temp/` など）に置く。中に置くとコミットに混ざる
+- 目標文のパスは `--repo` からの相対で書く（worktree のルートはそのリポジトリ）。アンブレラ基準（`tools/...`）で書くとエージェントが読み替えに迷う
 - `--verify-preset`:
   - agentflow を直すなら `agentflow`、`automation` / `issue-to-pr` を直すならその名前（どれも `--repo workflow` 専用）
   - それ以外の Python は `python-package --package <dir>`（ruff format・ruff check・pytest）。`--import-root` の既定は `<dir>/src` があれば `src`、無ければ `.`。テストが import 元の外にあれば `--test-path`（例: `mcps` の `dynamic_prompt` は `--test-path server/tests`）、落ちて当然のテストは `--deselect`（`--package` 基準の nodeid）

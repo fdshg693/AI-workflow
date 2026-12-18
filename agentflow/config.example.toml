@@ -12,25 +12,27 @@
 #   role     : 省略可。planner に見せる区分（simple / daily / complex。registry/models.yaml の roles と同じ）
 #   provider : 省略可。[providers.<name>] を指す。中身はそのエイリアスのコアが検証する
 # 同じコアの中で id が重複してはいけない。
-# claude コアの id はエイリアス（haiku / sonnet / opus / fable）。CLI が最新のモデルに解決し、解決後の実 ID は
-# 実行記録（result.json の model）に残る。現行の Claude はすべて 1M コンテキストなので [1m] のエイリアスは置かない。
+# claude コアの id は registry/models.yaml の完全な ID（claude-sonnet-5-5 など）にする。エイリアス（sonnet など）も
+# 渡せるが、解決先は claude-agent-sdk に同梱の Claude Code の版で決まり、古い版では退役した ID に解決される
+# （0.2.134 同梱の 2.1.226 で sonnet → 退役した Sonnet 5 の旧 ID）。fable は models.yaml に無いのでエイリアスのまま。
+# 解決後の実 ID は実行記録（result.json の model）に残る。現行の Claude はすべて 1M コンテキストなので [1m] のエイリアスは置かない。
 # ---------------------------------------------------------------------------
 [models]
 default = "sonnet" # 既定のエイリアス。コンポーネントの model もタスクの model も無いときに使う
 
 [models.haiku]
 core = "claude"
-id = "haiku"
+id = "claude-haiku-5-5"
 note = "要約・定型の軽い作業。最安（sonnet の約 1/4〜1/20）"
 role = "simple"
 [models.sonnet]
 core = "claude"
-id = "sonnet"
+id = "claude-sonnet-5-5"
 note = "通常のコード変更。既定"
 role = "daily"
 [models.opus]
 core = "claude"
-id = "opus"
+id = "claude-opus-5-5"
 note = "計画・タスク分割・設計・難しいデバッグ。sonnet の約 2 倍"
 role = "complex"
 [models.fable]

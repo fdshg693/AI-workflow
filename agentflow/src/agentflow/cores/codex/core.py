@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, NoReturn
@@ -327,10 +328,8 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             # タイムアウト・Ctrl+C でキャンセルされても、ターンを止めて app-server を閉じる
             with anyio.CancelScope(shield=True), anyio.move_on_after(CLEANUP_SECONDS):
                 if handle is not None and (state is None or not state.completed):
-                    try:
+                    with contextlib.suppress(Exception):
                         await handle.interrupt()
-                    except Exception:
-                        pass
                 await codex.close()
         result = to_result(
             state, thread_id=thread_id, turn_id=turn_id, model=model, request=request

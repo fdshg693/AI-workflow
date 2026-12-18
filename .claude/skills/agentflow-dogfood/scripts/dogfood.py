@@ -92,9 +92,15 @@ def dogfood_root() -> Path:
     return Path(env).expanduser().resolve() if env else DEFAULT_ROOT
 
 
-def git(*args: str, cwd: Path = WORKFLOW, check: bool = True) -> str:
+def git(
+    *args: str, cwd: Path = WORKFLOW, check: bool = True, env: dict[str, str] | None = None
+) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=os.environ | env if env else None,
     )
     if check and proc.returncode != 0:
         raise DogfoodError(f"git {' '.join(args)} が失敗しました: {proc.stderr.strip()}")
@@ -349,7 +355,12 @@ def cmd_start(args: argparse.Namespace) -> int:
 
     worktree.parent.mkdir(parents=True, exist_ok=True)
     # アンブレラの worktree はサブモジュールを checkout しない（空のディレクトリのまま）
-    git("worktree", "add", "-b", branch, str(worktree), args.base, cwd=repo)
+    # post-checkout（Junction 越しの書き込みの警告）は外す。新しい worktree に Junction は無く、
+    # アンブレラではサブモジュールが空で uv が解決できずに失敗し、worktree add まで失敗扱いになる
+    git(
+        "worktree", "add", "-b", branch, str(worktree), args.base,
+        cwd=repo, env={"LEFTHOOK": "0"},
+    )  # fmt: skip
     base = git("rev-parse", "--short", args.base, cwd=repo)
     print(f"worktree: {worktree}（{args.repo} の {branch}、base {base}）", flush=True)
 

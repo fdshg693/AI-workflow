@@ -195,9 +195,12 @@ def _process_event(
         if isinstance(msg.get("conversation_id"), str) and msg["conversation_id"]:
             state.conversation_id = msg["conversation_id"]
         init_data = msg.get("init")
-        if isinstance(init_data, dict):
-            if isinstance(init_data.get("model"), str) and init_data["model"]:
-                state.model = init_data["model"]
+        if (
+            isinstance(init_data, dict)
+            and isinstance(init_data.get("model"), str)
+            and init_data["model"]
+        ):
+            state.model = init_data["model"]
         return False
 
     if event == "step_update":

@@ -16,7 +16,7 @@ def _git(path: Path, *args: str) -> bytes:
 
 def test_repo_root_is_the_workflow_checkout() -> None:
     # workflow/issue-to-pr の 1 階層上。アンブレラの clone では、その親がアンブレラを指す。
-    assert git_target.REPO_ROOT == ISSUE_TO_PR_ROOT.parent
+    assert ISSUE_TO_PR_ROOT.parent == git_target.REPO_ROOT
     assert git_target.REPO_ROOT.name == "workflow"
 
 

@@ -13,6 +13,7 @@
 - **退役モデルへの解決を警告する** — claude コアはエイリアス `sonnet` を SDK 同梱の Claude Code で解決し、版によっては registry/models.yaml の retired（Sonnet 5 の旧 ID）になる。起動時か `runs show` で、解決後の ID が retired に当たれば警告する。`config.example.toml` は 2026-12-18 に完全な ID（claude-sonnet-5-5 など）へ変えたので、エイリアスを使う利用者向け（[findings](findings/20261218T045504Z-todo_runner-f36b.md)、[確認](findings/20261218T052806Z-todo_runner-ced6.md)）
 - **Codex に NEXT.md は起動時に無いと伝える** — todo_runner は `prepare` で NEXT.md を消すが、Codex は残っていると見て `apply_patch` の Update・Delete を書き、ほぼ毎反復 2 回失敗してから全文を書き直す。codex コアの `tool_guidance` か todo_runner のプロンプトに「NEXT.md は新しく作る（Add File）」と書く（[findings](findings/20261218T055212Z-todo_runner-2bb1.md)）
 - **dogfood.py の start で設定を先に検査する** — 今は `git worktree add` の後に agentflow が設定の不備で止まり、空の worktree の cleanup が要る（同じ findings）
+- **`runs show` の VERIFY 列で複数の検証を区別する** — 最後のコマンドの要約しか出ず、pytest を 2 つ流しても片方の件数しか分からない。コマンドの数か合計を出す（[findings](findings/20261218T061005Z-todo_runner-6f57.md)）
 
 ## 済
 

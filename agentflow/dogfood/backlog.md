@@ -17,6 +17,7 @@
 - **worktree で作った agent-tooling の生成物の整形がずれる** — `build.py` の `ruff format` は設定を出力先から上へ探すので、アンブレラの外の worktree では `line-length` が既定の 88 になる。直す場所は agent-compat の `build.py`（設定を明示する）。それまでは取り込み時にメインで `generate` を流し直す（[findings](findings/20261218T062347Z-todo_runner-86e5.md)）
 - **dogfood.py の start で検証を base に流す** — 起動前から落ちる検証があると、直るまでの反復がすべて fail になり、`verify` は最初の失敗で止まるので後ろの pytest も流れない。worktree を作った直後に 1 回流し、落ちたら知らせる（[findings](findings/20261218T063519Z-todo_runner-64e2.md)）
 - **dogfood.py に TS/JS 用の検証プリセットを足す** — worktree には `node_modules` が無く、型検査と `node --test` をそのまま流せない。パッケージを一時フォルダに写し、メインのチェックアウトの `node_modules` をリンクして流せば、worktree を汚さずに検証できた（[findings](findings/20261218T070421Z-todo_runner-4f46.md)）
+- **`runs show` の TURNS と `max_turns` の単位の違いを示す** — TURNS（claude の `num_turns`）は並列のツール呼び出しも数えるので、`max_turns = 15` でも 21 と出て上限を超えたように見える。列名か README で説明する（[findings](findings/20261218T075024Z-todo_runner-f5ce.md)）
 
 ## 済
 

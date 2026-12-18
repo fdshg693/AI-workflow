@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """agentflow のドッグフーディング用 worktree を作り、todo_runner を走らせ、片付ける。
 
-    python dogfood.py start --slug <s> --goal "<目標>" [--verify-preset agentflow|automation|issue-to-pr|none]
+    python dogfood.py start --slug <s> (--goal "<目標>" | --goal-file <path>) [--repo workflow]
+                            [--runner main|worktree]
+                            [--verify-preset agentflow|automation|issue-to-pr|python-package|ruff-only|none]
+                            [--package <dir> [--import-root <dir>] [--test-path <dir>]...
+                             [--deselect <nodeid>]...]
                             [--verify "<cmd>"]... [--model sonnet] [--max-iterations 6] [--base HEAD]
                             [-- <todo_runner へそのまま渡す引数>]
-    python dogfood.py cleanup --slug <s> [--keep-branch] [--force]
-    python dogfood.py list
+    python dogfood.py cleanup --slug <s> [--repo <repo>] [--keep-branch] [--force]
+    python dogfood.py list [--repo <repo>]
+    python dogfood.py count --repo <repo> --tool <tool> [--rule <rule>]... [--report <report.json>]
 
 標準ライブラリだけで動く。メインのチェックアウトの .claude/skills/agentflow-dogfood/scripts/ から
 実行する前提で、アンブレラ（uv の workspace）とメインのチェックアウトはこのファイルの位置から求める。
 
-todo_runner は `agentflow` コマンドではなく `python -m` と `PYTHONPATH=<worktree>/agentflow/src` で動かす。
-グローバルの agentflow やアンブレラの venv の editable インストールは、メインのチェックアウトを指すため。
-設定・.env・ログはメインのチェックアウトのもの（agentflow/config.toml・.env・logs/）を使う。
+--repo は worktree を作るリポジトリ（アンブレラからの相対パス。サブモジュールか "."）。既定は workflow。
+--runner は todo_runner を動かすコード。worktree なら `PYTHONPATH=<worktree>/agentflow/src` の `python -m`
+（グローバルの agentflow やアンブレラの venv の editable インストールはメインのチェックアウトを指すため）、
+main ならメインのチェックアウトの agentflow で動かす。既定は --repo workflow かつプリセット agentflow のときだけ worktree。
+設定・.env・ログはメインのチェックアウトのもの（workflow/agentflow/config.toml・.env・logs/）を使う。
 """
 
 from __future__ import annotations
@@ -24,6 +31,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
@@ -53,7 +61,7 @@ NESTED_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
 # worktree に cline ブリッジの node_modules が無いので落ちるテスト（nodeid は --rootdir 基準）
 AGENTFLOW_DESELECT = ("src/agentflow/cores/cline/test_cline_core.py::test_missing_node",)
 # editable で入っているパッケージ: プリセット名 → (worktree 内のディレクトリ, import 元の相対パス, 外すテスト)。
-# 外すテストの nodeid は --rootdir（= パッケージのディレクトリ）基準
+# 外すテストの nodeid は --rootdir（= パッケージのディレクトリ）基準。どれも --repo workflow の別名
 EDITABLE_PRESETS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "agentflow": ("agentflow", "src", AGENTFLOW_DESELECT),
     "automation": ("automation", ".", ()),
@@ -64,7 +72,14 @@ EDITABLE_PRESETS: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ("tests/test_git_target.py::test_repo_root_is_the_workflow_checkout",),
     ),
 }
-PRESETS = (*EDITABLE_PRESETS, "none")
+# --package で対象を選ぶ汎用のプリセット
+PACKAGE_PRESETS = ("python-package", "ruff-only")
+PRESETS = (*EDITABLE_PRESETS, *PACKAGE_PRESETS, "none")
+RUNNERS = ("main", "worktree")
+# agentflow の optional-dependencies にあるコア。それ以外のコア（cline・agy など）は extra が要らない
+AGENTFLOW_EXTRAS = ("claude", "codex", "cursor", "copilot")
+DEFAULT_REPO = "workflow"
+REPORT_FILE = UMBRELLA / "temp" / "static-analysis" / "report.json"
 
 
 class DogfoodError(Exception):
@@ -84,6 +99,49 @@ def git(*args: str, cwd: Path = WORKFLOW, check: bool = True) -> str:
     if check and proc.returncode != 0:
         raise DogfoodError(f"git {' '.join(args)} が失敗しました: {proc.stderr.strip()}")
     return proc.stdout.strip()
+
+
+def submodule_paths() -> list[str]:
+    try:
+        text = (UMBRELLA / ".gitmodules").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    return re.findall(r"^\s*path\s*=\s*(\S+)\s*$", text, flags=re.MULTILINE)
+
+
+def repo_names() -> list[str]:
+    return [".", *submodule_paths()]
+
+
+def normalize_repo(name: str) -> str:
+    norm = name.strip().strip("/") or "."
+    if norm not in repo_names():
+        raise DogfoodError(
+            f"--repo は {', '.join(repo_names())} のどれか（アンブレラからの相対パス）: {name!r}"
+        )
+    return norm
+
+
+def repo_path(name: str) -> Path:
+    return UMBRELLA if name == "." else UMBRELLA / name
+
+
+def checked_out(name: str) -> bool:
+    return (repo_path(name) / ".git").exists()
+
+
+def check_repo_main_checkout(name: str) -> Path:
+    """--repo のリポジトリがチェックアウト済みで、linked worktree ではないことを確かめる。"""
+    repo = repo_path(name)
+    if not checked_out(name):
+        raise DogfoodError(f"{repo} がチェックアウトされていません（`just sub-init`）")
+    git_dir = Path(git("rev-parse", "--absolute-git-dir", cwd=repo))
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=repo))
+    if git_dir.resolve() != common.resolve():
+        raise DogfoodError(
+            f"{repo} は linked worktree です。メインのチェックアウトを使ってください"
+        )
+    return repo
 
 
 def check_main_checkout() -> None:
@@ -111,15 +169,15 @@ def paths_for(slug: str) -> tuple[Path, str]:
     return dogfood_root() / slug, BRANCH_PREFIX + slug
 
 
-def branch_exists(branch: str) -> bool:
-    return bool(git("branch", "--list", branch))
+def branch_exists(branch: str, repo: Path = WORKFLOW) -> bool:
+    return bool(git("branch", "--list", branch, cwd=repo))
 
 
-def registered_worktrees() -> dict[str, Path]:
+def registered_worktrees(repo: Path = WORKFLOW) -> dict[str, Path]:
     """branch（refs/heads/ を除いた名前）→ worktree のパス。"""
     out: dict[str, Path] = {}
     path: Path | None = None
-    for line in git("worktree", "list", "--porcelain").splitlines():
+    for line in git("worktree", "list", "--porcelain", cwd=repo).splitlines():
         if line.startswith("worktree "):
             path = Path(line.removeprefix("worktree "))
         elif line.startswith("branch ") and path is not None:
@@ -128,29 +186,103 @@ def registered_worktrees() -> dict[str, Path]:
 
 
 # --- start ---
-def verify_commands(preset: str, worktree: Path) -> list[str]:
-    u, w = str(UMBRELLA), str(worktree)
+def python_commands(
+    target: str,
+    import_root: str | None,
+    deselect: tuple[str, ...],
+    test_paths: tuple[str, ...] = (),
+) -> list[str]:
+    """target（worktree の中のディレクトリ）に ruff format・ruff check と、import_root があれば pytest を流す。"""
+    u = str(UMBRELLA)
     cfg = f"{u}/pyproject.toml"
     uv = f"uv run --project {shlex.quote(u)}"
-    if preset == "none":
-        return []
+    cmds = [
+        f"{uv} ruff format --config {shlex.quote(cfg)} {shlex.quote(target)}",
+        f"{uv} ruff check --config {shlex.quote(cfg)} {shlex.quote(target)}",
+    ]
+    if import_root is None:
+        return cmds
     # editable のパッケージ: PYTHONPATH を付けないとメインのチェックアウトのコードを import する。
     # --rootdir をパッケージのディレクトリにする: worktree のルートにすると importlib モードが
     # テストを "automation.tests..." と名付け、本物の automation パッケージを隠す
-    # テストは import 元の下だけを集める（agentflow は src/。logs/ の codex_home などを拾わない）
-    subdir, import_root, deselect = EDITABLE_PRESETS[preset]
-    target = f"{w}/{subdir}"
+    # テストは既定で import 元の下だけを集める（agentflow は src/。logs/ の codex_home などを拾わない）
     pythonpath = os.path.normpath(f"{target}/{import_root}")
+    tests = [os.path.normpath(f"{target}/{t}") for t in test_paths] or [pythonpath]
     pytest_cmd = (
-        f"env PYTHONPATH={shlex.quote(pythonpath)} {uv} pytest {shlex.quote(pythonpath)} -q -x"
+        f"env PYTHONPATH={shlex.quote(pythonpath)} {uv} pytest {' '.join(map(shlex.quote, tests))} -q -x"
         f" -c {shlex.quote(cfg)} --rootdir {shlex.quote(target)}"
     )
-    pytest_cmd += "".join(f" --deselect {d}" for d in deselect)
-    return [
-        f"{uv} ruff format --config {shlex.quote(cfg)} {shlex.quote(target)}",
-        f"{uv} ruff check --config {shlex.quote(cfg)} {shlex.quote(target)}",
-        pytest_cmd,
-    ]
+    pytest_cmd += "".join(f" --deselect {shlex.quote(d)}" for d in deselect)
+    return cmds + [pytest_cmd]
+
+
+def verify_commands(args: argparse.Namespace, worktree: Path) -> list[str]:
+    preset = args.verify_preset
+    if preset == "none":
+        return []
+    if preset in EDITABLE_PRESETS:
+        subdir, import_root, deselect = EDITABLE_PRESETS[preset]
+        return python_commands(f"{worktree}/{subdir}", import_root, (*deselect, *args.deselect))
+    target = os.path.normpath(f"{worktree}/{args.package}")
+    if preset == "ruff-only":
+        return python_commands(target, None, ())
+    return python_commands(target, args.import_root, tuple(args.deselect), tuple(args.test_path))
+
+
+def check_start_args(args: argparse.Namespace) -> None:
+    """worktree を作る前に、--repo・--runner・プリセットの組み合わせを確かめて既定値を埋める。"""
+    preset = args.verify_preset
+    if preset in EDITABLE_PRESETS:
+        if args.repo not in (None, DEFAULT_REPO):
+            raise DogfoodError(f"--verify-preset {preset} は --repo {DEFAULT_REPO} 専用です")
+        args.repo = DEFAULT_REPO
+    args.repo = normalize_repo(args.repo or DEFAULT_REPO)
+    if args.runner is None:
+        args.runner = "worktree" if args.repo == DEFAULT_REPO and preset == "agentflow" else "main"
+    if args.runner == "worktree" and args.repo != DEFAULT_REPO:
+        raise DogfoodError(f"--runner worktree は --repo {DEFAULT_REPO} のときだけ使えます")
+
+    if preset in PACKAGE_PRESETS:
+        if not args.package:
+            raise DogfoodError(f"--verify-preset {preset} には --package が要ります")
+        pkg = Path(args.package)
+        if pkg.is_absolute() or ".." in pkg.parts:
+            raise DogfoodError(f"--package はリポジトリ内の相対パス: {args.package!r}")
+        main_pkg = repo_path(args.repo) / pkg
+        if not main_pkg.is_dir():
+            raise DogfoodError(f"{main_pkg} がありません（--package は --repo からの相対パス）")
+        if preset == "python-package" and args.import_root is None:
+            args.import_root = "src" if (main_pkg / "src").is_dir() else "."
+    elif args.package or args.import_root:
+        raise DogfoodError(f"--package / --import-root は {' / '.join(PACKAGE_PRESETS)} 用です")
+    if preset != "python-package" and args.test_path:
+        raise DogfoodError("--test-path は python-package 用です")
+    if preset == "ruff-only" and (args.import_root or args.deselect):
+        raise DogfoodError(
+            "ruff-only は pytest を流さないので --import-root / --deselect は使えません"
+        )
+    if preset == "none" and args.deselect:
+        raise DogfoodError("--deselect はプリセットの pytest 用です")
+
+    if args.goal_file:
+        path = Path(args.goal_file).expanduser()
+        try:
+            args.goal = path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise DogfoodError(f"--goal-file を読めません: {exc}") from exc
+        if not args.goal:
+            raise DogfoodError(f"--goal-file が空です: {path}")
+
+
+def model_extra(model: str) -> str | None:
+    """--model のエイリアスのコア（config.toml の [models.<alias>].core）に対応する agentflow の extra。"""
+    try:
+        data = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        data = {}
+    entry = (data.get("models") or {}).get(model)
+    core = entry.get("core", "claude") if isinstance(entry, dict) else "claude"
+    return core if core in AGENTFLOW_EXTRAS else None
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -173,13 +305,14 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
-def child_env(worktree: Path) -> dict[str, str]:
+def child_env(worktree: Path, runner: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in NESTED_ENV}
     env.pop("VIRTUAL_ENV", None)  # uv run --project のアンブレラの venv を使わせる
-    # worktree のコードを import させる（アンブレラの venv の editable はメインのチェックアウトを指す）
-    env["PYTHONPATH"] = os.pathsep.join(
-        p for p in (str(worktree / SRC_IN_WORKTREE), env.get("PYTHONPATH")) if p
-    )
+    if runner == "worktree":
+        # worktree のコードを import させる（アンブレラの venv の editable はメインのチェックアウトを指す）
+        env["PYTHONPATH"] = os.pathsep.join(
+            p for p in (str(worktree / SRC_IN_WORKTREE), env.get("PYTHONPATH")) if p
+        )
     # worktree の agentflow は自分の agentflow/.env（gitignore されていて無い）しか探さないので、
     # メインのチェックアウトの .env を渡す。設定済みの環境変数は上書きしない
     for key, value in read_env_file(ENV_FILE).items():
@@ -191,37 +324,40 @@ def child_env(worktree: Path) -> dict[str, str]:
 
 def cmd_start(args: argparse.Namespace) -> int:
     check_main_checkout()
+    check_start_args(args)
+    repo = check_repo_main_checkout(args.repo)
     worktree, branch = paths_for(args.slug)
     if worktree.exists():
         raise DogfoodError(
             f"{worktree} が既にあります。`cleanup --slug {args.slug}` で片付けてください"
         )
-    if branch_exists(branch):
+    if branch_exists(branch, repo):
         raise DogfoodError(
-            f"ブランチ {branch} が既にあります。別の --slug にするか cleanup してください"
+            f"{repo} にブランチ {branch} が既にあります。別の --slug にするか cleanup してください"
         )
-    dirty = git("status", "--porcelain")
+    dirty = git("status", "--porcelain", cwd=repo)
     if dirty:
         print(
-            f"注意: メインのチェックアウトに未コミットの変更があります。worktree は {args.base} から作るので入りません",
+            f"注意: {repo} に未コミットの変更があります。worktree は {args.base} から作るので入りません",
             file=sys.stderr,
         )
 
     passthrough = list(args.passthrough or [])
     if passthrough and passthrough[0] == "--":
         passthrough = passthrough[1:]
-    verifies = verify_commands(args.verify_preset, worktree) + list(args.verify or [])
+    verifies = verify_commands(args, worktree) + list(args.verify or [])
 
     worktree.parent.mkdir(parents=True, exist_ok=True)
-    git("worktree", "add", "-b", branch, str(worktree), args.base)
-    print(
-        f"worktree: {worktree}（{branch}、base {git('rev-parse', '--short', args.base)}）",
-        flush=True,
-    )
+    # アンブレラの worktree はサブモジュールを checkout しない（空のディレクトリのまま）
+    git("worktree", "add", "-b", branch, str(worktree), args.base, cwd=repo)
+    base = git("rev-parse", "--short", args.base, cwd=repo)
+    print(f"worktree: {worktree}（{args.repo} の {branch}、base {base}）", flush=True)
 
-    # --package/--extra: アンブレラの venv に claude コアの SDK が無くても入れる（uv run は他のパッケージを消さない）
-    cmd = [
-        "uv", "run", "--project", str(UMBRELLA), "--package", "agentflow", "--extra", "claude",
+    # --package/--extra: アンブレラの venv にコアの SDK が無くても入れる（uv run は他のパッケージを消さない）
+    cmd = ["uv", "run", "--project", str(UMBRELLA), "--package", "agentflow"]
+    if extra := model_extra(args.model):
+        cmd += ["--extra", extra]
+    cmd += [
         "python", "-m", TODO_RUNNER_MODULE, args.goal,
         "--config", str(CONFIG_FILE),
         "--log-dir", str(LOG_DIR),
@@ -233,14 +369,16 @@ def cmd_start(args: argparse.Namespace) -> int:
     for v in verifies:
         cmd += ["--verify", v]
     cmd += passthrough
-    print("起動: " + shlex.join(cmd), flush=True)
+    shown = [c if c != args.goal else f"<目標 {len(args.goal)} 文字>" for c in cmd]
+    print(f"runner:   {args.runner}", flush=True)
+    print("起動: " + shlex.join(shown if args.goal_file else cmd), flush=True)
 
     run_id: str | None = None
     proc = subprocess.Popen(
         cmd,
-        # python -m は cwd を sys.path の先頭に入れる。worktree の src を cwd にして、そのコードを確実に使う
-        cwd=worktree / SRC_IN_WORKTREE,
-        env=child_env(worktree),
+        # python -m は cwd を sys.path の先頭に入れる。動かしたいコードの src を cwd にして、そのコードを確実に使う
+        cwd=worktree / SRC_IN_WORKTREE if args.runner == "worktree" else AGENTFLOW / "src",
+        env=child_env(worktree, args.runner),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -260,12 +398,14 @@ def cmd_start(args: argparse.Namespace) -> int:
     print("\n--- dogfood ---")
     print(f"run_id:   {run_id or '（表示されませんでした。起動前に止まった可能性があります）'}")
     print(f"exit:     {code}")
+    print(f"repo:     {repo}")
     print(f"worktree: {worktree}")
     print(f"branch:   {branch}")
     if run_id:
         print(f"記録:     {runs_command('show', run_id)}")
         print(f"findings: {FINDINGS_DIR / (run_id + '.md')}")
-    print(f"片付け:   python {SCRIPT} cleanup --slug {args.slug}")
+    print(f"取り込み: git -C {shlex.quote(str(repo))} merge --squash {branch}")
+    print(f"片付け:   python {SCRIPT} cleanup --repo {args.repo} --slug {args.slug}")
     return code
 
 
@@ -278,13 +418,13 @@ def runs_command(*args: str) -> str:
 
 
 # --- cleanup ---
-def run_ids_for(worktree: Path, branch: str) -> list[str]:
+def run_ids_for(worktree: Path, branch: str, repo: Path) -> list[str]:
     """ブランチのコミットのトレーラ Run-Id と、meta.json の workdir / branch が一致する実行。"""
     ids: list[str] = []
-    if branch_exists(branch):
-        base = git("merge-base", "HEAD", branch, check=False)
+    if branch_exists(branch, repo):
+        base = git("merge-base", "HEAD", branch, cwd=repo, check=False)
         rng = f"{base}..{branch}" if base else branch
-        out = git("log", "--format=%(trailers:key=Run-Id,valueonly)", rng)
+        out = git("log", "--format=%(trailers:key=Run-Id,valueonly)", rng, cwd=repo)
         ids += [line.strip() for line in out.splitlines() if line.strip()]
     if RUNS_DIR.is_dir():
         resolved = str(worktree.resolve()) if worktree.exists() else str(worktree)
@@ -308,15 +448,44 @@ def uncommitted(worktree: Path) -> list[str]:
     ]
 
 
+def repos_with(slug: str) -> list[str]:
+    """dogfood/<slug> のブランチか worktree を持つリポジトリ。"""
+    _, branch = paths_for(slug)
+    return [
+        name
+        for name in repo_names()
+        if checked_out(name)
+        and (
+            branch_exists(branch, repo_path(name))
+            or branch in registered_worktrees(repo_path(name))
+        )
+    ]
+
+
+def resolve_cleanup_repo(args: argparse.Namespace) -> str:
+    if args.repo is not None:
+        return normalize_repo(args.repo)
+    found = repos_with(args.slug)
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise DogfoodError(
+            f"{args.slug} の worktree もブランチ {BRANCH_PREFIX}{args.slug} もありません"
+        )
+    raise DogfoodError(f"{', '.join(found)} に {args.slug} があります。--repo で選んでください")
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     check_main_checkout()
+    name = resolve_cleanup_repo(args)
+    repo = check_repo_main_checkout(name)
     worktree, branch = paths_for(args.slug)
-    registered = registered_worktrees().get(branch)
-    if not worktree.exists() and registered is None and not branch_exists(branch):
-        raise DogfoodError(f"{args.slug} の worktree もブランチ {branch} もありません")
+    registered = registered_worktrees(repo).get(branch)
+    if not worktree.exists() and registered is None and not branch_exists(branch, repo):
+        raise DogfoodError(f"{name} に {args.slug} の worktree もブランチ {branch} もありません")
 
     problems: list[str] = []
-    ids = run_ids_for(worktree, branch)
+    ids = run_ids_for(worktree, branch, repo)
     missing = [rid for rid in ids if not (FINDINGS_DIR / f"{rid}.md").is_file()]
     if missing:
         problems.append(
@@ -344,44 +513,81 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
 
     if worktree.exists() or registered is not None:
         # state ファイルが untracked で残るので常に --force
-        git("worktree", "remove", "--force", str(registered or worktree))
+        git("worktree", "remove", "--force", str(registered or worktree), cwd=repo)
         print(f"worktree を削除: {registered or worktree}")
-    git("worktree", "prune")
-    if branch_exists(branch) and not args.keep_branch:
-        git("branch", "-D", branch)
-        print(f"ブランチを削除: {branch}")
+    git("worktree", "prune", cwd=repo)
+    if branch_exists(branch, repo) and not args.keep_branch:
+        git("branch", "-D", branch, cwd=repo)
+        print(f"ブランチを削除: {name} の {branch}")
     if ids:
         print("実行: " + ", ".join(ids))
     return 0
 
 
 # --- list ---
-def cmd_list(_: argparse.Namespace) -> int:
+def cmd_list(args: argparse.Namespace) -> int:
     check_main_checkout()
-    worktrees = registered_worktrees()
-    branches = [
-        b.strip().lstrip("*+ ").strip()
-        for b in git("branch", "--list", f"{BRANCH_PREFIX}*").splitlines()
-        if b.strip()
-    ]
-    names = sorted(set(branches) | {b for b in worktrees if b.startswith(BRANCH_PREFIX)})
-    if not names:
+    names = (
+        [normalize_repo(args.repo)] if args.repo else [n for n in repo_names() if checked_out(n)]
+    )
+    found = False
+    for name in names:
+        repo = repo_path(name)
+        worktrees = registered_worktrees(repo)
+        branches = [
+            b.strip().lstrip("*+ ").strip()
+            for b in git("branch", "--list", f"{BRANCH_PREFIX}*", cwd=repo).splitlines()
+            if b.strip()
+        ]
+        for branch in sorted(set(branches) | {b for b in worktrees if b.startswith(BRANCH_PREFIX)}):
+            found = True
+            slug = branch.removeprefix(BRANCH_PREFIX)
+            path = worktrees.get(branch)
+            ahead = "-"
+            if branch_exists(branch, repo):
+                base = git("merge-base", "HEAD", branch, cwd=repo, check=False)
+                if base:
+                    ahead = git("rev-list", "--count", f"{base}..{branch}", cwd=repo)
+            ids = run_ids_for(path or dogfood_root() / slug, branch, repo)
+            done = sum((FINDINGS_DIR / f"{rid}.md").is_file() for rid in ids)
+            print(f"{slug}")
+            print(f"  repo:     {name}")
+            print(f"  branch:   {branch}（コミット {ahead}）")
+            print(f"  worktree: {path or '（なし）'}")
+            print(f"  runs:     {', '.join(ids) or '-'}（findings {done}/{len(ids)}）")
+    if not found:
         print("dogfood の worktree・ブランチはありません")
-        return 0
-    for branch in names:
-        slug = branch.removeprefix(BRANCH_PREFIX)
-        path = worktrees.get(branch)
-        ahead = "-"
-        if branch_exists(branch):
-            base = git("merge-base", "HEAD", branch, check=False)
-            if base:
-                ahead = git("rev-list", "--count", f"{base}..{branch}")
-        ids = run_ids_for(path or dogfood_root() / slug, branch)
-        done = sum((FINDINGS_DIR / f"{rid}.md").is_file() for rid in ids)
-        print(f"{slug}")
-        print(f"  branch:   {branch}（コミット {ahead}）")
-        print(f"  worktree: {path or '（なし）'}")
-        print(f"  runs:     {', '.join(ids) or '-'}（findings {done}/{len(ids)}）")
+    return 0
+
+
+# --- count ---
+def in_repo(path: str, name: str) -> bool:
+    if name != ".":
+        return path.startswith(name + "/")
+    return not any(path.startswith(sub + "/") for sub in submodule_paths())
+
+
+def cmd_count(args: argparse.Namespace) -> int:
+    """`just analyze` の report.json から、--repo の下の --tool（と --rule）の指摘を数える。"""
+    name = normalize_repo(args.repo)
+    try:
+        report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DogfoodError(f"{args.report} を読めません（先に `just analyze`）: {exc}") from exc
+    rules = set(args.rule or [])
+    hits = [
+        f
+        for f in report.get("findings") or []
+        if f.get("tool") == args.tool
+        and in_repo(str(f.get("path", "")), name)
+        and (not rules or f.get("rule") in rules)
+    ]
+    by_rule: dict[str, int] = {}
+    for f in hits:
+        by_rule[str(f.get("rule"))] = by_rule.get(str(f.get("rule")), 0) + 1
+    print(f"{name} の {args.tool}: {len(hits)} 件（report: {report.get('generated', '?')}）")
+    for rule, n in sorted(by_rule.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"  {n:4d}  {rule}")
     return 0
 
 
@@ -393,7 +599,18 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("start", help="worktree を作り todo_runner を --commit 付きで走らせる")
     p.add_argument("--slug", required=True, help="worktree とブランチ dogfood/<slug> の名前")
-    p.add_argument("--goal", required=True, help="todo_runner に渡す目標")
+    goal = p.add_mutually_exclusive_group(required=True)
+    goal.add_argument("--goal", help="todo_runner に渡す目標")
+    goal.add_argument("--goal-file", help="目標をこのファイルから読む（worktree の外に置く）")
+    p.add_argument(
+        "--repo",
+        help=f"worktree を作るリポジトリ（アンブレラからの相対パス。既定: {DEFAULT_REPO}）",
+    )
+    p.add_argument(
+        "--runner",
+        choices=RUNNERS,
+        help="todo_runner を動かすコード（既定: --repo workflow かつプリセット agentflow なら worktree、他は main）",
+    )
     p.add_argument("--model", default="sonnet", help="既定: sonnet")
     p.add_argument("--max-iterations", type=int, default=6, help="既定: 6")
     p.add_argument(
@@ -404,6 +621,23 @@ def main(argv: list[str] | None = None) -> int:
         choices=PRESETS,
         default="none",
         help="検証コマンドのひな形（既定: none）",
+    )
+    p.add_argument("--package", help="python-package / ruff-only の対象（--repo からの相対パス）")
+    p.add_argument(
+        "--import-root",
+        help="python-package の import 元（--package からの相対パス。既定: src/ があれば src、無ければ .）",
+    )
+    p.add_argument(
+        "--test-path",
+        action="append",
+        default=[],
+        help="python-package の pytest が集めるパス（--package からの相対パス。複数可。既定: import 元）",
+    )
+    p.add_argument(
+        "--deselect",
+        action="append",
+        default=[],
+        help="プリセットの pytest で外すテストの nodeid（--package 基準。複数可）",
     )
     p.add_argument(
         "--verify", action="append", help="追加の検証コマンド（複数可。プリセットの後に実行）"
@@ -417,6 +651,7 @@ def main(argv: list[str] | None = None) -> int:
         "cleanup", help="worktree とブランチを片付ける（findings が揃っているときだけ）"
     )
     p.add_argument("--slug", required=True)
+    p.add_argument("--repo", help="省略時は dogfood/<slug> を持つリポジトリを探す")
     p.add_argument("--keep-branch", action="store_true", help="ブランチは残す")
     p.add_argument(
         "--force", action="store_true", help="findings の欠け・未コミットの変更を無視する"
@@ -424,7 +659,15 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_cleanup)
 
     p = sub.add_parser("list", help="dogfood の worktree とブランチの一覧")
+    p.add_argument("--repo", help="省略時はチェックアウト済みの全リポジトリ")
     p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser("count", help="report.json の指摘を --repo・--tool で数える（解消数の確認）")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--tool", required=True, help="report.json の tool（ruff・vulture・jscpd など）")
+    p.add_argument("--rule", action="append", help="この rule だけ（複数可）")
+    p.add_argument("--report", default=str(REPORT_FILE), help=f"既定: {REPORT_FILE}")
+    p.set_defaults(func=cmd_count)
 
     args = parser.parse_args(argv)
     try:

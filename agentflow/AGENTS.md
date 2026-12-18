@@ -31,7 +31,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
-  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）と、todo 系ワークフロー共通の main の本体 `run_todo_loop()`
 - [`cli.py`](src/agentflow/cli.py) — 単一コマンド `agentflow`（`[project.scripts]`）。`agentflow <workflow> [args...]` は第 1 引数で登録表を引き、残りの引数をワークフローの `main(argv)` にそのまま渡す。ほかに `agentflow list`（登録済みワークフローと説明）・`agentflow runs list|show`・`agentflow help [<workflow>]`・`agentflow --version`（`pyproject.toml` の版数）
 - [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`agentflow runs list` / `show`）。[実行記録](#実行記録)
 - [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)

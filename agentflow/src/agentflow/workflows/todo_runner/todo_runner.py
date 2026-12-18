@@ -22,23 +22,11 @@ todo_detail_runner と違い、todo.json はエージェントが直接編集す
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
-import anyio
-from agentflow.common.cli import (
-    add_loop_args,
-    add_model_arg,
-    apply_max_turns,
-    check_args,
-    check_core_dependencies,
-    load_config_or_exit,
-    preparse_path_args,
-    recorded_argv,
-    workflow_parser,
-)
+from agentflow.common.cli import apply_max_turns, run_todo_loop
 from agentflow.common.config import Config
 from agentflow.common.handoff import NEXT_FILE, read_and_clear_handoff
 from agentflow.common.interface import AgentEvent, AgentResult
@@ -292,36 +280,14 @@ async def run(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    paths = preparse_path_args(argv)
-    config = load_config_or_exit(paths.config, workflow=WORKFLOW)
-    parser = workflow_parser(WORKFLOW, "todo.json / NEXT.md 駆動の自律タスク実行ループ")
-    parser.add_argument("goal", help="達成したい目標")
-    add_model_arg(parser, config, "使うモデル")
-    add_loop_args(parser, config, WORKFLOW, workdir_default="todo_workspace")
-    args = parser.parse_args(argv)
-    check_args(parser, args, config)
-    check_core_dependencies(config, WORKFLOW, args.model)
-    print(paths.describe(), flush=True)
-    exit_code = anyio.run(
-        lambda: run(
-            args.goal,
-            Path(args.workdir).resolve(),
-            config,
-            cli_model=args.model,
-            max_iterations=args.max_iterations,
-            max_turns=args.max_turns,
-            max_stagnant=args.max_stagnant,
-            log_file=paths.log_file,
-            argv=recorded_argv(WORKFLOW, argv),
-            commit=args.commit,
-            verify=args.verify or (),
-            verify_timeout=args.verify_timeout,
-            require_verify=args.require_verify,
-            fix_final_verify=args.fix_final_verify,
-        )
+    return run_todo_loop(
+        WORKFLOW,
+        "todo.json / NEXT.md 駆動の自律タスク実行ループ",
+        run,
+        argv,
+        model_help="使うモデル",
+        workdir_default="todo_workspace",
     )
-    return exit_code
 
 
 if __name__ == "__main__":

@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import sys
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
@@ -294,6 +296,50 @@ def check_core_dependencies(config: Config, workflow: str, cli_model: str | None
         f"[workflows.{workflow}] が使いうるコアの SDK が入っていません（足りない extra: "
         f"{', '.join(missing)}）。入っている extra と合わせて入れ直してください:\n{install_hint(extras)}"
     )
+
+
+def run_todo_loop(
+    workflow: str,
+    description: str,
+    run: Callable[..., Awaitable[int]],
+    argv: Sequence[str] | None,
+    *,
+    model_help: str,
+    workdir_default: str,
+) -> int:
+    """todo 系ワークフロー（todo_runner / todo_detail_runner）共通の main() の本体。
+    引数を読んで run() を実行し、終了コードを返す。
+    """
+    argv = list(sys.argv[1:] if argv is None else argv)
+    paths = preparse_path_args(argv)
+    config = load_config_or_exit(paths.config, workflow=workflow)
+    parser = workflow_parser(workflow, description)
+    parser.add_argument("goal", help="達成したい目標")
+    add_model_arg(parser, config, model_help)
+    add_loop_args(parser, config, workflow, workdir_default=workdir_default)
+    args = parser.parse_args(argv)
+    check_args(parser, args, config)
+    check_core_dependencies(config, workflow, args.model)
+    print(paths.describe(), flush=True)
+    exit_code = anyio.run(
+        lambda: run(
+            args.goal,
+            Path(args.workdir).resolve(),
+            config,
+            cli_model=args.model,
+            max_iterations=args.max_iterations,
+            max_turns=args.max_turns,
+            max_stagnant=args.max_stagnant,
+            log_file=paths.log_file,
+            argv=recorded_argv(workflow, argv),
+            commit=args.commit,
+            verify=args.verify or (),
+            verify_timeout=args.verify_timeout,
+            require_verify=args.require_verify,
+            fix_final_verify=args.fix_final_verify,
+        )
+    )
+    return exit_code
 
 
 def apply_max_turns(resolved: Resolved, max_turns: int | None) -> Resolved:

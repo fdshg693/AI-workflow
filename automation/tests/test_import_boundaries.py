@@ -49,9 +49,11 @@ def _imported_modules(path: Path) -> list[str]:
 def _violations(directory: Path, allowed: tuple[str, ...]) -> list[str]:
     violations = []
     for path in sorted(directory.rglob("*.py")):
-        for name in _imported_modules(path):
-            if not any(name == prefix or name.startswith(prefix + ".") for prefix in allowed):
-                violations.append(f"{path.relative_to(PACKAGE_DIR)}: {name}")
+        violations.extend(
+            f"{path.relative_to(PACKAGE_DIR)}: {name}"
+            for name in _imported_modules(path)
+            if not any(name == prefix or name.startswith(prefix + ".") for prefix in allowed)
+        )
     return violations
 
 

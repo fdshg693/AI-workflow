@@ -86,11 +86,11 @@ def list_registered_names() -> list[str]:
         raise RuntimeError(f"タスク一覧の取得に失敗しました: {result.stderr.strip()}")
 
     prefix = task_path("")
-    names = []
-    for row in csv.reader(io.StringIO(result.stdout)):
-        if row and row[0].startswith(prefix):
-            names.append(row[0][len(prefix) :])
-    return names
+    return [
+        row[0][len(prefix) :]
+        for row in csv.reader(io.StringIO(result.stdout))
+        if row and row[0].startswith(prefix)
+    ]
 
 
 class ScheduledTasks:

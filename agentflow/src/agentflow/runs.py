@@ -500,6 +500,72 @@ def _read_text(path: Path) -> str | None:
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
+def _print_result(it: IterationRecord) -> None:
+    """反復の結果を表示する。"""
+    if it.result is None and it.stop is not None:
+        reason = it.stop.get("reason")
+        why = "起動時点で全タスクが完了" if reason == "all_done" else "prepare が中断を返した"
+        print(f"結果: なし（stop: {reason}。{why}ため、エージェントを呼ばずに止まった回）")
+    elif it.result is None:
+        print("結果: なし（prepare で止まったか、コアが例外を投げた回）")
+    else:
+        r = it.result or {}
+        print(
+            f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
+            f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"
+        )
+        print(
+            f"ターン: {r.get('num_turns')}  コスト: {_cost(r.get('cost_usd'))}"
+            f"  トークン: {(r.get('usage') or {}).get('total_tokens', '-')}"
+        )
+        if r.get("violations"):
+            print(f"違反: {', '.join(map(str, r['violations']))}")
+
+
+def _print_commit(it: IterationRecord) -> None:
+    """反復のコミットを表示する。"""
+    print(f"コミット: {_commit_cell(it)}")
+    if it.commit and it.commit.get("subject"):
+        print(f"  {it.commit['subject']}")
+
+
+def _print_verify(it: IterationRecord) -> None:
+    """反復の検証結果を表示する。"""
+    print(f"検証: {_verify_cell(it)}")
+    if it.verify is not None:
+        for c in it.verify.get("commands") or []:
+            print(f"  $ {c.get('command')}  （{_command_status(c)}、{c.get('duration_s')} 秒）")
+        print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
+        tail = it.verify.get("tail")
+        if tail:
+            print("  出力の末尾:")
+            print("\n".join("    " + line for line in str(tail).splitlines()))
+
+
+def _print_state_diffs(diffs: list[dict[str, str]]) -> None:
+    """state の変化を表示する。"""
+    print("\nstate の変化:" if diffs else "\nstate の変化: なし")
+    for d in diffs:
+        print(f"--- {d['file']}（{d['step']}）")
+        print(d["diff"].rstrip("\n"))
+
+
+def _print_events(events: list[dict[str, Any]]) -> None:
+    """イベントを表示する。"""
+    print(f"\nイベント（{len(events)} 件）:")
+    for e in events:
+        print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}")
+
+
+def _print_prompts(system_prompt: str | None, prompt: str | None) -> None:
+    """プロンプトを表示する。"""
+    if system_prompt is not None:
+        print("\n=== system_prompt.md ===")
+        print(system_prompt.rstrip("\n"))
+    print("\n=== prompt.md ===")
+    print((prompt or "（なし）").rstrip("\n"))
+
+
 def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     meta = read_meta(run_dir)
     it = next((i for i in read_iterations(run_dir) if i.number == args.iteration), None)
@@ -532,56 +598,20 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
 
     print(f"実行 ID: {meta.get('run_id', run_dir.name)}  反復 {it.number:02d}")
     print(f"記録: {it.path}")
-    if it.result is None and it.stop is not None:
-        reason = it.stop.get("reason")
-        why = "起動時点で全タスクが完了" if reason == "all_done" else "prepare が中断を返した"
-        print(f"結果: なし（stop: {reason}。{why}ため、エージェントを呼ばずに止まった回）")
-    elif it.result is None:
-        print("結果: なし（prepare で止まったか、コアが例外を投げた回）")
-    else:
-        r = it.result or {}
-        print(
-            f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
-            f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"
-        )
-        print(
-            f"ターン: {r.get('num_turns')}  コスト: {_cost(r.get('cost_usd'))}"
-            f"  トークン: {(r.get('usage') or {}).get('total_tokens', '-')}"
-        )
-        if r.get("violations"):
-            print(f"違反: {', '.join(map(str, r['violations']))}")
-    print(f"コミット: {_commit_cell(it)}")
-    if it.commit and it.commit.get("subject"):
-        print(f"  {it.commit['subject']}")
-    print(f"検証: {_verify_cell(it)}")
-    if it.verify is not None:
-        for c in it.verify.get("commands") or []:
-            print(f"  $ {c.get('command')}  （{_command_status(c)}、{c.get('duration_s')} 秒）")
-        print(f"  全出力: {it.path / VERIFY_LOG_FILE}")
-        tail = it.verify.get("tail")
-        if tail:
-            print("  出力の末尾:")
-            print("\n".join("    " + line for line in str(tail).splitlines()))
+    _print_result(it)
+    _print_commit(it)
+    _print_verify(it)
     if transcript:
         print(
             f"セッションの全文: {transcript['command'] or transcript['path'] or 'なし（--events を見る）'}"
         )
 
-    print("\nstate の変化:" if diffs else "\nstate の変化: なし")
-    for d in diffs:
-        print(f"--- {d['file']}（{d['step']}）")
-        print(d["diff"].rstrip("\n"))
+    _print_state_diffs(diffs)
 
     if args.events:
-        print(f"\nイベント（{len(events or [])} 件）:")
-        for e in events or []:
-            print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}")
+        _print_events(events or [])
     if args.prompt:
-        if system_prompt is not None:
-            print("\n=== system_prompt.md ===")
-            print(system_prompt.rstrip("\n"))
-        print("\n=== prompt.md ===")
-        print((prompt or "（なし）").rstrip("\n"))
+        _print_prompts(system_prompt, prompt)
 
 
 def build_parser() -> argparse.ArgumentParser:

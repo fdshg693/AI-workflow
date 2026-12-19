@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from contextlib import suppress
@@ -31,6 +32,10 @@ MAX_LINE_BYTES = 64 * 1024 * 1024
 MAX_STDERR_BYTES = 4096
 CLOSE_SECONDS = 5.0
 TERMINATE_WAIT_SECONDS = 2.0
+
+# グローバルの受信フック（agent-tooling の agent_mailbox）は `agy` の無人実行を見分けられないので、
+# 起動する側で止める
+CHILD_ENV = {"AGENT_MAILBOX_DISABLE": "1"}
 
 BASE_DENY_RULES = (
     "command(*)",
@@ -477,7 +482,9 @@ class AgyCore(Core[AgyConfig, NoReturn, AgyLimits, AgyOptions]):
         try:
             try:
                 with anyio.CancelScope(shield=True):
-                    process = await anyio.open_process(argv, cwd=request.workdir)
+                    process = await anyio.open_process(
+                        argv, cwd=request.workdir, env={**os.environ, **CHILD_ENV}
+                    )
             finally:
                 await anyio.lowlevel.checkpoint_if_cancelled()
 

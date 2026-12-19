@@ -42,6 +42,7 @@ FAKE_AGY = textwrap.dedent(
             {
                 "argv": argv,
                 "cwd": os.getcwd(),
+                "mailbox_disable": os.environ.get("AGENT_MAILBOX_DISABLE"),
                 "settings_path": settings_path,
                 "settings": settings_data,
                 "stdin": [json.loads(line) for line in stdin_lines if line.strip()],
@@ -237,6 +238,7 @@ def test_success_events_settings_cleanup_and_long_line(tmp_path, fake_agy):
 
     assert result.status == "success"
     assert result.terminal_reason == "completed"
+    assert read_record()["mailbox_disable"] == "1"
     assert result.session_id == "conv-123"
     assert result.model == "gemini-4-hydrogen-low"
     assert result.num_turns == 2

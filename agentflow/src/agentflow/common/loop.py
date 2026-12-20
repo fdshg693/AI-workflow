@@ -210,6 +210,7 @@ async def _iterate(
                 alias=call.resolved.alias,
                 core=call.resolved.core.name,
                 fix_final_verify=fix,
+                limits=call.resolved.limits,
             )
 
         result = await run_agent(

@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import pytest
@@ -215,3 +216,37 @@ def test_resumed_from_ignores_other_workflow(tmp_path):
     recorder.start(max_iterations=1)
 
     assert recorder.meta["resumed_from"] is None
+
+
+@dataclass(frozen=True)
+class _Limits:
+    max_iterations: int
+    max_cost_usd: float | None = None
+
+
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        (_Limits(40), {"max_iterations": 40}),  # 省略した任意の上限は落とす
+        (_Limits(40, 1.5), {"max_iterations": 40, "max_cost_usd": 1.5}),
+        ({"max_turns": 3, "max_cost_usd": None}, {"max_turns": 3}),
+    ],
+)
+def test_result_keeps_core_limits(tmp_path, limits, expected):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    recorder.save_call(
+        prompt="p", system_prompt=None, component="worker", alias="m", core="fake", limits=limits
+    )
+    recorder.save_result(AgentResult(status="success"))
+    assert read_json(recorder.iteration_dir(1) / "result.json")["limits"] == expected
+
+
+def test_result_has_no_limits_key_without_limits(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    recorder.save_call(prompt="p", system_prompt=None, component="worker", alias="m", core="fake")
+    recorder.save_result(AgentResult(status="success"))
+    assert "limits" not in read_json(recorder.iteration_dir(1) / "result.json")

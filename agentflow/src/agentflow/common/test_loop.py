@@ -929,3 +929,28 @@ def test_fix_final_verify_needs_verify(tmp_path, loop_setup):
     _, _, fix_call, _ = fix_setup(tmp_path, loop_setup)
     with pytest.raises(ValueError, match="verify"):
         run_test_loop(tmp_path, lambda _: 0, fix_final_verify=fix_call)
+
+
+def test_recorder_keeps_limits_after_cli_override(tmp_path, loop_setup):
+    """--max-turns と同じ with_limit の上書きが、result.json の limits に残る。"""
+    core, _, call = loop_setup
+    core.steps += [FakeStep(), FakeStep()]
+    overridden = replace(call, resolved=call.resolved.with_limit("fake", "max_turns", 9))
+    recorder = RunRecorder(
+        "test_loop",
+        goal="goal",
+        workdir=tmp_path,
+        state_files=(),
+        log_file=tmp_path / "logs" / "agent.jsonl",
+    )
+    run_test_loop(
+        tmp_path,
+        lambda iteration: {1: call, 2: overridden}.get(iteration, 0),
+        recorder=recorder,
+        log_file=tmp_path / "logs" / "agent.jsonl",
+    )
+    results = [
+        json.loads((recorder.iteration_dir(n) / "result.json").read_text(encoding="utf-8"))
+        for n in (1, 2)
+    ]
+    assert [r["limits"] for r in results] == [{"max_turns": 3}, {"max_turns": 9}]

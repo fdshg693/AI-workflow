@@ -4,7 +4,7 @@
 
 ## ドッグフーディングで直させるネタ
 
-- **`runs.py` の `_state_diffs` と `common/loop.py` の `_iterate` を分割する** — 認知的複雑度が 24 と 27。`_iterate` はループの本体なので、`--runner main` で動かし、止まり方（stop_reason）ごとの比較の検査を先に作る
+- **`common/loop.py` の `_iterate` を分割する** — 認知的複雑度が 27。ループの本体なので、`--runner main` で動かし、止まり方（stop_reason）ごとの比較の検査を先に作る
 - **todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる** — 引数の並びが重複 4 件と数えられている。公開の引数が変わるので、次に引数を足すときに一緒に決める（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）
 
 ## agentflow 自身の改善（findings から）

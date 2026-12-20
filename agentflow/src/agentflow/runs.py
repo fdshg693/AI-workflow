@@ -418,29 +418,39 @@ def cmd_show(args: argparse.Namespace) -> None:
     print(f"\n反復の詳細: {PROG} runs show {run_id} --iteration N [--events] [--prompt]")
 
 
+def _read_snapshots(it_dir: Path, rel: str) -> dict[str, str | None]:
+    """写しの名前 → state ファイルの中身。ファイルの無い写しは None。"""
+    texts: dict[str, str | None] = {}
+    for snap in SNAPSHOTS:
+        path = it_dir / snap / rel
+        texts[snap] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    return texts
+
+
+def _snapshot_diff(rel: str, a: str, b: str, texts: dict[str, str | None]) -> str:
+    """写し a から b への unified diff。ファイルの無い側は /dev/null。"""
+    before, after = texts[a], texts[b]
+    return "".join(
+        difflib.unified_diff(
+            (before or "").splitlines(keepends=True),
+            (after or "").splitlines(keepends=True),
+            fromfile="/dev/null" if before is None else f"{a}/{rel}",
+            tofile="/dev/null" if after is None else f"{b}/{rel}",
+        )
+    )
+
+
 def _state_diffs(it_dir: Path, state_files: list[str]) -> list[dict[str, str]]:
     """state ファイルごとに before→agent（エージェント）と agent→after（after_run）の差分。"""
     diffs = []
     for rel in state_files:
-        texts = {}
-        for snap in SNAPSHOTS:
-            path = it_dir / snap / rel
-            texts[snap] = (
-                path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-            )
+        texts = _read_snapshots(it_dir, rel)
         for a, b, label in (("before", "agent", "エージェント"), ("agent", "after", "after_run")):
             if texts[b] is None and not (it_dir / b).is_dir():
                 continue  # その写しが無い回（prepare で止まった・例外）
             if texts[a] == texts[b]:
                 continue
-            diff = "".join(
-                difflib.unified_diff(
-                    (texts[a] or "").splitlines(keepends=True),
-                    (texts[b] or "").splitlines(keepends=True),
-                    fromfile=f"{a}/{rel}" if texts[a] is not None else "/dev/null",
-                    tofile=f"{b}/{rel}" if texts[b] is not None else "/dev/null",
-                )
-            )
+            diff = _snapshot_diff(rel, a, b, texts)
             diffs.append({"file": rel, "step": label, "from": a, "to": b, "diff": diff})
     return diffs
 

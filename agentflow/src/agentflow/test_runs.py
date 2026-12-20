@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -14,6 +15,7 @@ from agentflow.common.run_record import (
     agent_records,
     find_commits,
     list_run_dirs,
+    read_iterations,
     resolve_run_dir,
 )
 
@@ -710,3 +712,73 @@ def test_show_without_tool_failures_has_no_line(tmp_path, capsys):
     capsys.readouterr()
     _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
     assert "ツールの失敗" not in out
+
+
+def _state_diffs(tmp_path, capsys, snapshots):
+    """写し（フォルダ名 → ファイル名と中身。None はフォルダ自体が無い）から `state_diffs` を引く。"""
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    capsys.readouterr()
+    it_dir = read_iterations(list_run_dirs(log_file)[0])[0].path
+    for snap in ("before", "agent", "after"):
+        shutil.rmtree(it_dir / snap, ignore_errors=True)
+        if snapshots[snap] is None:
+            continue
+        (it_dir / snap).mkdir()
+        for name, text in snapshots[snap].items():
+            (it_dir / snap / name).write_text(text, encoding="utf-8")
+    argv = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file), "--json")
+    _, out, _ = run_cli(capsys, *argv)
+    return json.loads(out)["state_diffs"]
+
+
+def test_state_diffs_of_changed_added_and_unchanged_files(tmp_path, capsys):
+    diffs = _state_diffs(
+        tmp_path,
+        capsys,
+        {
+            "before": {"todo.json": "a\n"},
+            "agent": {"todo.json": "b\n"},
+            "after": {"todo.json": "b\n", "NEXT.md": "next\n"},
+        },
+    )
+    assert diffs == [
+        {
+            "file": "todo.json",
+            "step": "エージェント",
+            "from": "before",
+            "to": "agent",
+            "diff": "--- before/todo.json\n+++ agent/todo.json\n@@ -1 +1 @@\n-a\n+b\n",
+        },
+        {
+            "file": "NEXT.md",
+            "step": "after_run",
+            "from": "agent",
+            "to": "after",
+            "diff": "--- /dev/null\n+++ after/NEXT.md\n@@ -0,0 +1 @@\n+next\n",
+        },
+    ]
+
+
+def test_state_diffs_skip_missing_snapshot_dir(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": None, "after": None}
+    assert _state_diffs(tmp_path, capsys, snapshots) == []
+
+
+def test_state_diffs_report_file_missing_in_existing_dir_as_deletion(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": {}, "after": None}
+    assert _state_diffs(tmp_path, capsys, snapshots) == [
+        {
+            "file": "todo.json",
+            "step": "エージェント",
+            "from": "before",
+            "to": "agent",
+            "diff": "--- before/todo.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n",
+        }
+    ]
+
+
+def test_state_diffs_compare_after_even_if_agent_dir_is_missing(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": None, "after": {"todo.json": "a\n"}}
+    diffs = _state_diffs(tmp_path, capsys, snapshots)
+    assert [(d["from"], d["to"]) for d in diffs] == [("agent", "after")]
+    assert diffs[0]["diff"].startswith("--- /dev/null\n+++ after/todo.json\n")

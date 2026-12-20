@@ -19,8 +19,10 @@ import difflib
 import json
 import shlex
 import sys
-from pathlib import Path
+from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from agentflow.common.cli import PROG
@@ -48,6 +50,7 @@ UMBRELLA_ROOT = AGENTFLOW_ROOT.parents[
 ]  # agent-logs CLI のある uv プロジェクト（editable インストール前提）
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
+FAILED_TOOL_WIDTH = 40
 FINAL_NEXT_LINES = 20
 
 
@@ -244,6 +247,150 @@ TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = 
 }
 
 
+# --- コアごとの使用量・トークンの内訳・ツールの失敗 ---
+@dataclass(frozen=True)
+class TokenSplit:
+    """usage を「新規の入力・キャッシュの読み取り・出力」に分けるためのキー。"""
+
+    cache_read: str
+    input_includes_cache: bool  # input_tokens がキャッシュの読み取りを含むか（含むなら引く）
+    cache_write: str | None = None  # input_tokens と別に数える新規の入力
+
+
+@dataclass(frozen=True)
+class CoreView:
+    """コアの記録（result.json）の読み方。SDK の無い環境でも読めるよう、Core ではなくここに置く。"""
+
+    unit: str  # 上限が数えている単位
+    limit: str | None  # limits のうち、その単位の上限のキー。None は値と並べない
+    used: str | None = None  # 値のある extra のキー。None は num_turns
+    tokens: TokenSplit | None = None  # None は内訳を出さない
+    failures: str | None = None  # ツールの失敗のある extra のキー。None は記録しないコア
+
+
+CORE_VIEWS: dict[str, CoreView] = {
+    # num_turns は並列のツール呼び出しも数え、max_turns を超えうるので並べない
+    "claude": CoreView(
+        "turns",
+        None,
+        tokens=TokenSplit("cache_read_input_tokens", False, "cache_creation_input_tokens"),
+    ),
+    "codex": CoreView(
+        "items", "max_items", used="items", tokens=TokenSplit("cached_input_tokens", True)
+    ),
+    # cursor・copilot は、入力にキャッシュの読み取りを含むかが未確認
+    "cursor": CoreView("turns", "max_turns"),
+    "copilot": CoreView("turns", "max_turns"),
+    "copilot_cli": CoreView(
+        "turns",
+        "max_turns",
+        tokens=TokenSplit("cache_read_tokens", True),
+        failures="tool_failures",
+    ),
+    "cline": CoreView(
+        "iterations",
+        "max_iterations",
+        tokens=TokenSplit("cache_read_tokens", True),
+        failures="tool_errors",
+    ),
+    "agy": CoreView(
+        "steps",
+        "max_steps",
+        used="steps",
+        tokens=TokenSplit("cache_read_tokens", False),
+        failures="tool_errors",
+    ),
+}
+DEFAULT_VIEW = CoreView("turns", None)
+
+
+def _view(result: dict[str, Any]) -> CoreView:
+    return CORE_VIEWS.get(result.get("core") or "", DEFAULT_VIEW)
+
+
+def _used_cell(result: dict[str, Any]) -> str:
+    """上限が数えている単位での使用量（`24/80 steps`）。上限の記録が無ければ値だけ、値が無ければ `-`。"""
+    view = _view(result)
+    value = (result.get("extra") or {}).get(view.used) if view.used else result.get("num_turns")
+    if value is None:
+        return "-"
+    limit = (result.get("limits") or {}).get(view.limit) if view.limit else None
+    return f"{value} {view.unit}" if limit is None else f"{value}/{limit} {view.unit}"
+
+
+@dataclass(frozen=True)
+class Tokens:
+    """トークンの合計と内訳。split（新規の入力・キャッシュの読み取り・出力）は分からなければ None。"""
+
+    total: int | None
+    split: tuple[int, int, int] | None = None
+
+    def text(self) -> str:
+        if self.total is None:
+            return "-"
+        if self.split is None:
+            return f"{self.total:,}"
+        new, cached, output = self.split
+        return f"{self.total:,}（新規の入力 {new:,}・キャッシュの読み取り {cached:,}・出力 {output:,}）"
+
+
+def _tokens(result: dict[str, Any]) -> Tokens:
+    """1 反復のトークン。内訳が分かるコアの合計は内訳の和（0.2.30 以前の agy の記録もほかのコアと比べられる）。"""
+    usage = result.get("usage") or {}
+    total = usage.get("total_tokens")
+    keys = _view(result).tokens
+    if keys is None:
+        return Tokens(total)
+    needed = ["input_tokens", keys.cache_read, "output_tokens"]
+    if keys.cache_write is not None:
+        needed.append(keys.cache_write)
+    if any(usage.get(k) is None for k in needed):
+        return Tokens(total)  # 欠けたキーを 0 とみなすと、内訳が実際と違って見える
+    new, cached, output = (usage[k] for k in needed[:3])
+    if keys.input_includes_cache:
+        new -= cached
+    if keys.cache_write is not None:
+        new += usage[keys.cache_write]
+    if new < 0:
+        return Tokens(total)
+    return Tokens(new + cached + output, (new, cached, output))
+
+
+def _run_tokens(iterations: list[IterationRecord]) -> Tokens:
+    """実行全体のトークン。内訳の分からない反復が混じれば合計だけにする。
+
+    meta.json の totals.usage は、コアが混在するとキーの意味が混ざるので使わない。
+    """
+    parts = [_tokens(it.result) for it in iterations if it.result is not None]
+    totals = [p.total for p in parts if p.total is not None]
+    if not totals:
+        return Tokens(None)
+    splits = [p.split for p in parts if p.split is not None]
+    if len(splits) < len(parts):
+        return Tokens(sum(totals))
+    new, cached, output = (sum(column) for column in zip(*splits, strict=True))
+    return Tokens(sum(totals), (new, cached, output))
+
+
+def _tool_failures(result: dict[str, Any]) -> tuple[int, str] | None:
+    """ツールの失敗の（件数, ツールごとの内訳）。失敗を記録しないコアと timeout の回は None。"""
+    key = _view(result).failures
+    # timeout の結果は共通層が作り、コアが数えた失敗は入らない
+    if key is None or result.get("status") == "timeout":
+        return None
+    recorded = (result.get("extra") or {}).get(key)
+    if not recorded:
+        return 0, ""  # 0 件のときコアはキーを書かない
+    if isinstance(recorded, int):
+        return recorded, ""  # copilot_cli は件数だけ
+    names = Counter(_cut(str(entry).partition(": ")[0], FAILED_TOOL_WIDTH) for entry in recorded)
+    return len(recorded), "・".join(f"{name} {n}" for name, n in names.most_common())
+
+
+def _failures_text(count: int, names: str) -> str:
+    return f"{count} 件（{names}）" if names else f"{count} 件"
+
+
 def _summary(run_dir: Path) -> dict[str, Any]:
     meta = read_meta(run_dir)
     return {
@@ -288,7 +435,9 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 # --- show ---
-def _print_run_header(run_id: str, run_dir: Path, meta: dict[str, Any]) -> None:
+def _print_run_header(
+    run_id: str, run_dir: Path, meta: dict[str, Any], iterations: list[IterationRecord]
+) -> None:
     """実行の見出し（実行 ID から上限まで）を出す。"""
     totals = meta.get("totals") or {}
     git = meta.get("git") or {}
@@ -307,7 +456,7 @@ def _print_run_header(run_id: str, run_dir: Path, meta: dict[str, Any]) -> None:
     )
     print(
         f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
-        f"  トークン {(totals.get('usage') or {}).get('total_tokens', '-')}"
+        f"  トークン {_run_tokens(iterations).text()}"
     )
     if git:
         print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
@@ -334,7 +483,7 @@ def _iteration_row(it: IterationRecord, titles: list[str] | None) -> list[str]:
         _cut(r.get("model") or r.get("alias"), 28) or "-",
         _outcome_cell(it),
         _done_cell(titles),
-        str(r.get("num_turns") if r.get("num_turns") is not None else "-"),
+        _used_cell(r),
         _cost(r.get("cost_usd")),
         str(r.get("session_id") or "-")[:8],
         _commit_cell(it),
@@ -355,7 +504,7 @@ def _print_iterations(
                 "MODEL",
                 "OUTCOME",
                 "DONE",
-                "TURNS",
+                "USED",
                 "COST",
                 "SESSION",
                 "COMMIT",
@@ -371,7 +520,14 @@ def _print_iteration_warnings(
     iterations: list[IterationRecord],
     newly_done: dict[int, list[str] | None],
 ) -> None:
-    """反復の表の下に出す警告（まとめて done・最後の検証失敗）。"""
+    """反復の表の下に出す行（ツールの失敗・まとめて done・最後の検証失敗）。"""
+    failed = [
+        f"反復 {it.number:02d} で {_failures_text(*failures)}"
+        for it in iterations
+        if it.result is not None and (failures := _tool_failures(it.result)) and failures[0]
+    ]
+    if failed:
+        print(f"ツールの失敗: {'、'.join(failed)}")
     for number, titles in newly_done.items():
         if titles and len(titles) >= 2:
             print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
@@ -453,7 +609,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
 
-    _print_run_header(run_id, run_dir, meta)
+    _print_run_header(run_id, run_dir, meta, iterations)
     _print_model_mismatches(mismatches)
     print()
 
@@ -514,12 +670,26 @@ def _print_result(it: IterationRecord) -> None:
             f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
             f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"
         )
-        print(
-            f"ターン: {r.get('num_turns')}  コスト: {_cost(r.get('cost_usd'))}"
-            f"  トークン: {(r.get('usage') or {}).get('total_tokens', '-')}"
-        )
+        _print_usage(r)
         if r.get("violations"):
             print(f"違反: {', '.join(map(str, r['violations']))}")
+
+
+def _print_usage(r: dict[str, Any]) -> None:
+    """反復の使用量・コスト・トークン・ツールの失敗を表示する。"""
+    limits = r.get("limits") or {}
+    note = ""
+    if r.get("core") == "claude":
+        limit = f"={limits['max_turns']}" if limits.get("max_turns") is not None else ""
+        note = f"（max_turns{limit} とは数え方が違う。並列のツール呼び出しも数える）"
+    print(f"使用量: {_used_cell(r)}{note}  コスト: {_cost(r.get('cost_usd'))}")
+    max_tokens = limits.get("max_total_tokens")
+    print(
+        f"トークン: {_tokens(r).text()}"
+        + (f"  上限 {max_tokens:,}" if max_tokens is not None else "")
+    )
+    failures = _tool_failures(r)
+    print(f"ツールの失敗: {'記録なし' if failures is None else _failures_text(*failures)}")
 
 
 def _print_commit(it: IterationRecord) -> None:

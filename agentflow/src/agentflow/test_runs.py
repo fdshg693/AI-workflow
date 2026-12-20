@@ -5,6 +5,7 @@ import pytest
 
 from agentflow import runs
 from agentflow.common.interface import AgentResult
+from agentflow.common.registry import CORE_MODULES
 from agentflow.common.run_record import (
     COMMIT_FILE,
     VERIFY_FILE,
@@ -518,3 +519,198 @@ def test_show_verify_failure_without_commands_falls_back_to_tail(tmp_path, capsy
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
     line = next(line for line in out.splitlines() if line.startswith("01 "))
     assert line.endswith("fail (boom)")
+
+
+def add_iteration(recorder, number, core, result, limits=None):
+    recorder.begin_iteration(number)
+    recorder.save_call(
+        prompt="p", system_prompt=None, component="worker", alias="m", core=core, limits=limits
+    )
+    recorder.save_result(result)
+
+
+def make_core_run(tmp_path, *iterations):
+    """(コア, AgentResult, 上限) を 1 反復ずつ記録した実行を作る。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    recorder = RunRecorder(
+        "todo_runner",
+        goal="goal",
+        workdir=tmp_path,
+        state_files=(),
+        log_file=log_file,
+        run_id="20261201T000000Z-todo_runner-aaaa",
+    )
+    recorder.start()
+    for number, (core, result, limits) in enumerate(iterations, 1):
+        add_iteration(recorder, number, core, result, limits)
+    recorder.finish(0, "max_iterations")
+    return recorder.run_id, str(log_file)
+
+
+def test_core_views_cover_all_cores():
+    assert runs.CORE_VIEWS.keys() == CORE_MODULES.keys()
+
+
+USED_CASES = [
+    ("agy", {"num_turns": 1, "extra": {"steps": 24}}, {"max_steps": 80}, "24/80 steps"),
+    ("codex", {"extra": {"items": 21}}, {"max_items": 120}, "21/120 items"),
+    ("cline", {"num_turns": 38}, {"max_iterations": 40}, "38/40 iterations"),
+    ("copilot_cli", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("copilot", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("cursor", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("claude", {"num_turns": 21}, {"max_turns": 15}, "21 turns"),
+    ("agy", {"num_turns": 1, "extra": {"steps": 24}}, None, "24 steps"),  # 上限の無い古い記録
+    ("agy", {"num_turns": 1}, {"max_steps": 80}, "-"),
+    ("codex", {}, {"max_items": 120}, "-"),
+]
+
+
+@pytest.mark.parametrize(("core", "fields", "limits", "expected"), USED_CASES)
+def test_show_used_in_the_unit_of_the_limit(tmp_path, capsys, core, fields, limits, expected):
+    run_id, log_file = make_core_run(
+        tmp_path, (core, AgentResult(status="success", **fields), limits)
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    header = next(line for line in out.splitlines() if line.startswith("# "))
+    row = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert "TURNS" not in header
+    assert row[header.index("USED") : header.index("COST")].strip() == expected
+
+    _, out, _ = run_cli(capsys, "show", run_id, "-i", "1", "--log-file", log_file)
+    line = next(line for line in out.splitlines() if line.startswith("使用量: "))
+    assert line.startswith(f"使用量: {expected}")
+    assert ("max_turns=15 とは数え方が違う" in line) is (core == "claude")
+
+
+AGY_USAGE = {
+    "input_tokens": 100,
+    "cache_read_tokens": 900,
+    "output_tokens": 10,
+    "total_tokens": 110,  # 0.2.30 以前の記録: キャッシュの読み取りを含まない
+}
+CLINE_USAGE = {
+    "input_tokens": 1000,
+    "cache_read_tokens": 900,
+    "output_tokens": 10,
+    "total_tokens": 1010,
+}
+
+
+@pytest.mark.parametrize(
+    ("core", "usage", "expected"),
+    [
+        (
+            "claude",
+            {
+                "input_tokens": 5,
+                "cache_creation_input_tokens": 95,
+                "cache_read_input_tokens": 900,
+                "output_tokens": 10,
+                "total_tokens": 1010,
+            },
+            runs.Tokens(1010, (100, 900, 10)),
+        ),
+        (
+            "codex",
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 900,
+                "output_tokens": 10,
+                "total_tokens": 1010,
+            },
+            runs.Tokens(1010, (100, 900, 10)),
+        ),
+        ("cline", CLINE_USAGE, runs.Tokens(1010, (100, 900, 10))),
+        ("copilot_cli", CLINE_USAGE, runs.Tokens(1010, (100, 900, 10))),
+        ("agy", AGY_USAGE, runs.Tokens(1010, (100, 900, 10))),
+        # 入力にキャッシュを含むかが未確認のコア
+        ("cursor", CLINE_USAGE, runs.Tokens(1010)),
+        ("copilot", CLINE_USAGE, runs.Tokens(1010)),
+        # 引き算が負になる記録・キーの欠けた記録
+        ("cline", {**CLINE_USAGE, "cache_read_tokens": 2000}, runs.Tokens(1010)),
+        ("copilot_cli", {"output_tokens": 10, "total_tokens": 10}, runs.Tokens(10)),
+        ("agy", {}, runs.Tokens(None)),
+    ],
+)
+def test_tokens_split_per_core(core, usage, expected):
+    assert runs._tokens({"core": core, "usage": usage}) == expected
+
+
+def test_show_tokens_of_mixed_cores(tmp_path, capsys):
+    """コアが混ざっても反復ごとの内訳を足す。--json の記録は変えない。"""
+    run_id, log_file = make_core_run(
+        tmp_path,
+        ("agy", AgentResult(status="success", usage=AGY_USAGE), {"max_total_tokens": 200000}),
+        ("cline", AgentResult(status="success", usage=CLINE_USAGE), None),
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert "トークン 2,020（新規の入力 200・キャッシュの読み取り 1,800・出力 20）" in out
+
+    _, out, _ = run_cli(capsys, "show", run_id, "-i", "1", "--log-file", log_file)
+    assert (
+        "トークン: 1,010（新規の入力 100・キャッシュの読み取り 900・出力 10）  上限 200,000" in out
+    )
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file, "--json")
+    data = json.loads(out)
+    assert data["meta"]["totals"]["usage"]["total_tokens"] == 1120
+    assert data["iterations"][0]["result"]["limits"] == {"max_total_tokens": 200000}
+
+
+@pytest.mark.parametrize(
+    ("core", "usage", "expected"),
+    [("cursor", CLINE_USAGE, "トークン 2,020\n"), ("agy", {}, "トークン 1,010\n")],
+)
+def test_show_run_tokens_without_split(tmp_path, capsys, core, usage, expected):
+    """内訳の分からない反復が混じれば合計だけにする。"""
+    run_id, log_file = make_core_run(
+        tmp_path,
+        ("cline", AgentResult(status="success", usage=CLINE_USAGE), None),
+        (core, AgentResult(status="success", usage=usage), None),
+    )
+    capsys.readouterr()
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert expected in out
+
+
+def test_show_tool_failures(tmp_path, capsys):
+    errors = [
+        "read_file: not found: a.py",
+        "replace_in_file: oldString not found",
+        "replace_in_file: 2 matches",
+    ]
+    cases = [
+        ("cline", "success", {"tool_errors": errors}, "3 件（replace_in_file 2・read_file 1）"),
+        ("copilot_cli", "success", {"tool_failures": 4}, "4 件"),
+        ("agy", "success", {"steps": 3}, "0 件"),
+        ("claude", "success", {}, "記録なし"),
+        ("cline", "timeout", {}, "記録なし"),
+    ]
+    run_id, log_file = make_core_run(
+        tmp_path,
+        *(
+            (core, AgentResult(status=status, extra=extra), None)
+            for core, status, extra, _ in cases
+        ),
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    lines = [line for line in out.splitlines() if line.startswith("ツールの失敗")]
+    assert lines == [
+        "ツールの失敗: 反復 01 で 3 件（replace_in_file 2・read_file 1）、反復 02 で 4 件"
+    ]
+    for number, (*_, expected) in enumerate(cases, 1):
+        _, out, _ = run_cli(capsys, "show", run_id, "-i", str(number), "--log-file", log_file)
+        assert f"ツールの失敗: {expected}\n" in out
+
+
+def test_show_without_tool_failures_has_no_line(tmp_path, capsys):
+    run_id, log_file = make_core_run(tmp_path, ("cline", AgentResult(status="success"), None))
+    capsys.readouterr()
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert "ツールの失敗" not in out

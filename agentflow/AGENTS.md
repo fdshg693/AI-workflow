@@ -148,7 +148,7 @@ ID を通知するコアでは、タイムアウト時も判明済みの `sessio
 
 ```sh
 agentflow runs list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
-agentflow runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
+agentflow runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・使用量・コスト・session_id・コミット・検証）・最後の NEXT.md
 agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
 ```
 
@@ -157,6 +157,9 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - `meta.json` の `configured_models` と、反復で実際に使ったエイリアスが違えば、表の前に「注意: components.<c>.model=<設定> だが、反復 NN は <使ったもの> で実行された」と出す（タスクの `model` が設定より優先されるため。`--json` では `model_mismatches`）
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
+- 表の USED は、そのコアの上限が数えている単位での使用量と上限（agy は `24/80 steps`、codex は `21/120 items`、cline は `38/40 iterations`、copilot_cli・copilot・cursor は `21/80 turns`）。`result.json` に `limits` の無い古い記録は値だけ、値が無ければ `-`。claude は `21 turns` と値だけ出す。`num_turns` は並列のツール呼び出しも数えるので、`max_turns` を超えても上限の超過ではない
+- トークンは「新規の入力・キャッシュの読み取り・出力」に分けて、冒頭の「合計」と `--iteration` に出す（`--iteration` では `max_total_tokens` も並べる）。claude の新規の入力はキャッシュの書き込みを含む。cursor・copilot（入力にキャッシュの読み取りを含むかが未確認）と、`usage` のキーが欠けた記録は合計だけで、そういう反復が混じる実行の「合計」も合計だけにする。内訳が分かるコアの合計は内訳の和なので、キャッシュの読み取りを合計に含めていなかった 0.2.30 以前の agy の記録では、`--json` の `total_tokens` より大きい
+- ツールの失敗があれば、表の下に「ツールの失敗: 反復 02 で 7 件（replace_in_file 7）」と出す。`--iteration` では 0 件も出す。copilot_cli は件数だけ。失敗を記録しないコア（claude・codex・cursor・copilot）と `timeout` の回は「記録なし」
 - 表の VERIFY は `pass` / `fail` に要約を括弧で添える。失敗なら `verify.json` の `commands` から、失敗したコマンドと終わり方（`make lint — 終了コード 2`・タイムアウト・起動できません）。成功なら `tail` の最後の空でない行（前後の `=` を除く。pytest なら `185 passed, 1 skipped in 3.2s`）。`commands` の無い古い記録は失敗でも `tail` の最後の行
 - `stop_reason` が `all_done` で、最後に検証した反復の検証が失敗していれば、表の下に「警告: 最後の検証（反復 NN）が失敗したまま全タスクが完了しました」と出す
 - `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
@@ -173,7 +176,8 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `sdk_module` を書かずに `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
    - 手元の CLI を子プロセスで起動するコア（例: copilot_cli、agy）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
-4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方を決める
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方（`TRANSCRIPT_CORES`）を決める
+5. `runs.py` の `CORE_VIEWS` に、使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキーを足す（漏れは `test_runs.py` が検出する）
 
 ## コア一覧
 

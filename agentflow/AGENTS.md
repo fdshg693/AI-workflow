@@ -9,7 +9,7 @@
 - 推奨構成は [`config.example.toml`](config.example.toml) が正（既定は Claude の `sonnet`、`todo_detail_runner` の候補は `haiku` / `sonnet` / `opus`）。コピーすればそのまま推奨構成で動く
 - サンプルのモデル ID（コメントの他コアの例を含む）は、アンブレラの [`registry/models.yaml`](../../registry/models.yaml)（モデル選定の SSOT。選定基準は `maintenance/docs/model-selection.md`）に従う。ID を変えたらアンブレラで `just models-check` を通す。未確認の ID はサンプルのコメントに「未確認」と書く
 - claude コアの `id` は `registry/models.yaml` の完全な ID（`claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`）。`fable` は models.yaml に無いのでエイリアスのまま。解決後の実 ID は `result.json` の `model` で確かめる
-- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新、claude コアの完全な ID 化）を取り込むなら手で写す
+- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新、claude コアの完全な ID 化、copilot_cli・cline・agy・codex の上限の引き上げ）を取り込むなら手で写す。agy は合計にキャッシュの読み取りを含めるようになったので、以前の例の上限（20 万トークン）のままだと正常な反復が止まりうる
 - 下の各コアの節にある日付付きの実 API 確認記録は当時の ID のまま残す（書き換えると事実と食い違う）
 
 ## 構成と依存の向き
@@ -284,7 +284,7 @@ agentflow todo_detail_runner "タスクを1件だけ作る: todo.json を読ん�
 
 - 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
 
-実 API の確認では `minimax` を ClinePass のエイリアス（ID は `config.example.toml` の例と同じ `cline-pass/minimax-m3.1-flash`。2026-12-16 に `cline-pass/minimax-m3` は `model not found` だった）にし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
+実 API の確認では `minimax` を ClinePass のエイリアス（ID は `cline-pass/minimax-m3.1-flash`。2026-12-16 に `cline-pass/minimax-m3` は `model not found` だった）にし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
 
 ```sh
 agentflow minimal_agent --model minimax
@@ -293,6 +293,8 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 ```
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
+
+2026-12-20 に、別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行した（`@cline/agents` 0.2.0）。`cline-pass/glm-5.3`（2 実行）と `cline-pass/minimax-m3.1-flash` は最後の検証が pass し、手直しは無かった。1 反復の最大は 38 回・850,592 トークン（minimax。`replace_in_file` の失敗が多かった）。比較は [dogfood/model-comparison.md](dogfood/model-comparison.md)。
 
 ### cores/agy
 
@@ -314,6 +316,8 @@ uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1�
 ```
 
 読み取り専用の確認では `write_file(*)` が事前拒否されてファイルは生成されず、保護ファイル（`todo.json`）では `read_file`・`write_file`・`edit_file` のいずれも事前拒否されて `violations` は空だった。極小の `max_steps` / `max_total_tokens` で `limit_exceeded`、短い `timeout_seconds` で `timeout` となり子プロセス `agy.exe` が残留しないこと、`options.agy.effort = "low"`（ベーススラッグ `gemini-4-hydrogen`）および `runs.py` / `agent-logs show antigravity:<session_id>` も確認済み。
+
+2026-12-20 に、Linux でも `gemini-4-hydrogen`（`options.agy.effort` は `low` と `medium`）で別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行し、どちらも最後の検証が pass して手直しは無かった。1 反復の最大は 24 ステップ・213,168 トークン（キャッシュの読み取りを含む）。比較は [dogfood/model-comparison.md](dogfood/model-comparison.md)。
 
 ## セットアップ
 

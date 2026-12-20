@@ -34,6 +34,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）と、todo 系ワークフロー共通の main の本体 `run_todo_loop()`
 - [`cli.py`](src/agentflow/cli.py) — 単一コマンド `agentflow`（`[project.scripts]`）。`agentflow <workflow> [args...]` は第 1 引数で登録表を引き、残りの引数をワークフローの `main(argv)` にそのまま渡す。ほかに `agentflow list`（登録済みワークフローと説明）・`agentflow runs list|show`・`agentflow help [<workflow>]`・`agentflow --version`（`pyproject.toml` の版数）
 - [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`agentflow runs list` / `show`）。[実行記録](#実行記録)
+- [`core_views.py`](src/agentflow/core_views.py) — 実行記録の、コアごとに違う読み方（セッションの全文の開き方・使用量・トークンの内訳・ツールの失敗）。表示は `runs.py`。SDK の無い環境でも読めるよう、`cores/` は import しない
 - [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
 - [`cores/<name>/`](src/agentflow/cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
 - [`workflows/<workflow>/`](src/agentflow/workflows/AGENTS.md) — ワークフロー本体。コード一式は `src/agentflow/` の `agentflow` パッケージ（src レイアウト）。外からは `agentflow.common` / `agentflow.cores` / `agentflow.workflows.<workflow>` で import し、ワークフロー内の兄弟モジュールは相対 import にする。起動は `agentflow <workflow>`（登録表は [`workflows/registry.py`](src/agentflow/workflows/registry.py)）。CLI を入れずに `python -m agentflow.workflows.<workflow>.<workflow>` でも起動できる。非 editable インストールでは `todo.json.example` などのデータファイルと cline bridge の `node_modules` が同梱されない（editable インストールだけを対象にする）
@@ -176,8 +177,8 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `sdk_module` を書かずに `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
    - 手元の CLI を子プロセスで起動するコア（例: copilot_cli、agy）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
-4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方（`TRANSCRIPT_CORES`）を決める
-5. `runs.py` の `CORE_VIEWS` に、使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキーを足す（漏れは `test_runs.py` が検出する）
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `core_views.py` の開き方（`TRANSCRIPT_CORES`）を決める
+5. `core_views.py` の `CORE_VIEWS` に、使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキーを足す（漏れは `test_runs.py` が検出する）
 
 ## コア一覧
 

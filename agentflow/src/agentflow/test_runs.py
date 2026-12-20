@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from agentflow import runs
+from agentflow import core_views, runs
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import CORE_MODULES
 from agentflow.common.run_record import (
@@ -376,8 +376,6 @@ def test_find_commits_by_trailer(tmp_path):
 
 
 def test_copilot_cli_transcript_paths(tmp_path):
-    from agentflow.runs import _transcript
-
     logs = tmp_path / "logs"
 
     result = {
@@ -385,24 +383,22 @@ def test_copilot_cli_transcript_paths(tmp_path):
         "session_id": "session-1",
         "extra": {"copilot_home": str(tmp_path)},
     }
-    transcript = _transcript(result, logs)
+    transcript = core_views.transcript(result, logs)
     assert transcript["path"] == str(tmp_path / "session-state/session-1/events.jsonl")
     assert transcript["command"] is None
     result.pop("extra")
-    assert _transcript(result, logs)["path"] == str(
+    assert core_views.transcript(result, logs)["path"] == str(
         logs / "copilot_cli_home/session-state/session-1/events.jsonl"
     )
 
 
 def test_cline_transcript_paths(tmp_path):
-    from agentflow.runs import _transcript
-
     logs = tmp_path / "logs"
 
     result = {"core": "cline", "session_id": "session-1", "extra": {"cline_home": str(tmp_path)}}
-    assert _transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
+    assert core_views.transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
     result.pop("extra")
-    assert _transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
+    assert core_views.transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
 
 
 def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
@@ -431,20 +427,20 @@ def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
 
     home = tmp_path / "home with spaces"
     result = {"core": "codex", "session_id": "thread-1", "extra": {"codex_home": str(home)}}
-    command = runs._transcript(result, logs)["command"]
+    command = core_views.transcript(result, logs)["command"]
     assert shlex.split(command) == [
         f"AGENT_LOGS_CODEX_DIR={home}",
         "uv",
         "run",
         "--project",
-        str(runs.UMBRELLA_ROOT),
+        str(core_views.UMBRELLA_ROOT),
         "agent-logs",
         "show",
         "codex:thread-1",
     ]
     result.pop("extra")
     assert (
-        shlex.split(runs._transcript(result, logs)["command"])[0]
+        shlex.split(core_views.transcript(result, logs)["command"])[0]
         == f"AGENT_LOGS_CODEX_DIR={logs / 'codex_home'}"
     )
 
@@ -548,7 +544,7 @@ def make_core_run(tmp_path, *iterations):
 
 
 def test_core_views_cover_all_cores():
-    assert runs.CORE_VIEWS.keys() == CORE_MODULES.keys()
+    assert core_views.CORE_VIEWS.keys() == CORE_MODULES.keys()
 
 
 USED_CASES = [
@@ -610,7 +606,7 @@ CLINE_USAGE = {
                 "output_tokens": 10,
                 "total_tokens": 1010,
             },
-            runs.Tokens(1010, (100, 900, 10)),
+            core_views.Tokens(1010, (100, 900, 10)),
         ),
         (
             "codex",
@@ -620,22 +616,22 @@ CLINE_USAGE = {
                 "output_tokens": 10,
                 "total_tokens": 1010,
             },
-            runs.Tokens(1010, (100, 900, 10)),
+            core_views.Tokens(1010, (100, 900, 10)),
         ),
-        ("cline", CLINE_USAGE, runs.Tokens(1010, (100, 900, 10))),
-        ("copilot_cli", CLINE_USAGE, runs.Tokens(1010, (100, 900, 10))),
-        ("agy", AGY_USAGE, runs.Tokens(1010, (100, 900, 10))),
+        ("cline", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
+        ("copilot_cli", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
+        ("agy", AGY_USAGE, core_views.Tokens(1010, (100, 900, 10))),
         # 入力にキャッシュを含むかが未確認のコア
-        ("cursor", CLINE_USAGE, runs.Tokens(1010)),
-        ("copilot", CLINE_USAGE, runs.Tokens(1010)),
+        ("cursor", CLINE_USAGE, core_views.Tokens(1010)),
+        ("copilot", CLINE_USAGE, core_views.Tokens(1010)),
         # 引き算が負になる記録・キーの欠けた記録
-        ("cline", {**CLINE_USAGE, "cache_read_tokens": 2000}, runs.Tokens(1010)),
-        ("copilot_cli", {"output_tokens": 10, "total_tokens": 10}, runs.Tokens(10)),
-        ("agy", {}, runs.Tokens(None)),
+        ("cline", {**CLINE_USAGE, "cache_read_tokens": 2000}, core_views.Tokens(1010)),
+        ("copilot_cli", {"output_tokens": 10, "total_tokens": 10}, core_views.Tokens(10)),
+        ("agy", {}, core_views.Tokens(None)),
     ],
 )
 def test_tokens_split_per_core(core, usage, expected):
-    assert runs._tokens({"core": core, "usage": usage}) == expected
+    assert core_views.tokens({"core": core, "usage": usage}) == expected
 
 
 def test_show_tokens_of_mixed_cores(tmp_path, capsys):

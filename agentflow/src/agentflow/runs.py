@@ -17,17 +17,15 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import shlex
 import sys
-from collections import Counter
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from agentflow import core_views
 from agentflow.common.cli import PROG
 from agentflow.common.handoff import NEXT_FILE
-from agentflow.common.paths import AGENTFLOW_ROOT, log_file_in, resolve_log_dir
+from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.run_record import (
     PROMPT_FILE,
     SNAPSHOTS,
@@ -44,22 +42,14 @@ from agentflow.common.run_record import (
     resolve_run_dir,
 )
 from agentflow.common.todo import load_todo_state, newly_done_titles
+from agentflow.core_views import cut
 
-UMBRELLA_ROOT = AGENTFLOW_ROOT.parents[
-    1
-]  # agent-logs CLI のある uv プロジェクト（editable インストール前提）
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
-FAILED_TOOL_WIDTH = 40
 FINAL_NEXT_LINES = 20
 
 
 # --- 表示の小道具 ---
-def _cut(text: Any, width: int) -> str:
-    s = "" if text is None else " ".join(str(text).split())
-    return s if len(s) <= width else s[: width - 1] + "…"
-
-
 def _cost(value: float | None) -> str:
     return "-" if value is None else f"${value:.4f}"
 
@@ -120,11 +110,11 @@ def _verify_cell(it: IterationRecord) -> str:
     cell = "pass" if ok is True else "fail" if ok is False else "?"
     failed = _failed_command(it.verify) if ok is False else None
     if failed is not None:
-        command = _cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
+        command = cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
         return f"{cell} ({command} — {_command_status(failed)})"
     lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
     summary = lines[-1].strip().strip("=").strip() if lines else ""
-    return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+    return f"{cell} ({cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
 
 
 def _model_mismatches(
@@ -190,207 +180,6 @@ def _outcome_cell(it: IterationRecord) -> str:
     return "none"
 
 
-def _transcript(result: dict[str, Any] | None, log_dir: Path) -> dict[str, Any] | None:
-    """session_id ごとの全文の開き方。session_id が無ければ None。
-
-    log_dir はコアの専用 home が result に記録されていないときの既定の置き場（実行記録のログディレクトリ）。
-    """
-    if not result or not result.get("session_id"):
-        return None
-    session_id, core = result["session_id"], result.get("core")
-    opener = TRANSCRIPT_CORES.get(core or "")
-    how = opener(result, log_dir) if opener else {}
-    return {
-        "session_id": session_id,
-        "core": core,
-        "command": how.get("command"),
-        "path": how.get("path"),
-    }
-
-
-def _claude_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    del log_dir
-    return {
-        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show claude:{result['session_id']}"
-    }
-
-
-def _copilot_cli_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("copilot_home") or log_dir / "copilot_cli_home"
-    return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
-
-
-def _agy_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    return {
-        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show antigravity:{result['session_id']}"
-    }
-
-
-def _codex_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("codex_home") or log_dir / "codex_home"
-    return {
-        "command": f"AGENT_LOGS_CODEX_DIR={shlex.quote(str(home))} uv run --project {shlex.quote(str(UMBRELLA_ROOT))} agent-logs show {shlex.quote('codex:' + result['session_id'])}"
-    }
-
-
-def _cline_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("cline_home") or log_dir / "cline_home"
-    return {"path": str(Path(home) / f"{result['session_id']}.jsonl")}
-
-
-TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
-    "claude": _claude_transcript,
-    "codex": _codex_transcript,
-    "cline": _cline_transcript,
-    "copilot_cli": _copilot_cli_transcript,
-    "agy": _agy_transcript,
-}
-
-
-# --- コアごとの使用量・トークンの内訳・ツールの失敗 ---
-@dataclass(frozen=True)
-class TokenSplit:
-    """usage を「新規の入力・キャッシュの読み取り・出力」に分けるためのキー。"""
-
-    cache_read: str
-    input_includes_cache: bool  # input_tokens がキャッシュの読み取りを含むか（含むなら引く）
-    cache_write: str | None = None  # input_tokens と別に数える新規の入力
-
-
-@dataclass(frozen=True)
-class CoreView:
-    """コアの記録（result.json）の読み方。SDK の無い環境でも読めるよう、Core ではなくここに置く。"""
-
-    unit: str  # 上限が数えている単位
-    limit: str | None  # limits のうち、その単位の上限のキー。None は値と並べない
-    used: str | None = None  # 値のある extra のキー。None は num_turns
-    tokens: TokenSplit | None = None  # None は内訳を出さない
-    failures: str | None = None  # ツールの失敗のある extra のキー。None は記録しないコア
-
-
-CORE_VIEWS: dict[str, CoreView] = {
-    # num_turns は並列のツール呼び出しも数え、max_turns を超えうるので並べない
-    "claude": CoreView(
-        "turns",
-        None,
-        tokens=TokenSplit("cache_read_input_tokens", False, "cache_creation_input_tokens"),
-    ),
-    "codex": CoreView(
-        "items", "max_items", used="items", tokens=TokenSplit("cached_input_tokens", True)
-    ),
-    # cursor・copilot は、入力にキャッシュの読み取りを含むかが未確認
-    "cursor": CoreView("turns", "max_turns"),
-    "copilot": CoreView("turns", "max_turns"),
-    "copilot_cli": CoreView(
-        "turns",
-        "max_turns",
-        tokens=TokenSplit("cache_read_tokens", True),
-        failures="tool_failures",
-    ),
-    "cline": CoreView(
-        "iterations",
-        "max_iterations",
-        tokens=TokenSplit("cache_read_tokens", True),
-        failures="tool_errors",
-    ),
-    "agy": CoreView(
-        "steps",
-        "max_steps",
-        used="steps",
-        tokens=TokenSplit("cache_read_tokens", False),
-        failures="tool_errors",
-    ),
-}
-DEFAULT_VIEW = CoreView("turns", None)
-
-
-def _view(result: dict[str, Any]) -> CoreView:
-    return CORE_VIEWS.get(result.get("core") or "", DEFAULT_VIEW)
-
-
-def _used_cell(result: dict[str, Any]) -> str:
-    """上限が数えている単位での使用量（`24/80 steps`）。上限の記録が無ければ値だけ、値が無ければ `-`。"""
-    view = _view(result)
-    value = (result.get("extra") or {}).get(view.used) if view.used else result.get("num_turns")
-    if value is None:
-        return "-"
-    limit = (result.get("limits") or {}).get(view.limit) if view.limit else None
-    return f"{value} {view.unit}" if limit is None else f"{value}/{limit} {view.unit}"
-
-
-@dataclass(frozen=True)
-class Tokens:
-    """トークンの合計と内訳。split（新規の入力・キャッシュの読み取り・出力）は分からなければ None。"""
-
-    total: int | None
-    split: tuple[int, int, int] | None = None
-
-    def text(self) -> str:
-        if self.total is None:
-            return "-"
-        if self.split is None:
-            return f"{self.total:,}"
-        new, cached, output = self.split
-        return f"{self.total:,}（新規の入力 {new:,}・キャッシュの読み取り {cached:,}・出力 {output:,}）"
-
-
-def _tokens(result: dict[str, Any]) -> Tokens:
-    """1 反復のトークン。内訳が分かるコアの合計は内訳の和（0.2.30 以前の agy の記録もほかのコアと比べられる）。"""
-    usage = result.get("usage") or {}
-    total = usage.get("total_tokens")
-    keys = _view(result).tokens
-    if keys is None:
-        return Tokens(total)
-    needed = ["input_tokens", keys.cache_read, "output_tokens"]
-    if keys.cache_write is not None:
-        needed.append(keys.cache_write)
-    if any(usage.get(k) is None for k in needed):
-        return Tokens(total)  # 欠けたキーを 0 とみなすと、内訳が実際と違って見える
-    new, cached, output = (usage[k] for k in needed[:3])
-    if keys.input_includes_cache:
-        new -= cached
-    if keys.cache_write is not None:
-        new += usage[keys.cache_write]
-    if new < 0:
-        return Tokens(total)
-    return Tokens(new + cached + output, (new, cached, output))
-
-
-def _run_tokens(iterations: list[IterationRecord]) -> Tokens:
-    """実行全体のトークン。内訳の分からない反復が混じれば合計だけにする。
-
-    meta.json の totals.usage は、コアが混在するとキーの意味が混ざるので使わない。
-    """
-    parts = [_tokens(it.result) for it in iterations if it.result is not None]
-    totals = [p.total for p in parts if p.total is not None]
-    if not totals:
-        return Tokens(None)
-    splits = [p.split for p in parts if p.split is not None]
-    if len(splits) < len(parts):
-        return Tokens(sum(totals))
-    new, cached, output = (sum(column) for column in zip(*splits, strict=True))
-    return Tokens(sum(totals), (new, cached, output))
-
-
-def _tool_failures(result: dict[str, Any]) -> tuple[int, str] | None:
-    """ツールの失敗の（件数, ツールごとの内訳）。失敗を記録しないコアと timeout の回は None。"""
-    key = _view(result).failures
-    # timeout の結果は共通層が作り、コアが数えた失敗は入らない
-    if key is None or result.get("status") == "timeout":
-        return None
-    recorded = (result.get("extra") or {}).get(key)
-    if not recorded:
-        return 0, ""  # 0 件のときコアはキーを書かない
-    if isinstance(recorded, int):
-        return recorded, ""  # copilot_cli は件数だけ
-    names = Counter(_cut(str(entry).partition(": ")[0], FAILED_TOOL_WIDTH) for entry in recorded)
-    return len(recorded), "・".join(f"{name} {n}" for name, n in names.most_common())
-
-
-def _failures_text(count: int, names: str) -> str:
-    return f"{count} 件（{names}）" if names else f"{count} 件"
-
-
 def _summary(run_dir: Path) -> dict[str, Any]:
     meta = read_meta(run_dir)
     return {
@@ -427,7 +216,7 @@ def cmd_list(args: argparse.Namespace) -> None:
             str(s["iterations"]),
             s["stop_reason"] or ("実行中/中断" if s["finished_at"] is None else "?"),
             _cost(s["cost_usd"]),
-            _cut(s["goal"], GOAL_WIDTH),
+            cut(s["goal"], GOAL_WIDTH),
         ]
         for s in summaries
     ]
@@ -444,7 +233,7 @@ def _print_run_header(
     print(f"実行 ID: {run_id}")
     print(f"記録: {run_dir}")
     print(f"ワークフロー: {meta.get('workflow')}  workdir: {meta.get('workdir')}")
-    print(f"目標: {_cut(meta.get('goal'), 200)}")
+    print(f"目標: {cut(meta.get('goal'), 200)}")
     print(f"開始: {meta.get('started_at')}  終了: {meta.get('finished_at') or '（未記録）'}")
     if meta.get("resumed_from"):
         print(
@@ -452,11 +241,11 @@ def _print_run_header(
         )
     print(
         f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
-        + (f"  error: {_cut(meta.get('error'), 120)}" if meta.get("error") else "")
+        + (f"  error: {cut(meta.get('error'), 120)}" if meta.get("error") else "")
     )
     print(
         f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
-        f"  トークン {_run_tokens(iterations).text()}"
+        f"  トークン {core_views.run_tokens(iterations).text()}"
     )
     if git:
         print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
@@ -480,10 +269,10 @@ def _iteration_row(it: IterationRecord, titles: list[str] | None) -> list[str]:
     return [
         f"{it.number:02d}",
         r.get("component") or "-",
-        _cut(r.get("model") or r.get("alias"), 28) or "-",
+        cut(r.get("model") or r.get("alias"), 28) or "-",
         _outcome_cell(it),
         _done_cell(titles),
-        _used_cell(r),
+        core_views.used_cell(r),
         _cost(r.get("cost_usd")),
         str(r.get("session_id") or "-")[:8],
         _commit_cell(it),
@@ -522,9 +311,11 @@ def _print_iteration_warnings(
 ) -> None:
     """反復の表の下に出す行（ツールの失敗・まとめて done・最後の検証失敗）。"""
     failed = [
-        f"反復 {it.number:02d} で {_failures_text(*failures)}"
+        f"反復 {it.number:02d} で {core_views.failures_text(*failures)}"
         for it in iterations
-        if it.result is not None and (failures := _tool_failures(it.result)) and failures[0]
+        if it.result is not None
+        and (failures := core_views.tool_failures(it.result))
+        and failures[0]
     ]
     if failed:
         print(f"ツールの失敗: {'、'.join(failed)}")
@@ -558,7 +349,7 @@ def _print_commits(commits: list[dict[str, Any]]) -> None:
         print("\nコミット:")
         for c in commits:
             label = "取り込み" if c["kind"] == "merged" else "反復"
-            print(f"  {c['hash'][:10]} [{label}] {_cut(c['subject'], 80)}")
+            print(f"  {c['hash'][:10]} [{label}] {cut(c['subject'], 80)}")
 
 
 def _print_transcripts(transcripts: list[dict[str, Any]]) -> None:
@@ -590,7 +381,9 @@ def cmd_show(args: argparse.Namespace) -> None:
     iterations = read_iterations(run_dir)
     git = meta.get("git") or {}
     commits = find_commits(run_id, git.get("common_dir"))
-    transcripts = [t for it in iterations if (t := _transcript(it.result, args.log_file.parent))]
+    transcripts = [
+        t for it in iterations if (t := core_views.transcript(it.result, args.log_file.parent))
+    ]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
     mismatches = _model_mismatches(meta, iterations)
@@ -682,14 +475,16 @@ def _print_usage(r: dict[str, Any]) -> None:
     if r.get("core") == "claude":
         limit = f"={limits['max_turns']}" if limits.get("max_turns") is not None else ""
         note = f"（max_turns{limit} とは数え方が違う。並列のツール呼び出しも数える）"
-    print(f"使用量: {_used_cell(r)}{note}  コスト: {_cost(r.get('cost_usd'))}")
+    print(f"使用量: {core_views.used_cell(r)}{note}  コスト: {_cost(r.get('cost_usd'))}")
     max_tokens = limits.get("max_total_tokens")
     print(
-        f"トークン: {_tokens(r).text()}"
+        f"トークン: {core_views.tokens(r).text()}"
         + (f"  上限 {max_tokens:,}" if max_tokens is not None else "")
     )
-    failures = _tool_failures(r)
-    print(f"ツールの失敗: {'記録なし' if failures is None else _failures_text(*failures)}")
+    failures = core_views.tool_failures(r)
+    print(
+        f"ツールの失敗: {'記録なし' if failures is None else core_views.failures_text(*failures)}"
+    )
 
 
 def _print_commit(it: IterationRecord) -> None:
@@ -745,7 +540,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     events = read_events(run_dir, it.number) if args.events or args.json else None
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
-    transcript = _transcript(it.result, args.log_file.parent)
+    transcript = core_views.transcript(it.result, args.log_file.parent)
 
     if args.json:
         data = {

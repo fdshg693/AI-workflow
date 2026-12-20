@@ -104,7 +104,7 @@ def test_example_loads():
         ("copilot", "copilot-byok", "copilot-openai", 200000),
         ("copilot_cli", "copilot-haiku", None, 1000000),
         ("cline", "cline-glm", "cline-pass", 1000000),
-        ("agy", "agy-hydrogen", None, 500000),
+        ("agy", "agy-helium", None, 500000),
     ],
 )
 def test_additional_core_example_resolves_in_all_workflows(

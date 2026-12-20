@@ -303,21 +303,23 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 - 権限・保護は一時 `--settings` JSON の `permissions.deny`（常に `Deny > Ask > Allow`）で事前に拒否する（`can_disable_shell = true`、`protection = "pre-deny"`）。常時 `command(*)`・`mcp(*)`・`read_url(*)`・`execute_url(*)` を拒否し、`read-only` では `agentMode = ""` と `write_file(*)` 拒否、`workspace-write` では `agentMode = "accept-edits"`・`toolPermission = "request-review"`・`allowNonWorkspaceAccess = false`・`enableTerminalSandbox = false`・`artifactReviewPolicy = "always-proceed"`・`disableSlashCommands = true` を設定する。`protected_paths` は `workdir` 配下なら相対 POSIX パス、外なら絶対 POSIX パスに変換し、`read_file(<path>)` と `write_file(<path>)` の両方を `deny` に入れる（`write_file(<path>)` ルールは `write_file` だけでなく `edit_file` も事前拒否することを実 CLI で確認済み）。さらに共通層の事後検査が重なる
 - 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）。受信フック `agent_mailbox` だけは、子プロセスに `AGENT_MAILBOX_DISABLE=1` を渡して止める（フック側で無人実行を見分けられないため）
 - `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` の累計と `result.usage` の両方で判定）が必須。上限に達したら子プロセスを終了して `limit_exceeded` を返す。合計は入力＋キャッシュの読み取り＋出力で、コアが計算する（思考は出力に含まれるので足さない）。CLI の `total_tokens` はキャッシュの読み取りを含まないので使わない。0.2.30 以前の記録の合計は CLI の値のままで、キャッシュの読み取りを含まない。`cost_usd` は取得できないため常に null
-- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-4-hydrogen-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-helium-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
 - 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
 - ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `runs.py show` が出す `agent-logs show antigravity:<session_id>` で参照できる
 
-実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。以下はアンブレラのルートから実行する。
+実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。今の見本のエイリアスは `agy-helium`（`gemini-helium`）で、同じ確認は次のコマンドで行う（アンブレラのルートから実行する）。
 
 ```sh
-uv run agentflow minimal_agent --model agy-hydrogen
-uv run agentflow todo_runner "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-hydrogen
-uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-hydrogen" --workdir <dir> --model haiku
+uv run agentflow minimal_agent --model agy-helium
+uv run agentflow todo_runner "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-helium
+uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-helium" --workdir <dir> --model haiku
 ```
 
 読み取り専用の確認では `write_file(*)` が事前拒否されてファイルは生成されず、保護ファイル（`todo.json`）では `read_file`・`write_file`・`edit_file` のいずれも事前拒否されて `violations` は空だった。極小の `max_steps` / `max_total_tokens` で `limit_exceeded`、短い `timeout_seconds` で `timeout` となり子プロセス `agy.exe` が残留しないこと、`options.agy.effort = "low"`（ベーススラッグ `gemini-4-hydrogen`）および `runs.py` / `agent-logs show antigravity:<session_id>` も確認済み。
 
 2026-12-20 に、Linux でも `gemini-4-hydrogen`（`options.agy.effort` は `low` と `medium`）で別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行し、どちらも最後の検証が pass して手直しは無かった。1 反復の最大は 24 ステップ・213,168 トークン（キャッシュの読み取りを含む）。比較は [dogfood/model-comparison.md](dogfood/model-comparison.md)。
+
+同じ日に `gemini-helium` も確認した（Linux / `agy` 1.6.1）。effort を付けない ID と `options.agy.effort = "low"` の `minimal_agent` が成功し、記録の `model` は `gemini-helium` だった。`todo_runner`（`low` と `medium`）で Python の不具合の修正と関数の整理をさせると、どちらも最後の検証に通り、`low` だけが複雑度の条件を外した。1 反復の最大は 11 ステップ・148,426 トークン。helium の effort の既定は `high` なので、`medium` を明示して使う。
 
 ## セットアップ
 

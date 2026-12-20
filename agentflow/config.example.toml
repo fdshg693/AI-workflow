@@ -100,12 +100,13 @@ note = "opus でも難しい作業だけに明示して使う。opus の約 2 �
 # Antigravity CLI（agy）を使う例。事前に agy CLI のインストール（https://antigravity.google/docs/install）と
 # `agy auth login`（または GEMINI_API_KEY 等の環境変数）が必要。
 # agy のエイリアスは provider を持てない。options.agy.effort を使う場合は effort 無しのベーススラッグを指定する。
-# 機械的な書き換えなら options.agy.effort は "low" から試す（実測は dogfood/model-comparison.md）。
-# gemini-4-hydrogen は実 CLI で確認済み（2026-12-04 に Windows、2026-12-20 に Linux）。軽い作業は gemini-3.8-flash、
-# 難しい作業は gemini-4-neon（どちらも未確認）。
-# [models.agy-hydrogen]
+# options.agy.effort は "medium" を明示する（gemini-helium の既定は "high" で、書かないと使用量が増える）。
+# "low" は勧めない。機械的なファイル分割で足りた実測は前の世代のモデルのもので、gemini-helium の "low" は
+# 関数の整理で複雑度の条件を外した（dogfood/model-comparison.md）。
+# gemini-helium は実 CLI で確認済み（2026-12-20、Linux、agy 1.6.1）。難しい作業は gemini-4-neon（一覧にあることだけ確認済み）。
+# [models.agy-helium]
 # core = "agy"
-# id = "gemini-4-hydrogen"
+# id = "gemini-helium"
 # note = "通常の作業（Antigravity CLI）"
 # role = "daily"
 
@@ -188,7 +189,7 @@ note = "opus でも難しい作業だけに明示して使う。opus の約 2 �
 #       codex : effort（none / minimal / low / medium / high / xhigh / max / ultra）
 #       cursor: variant（SDK へ渡す名前と文字列値の表。利用できる値はモデルによる）
 #       agy   : effort（low / medium / high / xhigh / max。ベーススラッグ専用。
-#               gemini-4-hydrogen-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
+#               gemini-helium-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
 # モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default
 # limits.claude.max_budget_usd = 5.0 は 1 回の呼び出しの安全上限。sonnet で 1 回 $0.1 前後の見込み（haiku 4.5 時代の実測
 # $0.02〜0.05 を単価比で換算した値。要再測定）に対し、暴走したときだけ止まる値にしている。
@@ -204,7 +205,7 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 6, max_total_tokens = 200000 } # ツールを呼ぶたびに 1 ターン増える
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
 # limits.agy = { max_steps = 3, max_total_tokens = 200000 }
-# options.agy = { effort = "low" }
+# options.agy = { effort = "medium" }
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
 # worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。
@@ -220,6 +221,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
 # limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
 # limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 
 # タスクごとに detail と model を持つ反復ランナー。todo.json はアプリだけが書く。
 #   plan    : todo.json が無いときの初回のタスク分割
@@ -243,6 +245,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
 # limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
 # limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 [workflows.todo_detail_runner.components.execute]
 # Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする（allowed_models にも "terra" を足す）
 # model = "terra"
@@ -254,6 +257,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
 # limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
 # limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 [workflows.todo_detail_runner.components.split]
 # model = "opus"
 limits.timeout_seconds = 1800
@@ -263,6 +267,7 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
 # limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
 # limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 
 # ---------------------------------------------------------------------------
 # [git]（省略可）: --commit の設定。

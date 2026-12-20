@@ -1,6 +1,6 @@
 [project]
 name = "agentflow"
-version = "0.2.30"
+version = "0.2.31"
 description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI (agy) のコアを差し替えて使う）"
 requires-python = ">=3.11" # Copilot SDK の下限
 dependencies = [

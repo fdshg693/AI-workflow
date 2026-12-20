@@ -171,7 +171,7 @@ note = "opus でも難しい作業だけに明示して使う。opus の約 2 �
 #       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
 #                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
 #                費用だけでは止まらない。トークンの上限は usage 通知ごとの判定なので少し超えうる
-#       agy    : max_steps（完了した応答・ツールステップ数）/ max_total_tokens（トークン累計）が必須。
+#       agy    : max_steps（完了した応答・ツールステップ数）/ max_total_tokens（入力＋キャッシュの読み取り＋出力トークンの累計）が必須。
 #                ステップ数・トークン数は step_update / result 通知ごとの判定なので少し超えうる
 #     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
 #   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）

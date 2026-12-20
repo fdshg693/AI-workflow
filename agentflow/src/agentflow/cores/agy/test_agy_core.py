@@ -15,7 +15,14 @@ from agentflow.common.interface import AgentRequest
 from agentflow.common.validate import Checker
 from agentflow.cores.agy import CORE
 from agentflow.cores.agy import core as core_module
-from agentflow.cores.agy.core import AgyConfig, AgyLimits, AgyOptions, build_argv, build_settings
+from agentflow.cores.agy.core import (
+    AgyConfig,
+    AgyLimits,
+    AgyOptions,
+    build_argv,
+    build_settings,
+    normalize_usage,
+)
 
 checker = Checker(Path("config.toml"))
 
@@ -90,6 +97,11 @@ FAKE_AGY = textwrap.dedent(
 
     elif scenario == "many_tokens_step":
         send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "big", "usage": {"input_tokens": 900, "output_tokens": 200, "total_tokens": 1100}}})
+        time.sleep(5)
+
+    elif scenario == "many_cached_tokens_step":
+        send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "a", "usage": {"input_tokens": 400, "output_tokens": 50, "thinking_tokens": 40, "cache_read_tokens": 0, "total_tokens": 450}}})
+        send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "b", "usage": {"input_tokens": 100, "output_tokens": 50, "thinking_tokens": 40, "cache_read_tokens": 400, "total_tokens": 150}}})
         time.sleep(5)
 
     elif scenario == "many_tokens_result":
@@ -227,6 +239,27 @@ def test_build_argv_includes_effort_only_when_set(tmp_path):
     assert argv_effort[idx + 1] == "low"
 
 
+# --- usage ---
+
+
+def test_normalize_usage_total_includes_cache_read_but_not_thinking():
+    raw = {
+        "input_tokens": 2412,
+        "output_tokens": 20,
+        "thinking_tokens": 16,
+        "cache_read_tokens": 10724,
+    }
+    expected = {**raw, "total_tokens": 13156}
+    assert normalize_usage(raw) == expected
+    # CLI の合計（入力＋出力）があっても結果は同じ
+    assert normalize_usage({**raw, "total_tokens": 2432}) == expected
+
+
+def test_normalize_usage_keeps_cli_total_without_input_and_output():
+    assert normalize_usage({"total_tokens": 12}) == {"total_tokens": 12}
+    assert normalize_usage({}) == {}
+
+
 # --- run() ---
 
 
@@ -249,7 +282,7 @@ def test_success_events_settings_cleanup_and_long_line(tmp_path, fake_agy):
         "output_tokens": 50,
         "thinking_tokens": 0,
         "cache_read_tokens": 10,
-        "total_tokens": 350,
+        "total_tokens": 360,
     }
     assert result.extra["steps"] == 3
     assert result.extra["tool_errors"] == [
@@ -300,6 +333,17 @@ def test_limit_exceeded_max_total_tokens_from_step(tmp_path, fake_agy):
     assert result.status == "limit_exceeded"
     assert result.terminal_reason == "max_total_tokens"
     assert result.usage["total_tokens"] == 1100
+
+
+def test_limit_exceeded_max_total_tokens_counts_cache_read_in_steps(tmp_path, fake_agy):
+    fake_agy("many_cached_tokens_step")
+    t0 = time.monotonic()
+    result = run(make_request(tmp_path, limits=AgyLimits(max_steps=5, max_total_tokens=1000)))
+    assert time.monotonic() - t0 < 4.5
+    assert result.status == "limit_exceeded"
+    assert result.terminal_reason == "max_total_tokens"
+    # 入力＋出力だけなら 600 で上限未満
+    assert result.usage["total_tokens"] == 1000
 
 
 def test_limit_exceeded_max_total_tokens_from_result(tmp_path, fake_agy):

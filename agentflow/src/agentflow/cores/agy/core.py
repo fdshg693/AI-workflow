@@ -60,7 +60,10 @@ class AgyConfig:
 
 @dataclass(frozen=True)
 class AgyLimits:
-    """max_steps: 完了した応答・ツールステップ数の上限。max_total_tokens: トークン累計の上限。"""
+    """max_steps: 完了した応答・ツールステップ数の上限。
+
+    max_total_tokens: 入力＋キャッシュの読み取り＋出力の累計の上限（`normalize_usage` の合計）。
+    """
 
     max_steps: int
     max_total_tokens: int
@@ -133,15 +136,21 @@ def build_argv(executable: str, request: AgentRequest, settings_path: Path) -> l
 
 
 def normalize_usage(raw: Any) -> dict[str, int]:
-    """usage dict から非負の整数トークン数だけを取り出す。"""
+    """usage dict から非負の整数トークン数だけを取り出し、合計をほかのコアと同じ定義にそろえる。
+
+    CLI の `total_tokens` はキャッシュの読み取りを含まないので使わず、入力＋キャッシュの読み取り＋出力を
+    足し直す。思考トークンは出力に含まれるので足さない。入力も出力も無いときだけ CLI の値を残す。
+    """
     if not isinstance(raw, dict):
         return {}
     out = {
         k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool) and v >= 0
     }
-    if "total_tokens" not in out and ("input_tokens" in out or "output_tokens" in out):
+    if "input_tokens" in out or "output_tokens" in out:
         out["total_tokens"] = (
-            out.get("input_tokens", 0) + out.get("output_tokens", 0) + out.get("thinking_tokens", 0)
+            out.get("input_tokens", 0)
+            + out.get("cache_read_tokens", 0)
+            + out.get("output_tokens", 0)
         )
     return out
 

@@ -20,6 +20,8 @@
 ## 情報源と保守
 
 - 仕様の正本は `--help`・[`agentflow/AGENTS.md`](../../../../agentflow/AGENTS.md)・[`config.example.toml`](../../../../agentflow/config.example.toml)。オプション表・設定キー・コアごとの準備を SKILL.md に複製しない。
+- コア・モデルの目安は、`model-comparison.md` と `registry/models.yaml` を案内するだけにする。モデル ID・実測値・コアごとの上限の値を SKILL.md に書かない。
+- 新しい版でだけ出る表示（USED 列など）を SKILL.md に書くときは、その版を添える。配布先の agentflow は古いことがある。
 - 配布先には `agentflow/` のソースが無いので、SKILL.md からは GitHub の URL で参照する。相対リンクにしない。
 - ワークフローを足したら「ワークフローを選ぶ」の表と description、`stop_reason` を変えたら「結果を読む」の表を直し、`meta.version` を上げる。`stop_reason` の定義は `agentflow/src/agentflow/common/run_record.py` の `StopReason`。
 - `meta.requires_install` は、アンブレラの `registry/repo-tools.yaml` の `install` と同じ文字列にする。

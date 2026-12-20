@@ -24,24 +24,12 @@ detail モード:
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-import anyio
-from agentflow.common.cli import (
-    add_loop_args,
-    add_model_arg,
-    apply_max_turns,
-    check_args,
-    check_core_dependencies,
-    load_config_or_exit,
-    preparse_path_args,
-    recorded_argv,
-    workflow_parser,
-)
+from agentflow.common.cli import apply_max_turns, run_todo_loop
 from agentflow.common.config import (
     Config,
     invalid_tasks_model_error,
@@ -318,38 +306,14 @@ async def run(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    paths = preparse_path_args(argv)
-    config = load_config_or_exit(paths.config, workflow=WORKFLOW)
-    parser = workflow_parser(
-        WORKFLOW, "detail フィールド付き todo.json 駆動ループ（1 件だけ渡してアプリが差し替え）"
+    return run_todo_loop(
+        WORKFLOW,
+        "detail フィールド付き todo.json 駆動ループ（1 件だけ渡してアプリが差し替え）",
+        run,
+        argv,
+        model_help="タスクに model が無いときに使うモデル",
+        workdir_default="todo_detail_workspace",
     )
-    parser.add_argument("goal", help="達成したい目標")
-    add_model_arg(parser, config, "タスクに model が無いときに使うモデル")
-    add_loop_args(parser, config, WORKFLOW, workdir_default="todo_detail_workspace")
-    args = parser.parse_args(argv)
-    check_args(parser, args, config)
-    check_core_dependencies(config, WORKFLOW, args.model)
-    print(paths.describe(), flush=True)
-    exit_code = anyio.run(
-        lambda: run(
-            args.goal,
-            Path(args.workdir).resolve(),
-            config,
-            cli_model=args.model,
-            max_iterations=args.max_iterations,
-            max_turns=args.max_turns,
-            max_stagnant=args.max_stagnant,
-            log_file=paths.log_file,
-            argv=recorded_argv(WORKFLOW, argv),
-            commit=args.commit,
-            verify=args.verify or (),
-            verify_timeout=args.verify_timeout,
-            require_verify=args.require_verify,
-            fix_final_verify=args.fix_final_verify,
-        )
-    )
-    return exit_code
 
 
 if __name__ == "__main__":

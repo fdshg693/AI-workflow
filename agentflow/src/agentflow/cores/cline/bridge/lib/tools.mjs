@@ -6,15 +6,15 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { createTool } from "@cline/agents"
 import { z } from "zod"
 
-export const SKIP_DIRS = new Set([
+const SKIP_DIRS = new Set([
   "node_modules", ".git", ".hg", ".svn", "dist", "build", ".next", ".turbo",
   ".vercel", "coverage", ".cache", "__pycache__", ".venv", "venv", ".tox",
 ])
-export const MAX_GREP_MATCHES = 60
-export const MAX_LINE_PREVIEW = 240
-export const MAX_GREP_FILES = 4000
-export const MAX_READ_BYTES = 60_000
-export const MAX_LIST_FILES = 800
+const MAX_GREP_MATCHES = 60
+const MAX_LINE_PREVIEW = 240
+const MAX_GREP_FILES = 4000
+const MAX_READ_BYTES = 60_000
+const MAX_LIST_FILES = 800
 
 export const READ_TOOL_NAMES = ["read_file", "list_files", "grep_search"]
 export const WRITE_TOOL_NAMES = ["write_file", "replace_in_file"]
@@ -23,7 +23,7 @@ export const WRITE_TOOL_NAMES = ["write_file", "replace_in_file"]
 const fold = (p) => p.toLowerCase()
 
 /** 存在しない末尾を残したまま、存在する祖先を realpath で解決する（シンボリックリンク経由の脱出を見抜くため）。 */
-export function realpathLoose(target) {
+function realpathLoose(target) {
   const rest = []
   let current = target
   while (!existsSync(current)) {
@@ -41,11 +41,11 @@ export function realpathLoose(target) {
   return rest.length ? join(base, ...rest) : base
 }
 
-export function isInside(root, target) {
+function isInside(root, target) {
   return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
 }
 
-export function isTextFile(path) {
+function isTextFile(path) {
   try {
     return !readFileSync(path).includes(0) // NUL バイトがあればバイナリ
   } catch {
@@ -53,7 +53,7 @@ export function isTextFile(path) {
   }
 }
 
-export function globToRegex(glob) {
+function globToRegex(glob) {
   if (!glob) return null
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")
   return new RegExp(`(^|[\\\\/])${escaped}$`)
@@ -70,7 +70,7 @@ export function makeTools({ workdir, protectedPaths = [], allowWrite }) {
   return { tools, policy }
 }
 
-export function makePolicy(workdir, protectedPaths) {
+function makePolicy(workdir, protectedPaths) {
   const root = realpathLoose(resolve(workdir))
   const protectedSet = new Set(protectedPaths.map((p) => fold(realpathLoose(resolve(root, p)))))
   const isProtected = (abs) => protectedSet.has(fold(abs))

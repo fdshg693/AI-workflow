@@ -8,8 +8,8 @@
 
 - 推奨構成は [`config.example.toml`](config.example.toml) が正（既定は Claude の `sonnet`、`todo_detail_runner` の候補は `haiku` / `sonnet` / `opus`）。コピーすればそのまま推奨構成で動く
 - サンプルのモデル ID（コメントの他コアの例を含む）は、アンブレラの [`registry/models.yaml`](../../registry/models.yaml)（モデル選定の SSOT。選定基準は `maintenance/docs/model-selection.md`）に従う。ID を変えたらアンブレラで `just models-check` を通す。未確認の ID はサンプルのコメントに「未確認」と書く
-- claude コアの `id` はエイリアス（`haiku` / `sonnet` / `opus` / `fable`）のまま。解決後の実 ID は `result.json` の `model` で確かめる
-- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新）を取り込むなら手で写す
+- claude コアの `id` は `registry/models.yaml` の完全な ID（`claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`）。`fable` は models.yaml に無いのでエイリアスのまま。解決後の実 ID は `result.json` の `model` で確かめる
+- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新、claude コアの完全な ID 化）を取り込むなら手で写す
 - 下の各コアの節にある日付付きの実 API 確認記録は当時の ID のまま残す（書き換えると事実と食い違う）
 
 ## 構成と依存の向き
@@ -31,7 +31,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `verify.py` — `--verify` の反復ごとの検証（コマンドの実行・結果・失敗をプロンプトに足す文）。[反復ごとの検証](#反復ごとの検証--verify)
   - `handoff.py` — `NEXT.md` の読み取りと消去
   - `fake_core.py` — テスト用のコア（台本どおりにファイルを書き、決まった結果を返す）
-  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）
+  - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）と、todo 系ワークフロー共通の main の本体 `run_todo_loop()`
 - [`cli.py`](src/agentflow/cli.py) — 単一コマンド `agentflow`（`[project.scripts]`）。`agentflow <workflow> [args...]` は第 1 引数で登録表を引き、残りの引数をワークフローの `main(argv)` にそのまま渡す。ほかに `agentflow list`（登録済みワークフローと説明）・`agentflow runs list|show`・`agentflow help [<workflow>]`・`agentflow --version`（`pyproject.toml` の版数）
 - [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`agentflow runs list` / `show`）。[実行記録](#実行記録)
 - [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
@@ -193,6 +193,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 - `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`
 - ログの `extra` に旧版の `init_model` / `canonicalModel` / `subtype` / `is_error` と、`stop_reason` / `sdk_duration_ms` / `permission_denials` を残す。`usage` はトークン数と `total_tokens`
+- モデル: SDK は同梱の Claude Code（`claude_agent_sdk/_bundled/claude --version`）を使い、PATH の `claude` は使わない。エイリアス（`sonnet` など）の解決先はその版で決まり、0.2.134 同梱の 2.1.226 では退役した Sonnet 5 の旧 ID になった。0.2.199 同梱の 2.1.352 と完全な ID で `claude-sonnet-5-5` を確認（2026-12-18）
 - 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は `common/cli.py` が読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
 
 ### cores/codex
@@ -316,6 +317,7 @@ uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1�
 cp config.example.toml config.toml   # または ~/.config/agentflow/ か作業先の .agentflow/ に置く。設定キーの説明は config.example.toml のコメントが正
 cp .env.example .env                 # 使うコアの API キーだけ埋める（codex は不要）。~/.config/agentflow/.env でもよい
 uv sync --package agentflow --extra claude --extra codex   # 使うコアの extra を入れる（アンブレラのルートで）
+mkdir -p .agentflow/logs/codex_home   # codex は CODEX_HOME のディレクトリを作らず、無いと止まる
 CODEX_HOME="$(pwd)/.agentflow/logs/codex_home" codex login  # アンブレラのルートで codex を使うとき（ログディレクトリごとに要る）
 pnpm install                         # cline を使うとき（アンブレラのルートで。Node 22 以上）
 agy auth login                       # agy を使うとき（事前に https://antigravity.google/docs/install から導入。GEMINI_API_KEY 等でも可）

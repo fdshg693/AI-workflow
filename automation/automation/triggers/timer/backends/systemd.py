@@ -206,7 +206,7 @@ class SystemdUserTimers:
     def check_new(self, name: str) -> None:
         """ほかの置き場所から読み込まれた同名ユニットがあれば拒否する。"""
         unit = unit_name(name)
-        for suffix, state in zip(("timer", "service"), self._show(unit)):
+        for suffix, state in zip(("timer", "service"), self._show(unit), strict=False):
             if state.get("LoadState") != "not-found" and state.get("FragmentPath") not in (
                 "",
                 str(self.directory / f"{unit}.{suffix}"),
@@ -235,7 +235,7 @@ class SystemdUserTimers:
             if old_timer != timer:
                 self._write(timer_path, timer, replace=old_timer is not None)
             self._systemctl("daemon-reload")
-            for suffix, state in zip(("timer", "service"), self._show(unit)):
+            for suffix, state in zip(("timer", "service"), self._show(unit), strict=False):
                 expected = str(self.directory / f"{unit}.{suffix}")
                 if state.get("FragmentPath") != expected:
                     raise SystemdError(

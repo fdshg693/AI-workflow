@@ -9,6 +9,7 @@ plain in-process function call boundary (see docs/roadmap/01-vertical-slice.md).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -166,7 +167,5 @@ class CliExecutor:
         return self.execute("requests", ["--raw"]).raw_output.strip()
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(CliError):
             self._run(["close"])
-        except CliError:
-            pass

@@ -77,4 +77,4 @@ class AttemptStore:
         if row is None:
             return None
         columns = [column[0] for column in cursor.description]
-        return dict(zip(columns, row))
+        return dict(zip(columns, row, strict=False))

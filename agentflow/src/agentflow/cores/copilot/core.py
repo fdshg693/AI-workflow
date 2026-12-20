@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fnmatch
 import os
 import re
@@ -114,11 +115,11 @@ class FilePolicy:
                 Path(str(protected).casefold()).is_relative_to(Path(str(scope).casefold()))
                 for scope in search_scopes
                 for protected in self.protected_paths
+            ) and (
+                name != "glob"
+                or not _glob_excludes_protected(args.get("pattern"), self.protected_paths)
             ):
-                if name != "glob" or not _glob_excludes_protected(
-                    args.get("pattern"), self.protected_paths
-                ):
-                    return _deny_tool("保護ファイルを含まないパスに検索範囲を絞ってください。")
+                return _deny_tool("保護ファイルを含まないパスに検索範囲を絞ってください。")
         return None
 
 
@@ -291,10 +292,9 @@ async def _send_and_observe(session: Any, request: AgentRequest) -> AgentResult:
         unsubscribe()
         if needs_abort:
             with anyio.move_on_after(ABORT_TIMEOUT, shield=True):
-                try:
+                # コンテキスト終了時には client.stop() でランタイムを停止する。
+                with contextlib.suppress(Exception):
                     await session.abort()
-                except Exception:
-                    pass  # コンテキスト終了時には client.stop() でランタイムを停止する。
 
 
 async def _stop_client(client: Any) -> None:

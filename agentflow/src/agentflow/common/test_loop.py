@@ -486,7 +486,8 @@ def test_commit_names_only_tasks_newly_done_in_this_iteration(tmp_path, loop_set
         tasks = [
             {"id": i, "title": title, "status": status}
             for i, (title, status) in enumerate(
-                zip(("設計する", "実装する", "テストを書く"), statuses), start=1
+                zip(("設計する", "実装する", "テストを書く"), statuses, strict=False),
+                start=1,
             )
         ]
         return json.dumps({"tasks": tasks}, ensure_ascii=False)

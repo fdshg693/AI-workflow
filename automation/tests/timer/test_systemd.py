@@ -80,9 +80,9 @@ class FakeSystemctl:
         elif command == ("show", "-p", "Version"):
             stdout = "Version=255\n"
         elif command[0] == "show":
-            blocks = []
-            for unit in command[1:3]:
-                blocks.append("\n".join(f"{k}={v}" for k, v in self.state(unit).items()))
+            blocks = [
+                "\n".join(f"{k}={v}" for k, v in self.state(unit).items()) for unit in command[1:3]
+            ]
             stdout = "\n\n".join(blocks) + "\n"
         elif command == ("daemon-reload",):
             self.snapshot = {

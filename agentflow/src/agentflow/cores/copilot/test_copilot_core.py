@@ -73,7 +73,7 @@ class StubSession:
 @pytest.fixture
 def sdk(monkeypatch):
     session = StubSession()
-    state = SimpleNamespace(session=session, starts=[], creates=[], stop_calls=0, force_calls=0)
+    state = SimpleNamespace(session=session, starts=[], creates=[], stop_calls=0)
 
     class StubClient:
         def __init__(self, *, github_token, use_logged_in_user):
@@ -88,7 +88,7 @@ def sdk(monkeypatch):
             state.stop_calls += 1
 
         async def force_stop(self):
-            state.force_calls += 1
+            pass
 
     copilot = ModuleType("copilot")
     copilot.CopilotClient = StubClient

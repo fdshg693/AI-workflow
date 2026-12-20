@@ -89,9 +89,9 @@ def run_in_job(
             if kernel32.ResumeThread(thread) == 0xFFFFFFFF:
                 raise ctypes.WinError(ctypes.get_last_error())
             return _wait(process, argv, timeout)
-        except BaseException:
+        except BaseException as exc:
             if not kernel32.TerminateJobObject(job, 1):
-                raise ctypes.WinError(ctypes.get_last_error())
+                raise ctypes.WinError(ctypes.get_last_error()) from exc
             _winapi.WaitForSingleObject(process, _winapi.INFINITE)
             raise
 

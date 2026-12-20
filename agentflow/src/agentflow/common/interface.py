@@ -17,7 +17,6 @@ Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
 EventKind = Literal["text", "tool", "result", "session"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
-ACCESSES: frozenset[str] = frozenset({"read-only", "workspace-write"})
 
 
 ConfigT = TypeVar("ConfigT")

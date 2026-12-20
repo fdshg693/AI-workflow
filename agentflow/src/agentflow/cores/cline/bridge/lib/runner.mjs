@@ -7,10 +7,7 @@ import { join } from "node:path"
 
 const MAX_ITERATIONS_RE = /exceeded maxIterations/i
 
-/** 上限に掛かった理由の一覧。Python 側はこれを status=limit_exceeded に対応させる。 */
-export const LIMIT_REASONS = new Set(["max_iterations", "max_total_tokens", "max_cost_usd"])
-
-export function totalTokens(usage) {
+function totalTokens(usage) {
   return (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0)
 }
 

@@ -288,20 +288,18 @@ def _finish_text(step: _Step, request: AgentRequest, state: RunState) -> None:
         request.emit("text", buffered)
 
 
-def _count_step(step: _Step, limits: AgyLimits, state: RunState) -> bool:
-    """終わった応答／ツールステップを 1 回だけ数える。"""
-    if not (
+def _count_step(step: _Step, state: RunState) -> None:
+    """終わった応答／ツールステップを 1 回だけ数える。
+
+    数えた後に上限を超えることは無い。新しいステップは `_starts_step_over_limit` が先に止める。
+    """
+    if (
         step.is_agent_step
         and step.state in ("DONE", "ERROR")
         and step.key not in state.counted_steps
     ):
-        return False
-    state.counted_steps.add(step.key)
-    state.steps += 1
-    if state.steps > limits.max_steps and not state.limit_reason:
-        state.limit_reason = "max_steps"
-        return True
-    return False
+        state.counted_steps.add(step.key)
+        state.steps += 1
 
 
 def _count_usage(payload: dict[str, Any], step: _Step, limits: AgyLimits, state: RunState) -> bool:
@@ -332,8 +330,7 @@ def _on_step_update(
         _notify_tool(payload, step, request, state)
     if step.type == "agent_response" and step.state == "DONE":
         _finish_text(step, request, state)
-    if _count_step(step, limits, state):
-        return True
+    _count_step(step, state)
     return _count_usage(payload, step, limits, state)
 
 

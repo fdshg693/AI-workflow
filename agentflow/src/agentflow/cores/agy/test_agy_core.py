@@ -392,3 +392,256 @@ def test_cancel_terminates_process_cleans_settings_and_reraises(tmp_path, fake_a
 def test_missing_command_raises_runtime_error_with_install_hint(tmp_path):
     with pytest.raises(RuntimeError, match="https://antigravity.google/docs/install"):
         run(make_request(tmp_path, core_config=AgyConfig(command="no-such-agy-binary-xyz")))
+
+
+# --- イベント 1 件ごとの処理（_process_event）と結果の組み立て（to_result） ---
+
+
+def step(index, state, step_type, **fields) -> dict:
+    payload = {"step_index": index, "state": state, "step_type": step_type, **fields}
+    if index is None:
+        del payload["step_index"]
+    return {"event": "step_update", "step_update": payload}
+
+
+def feed(tmp_path, msgs, *, max_steps=5, max_total_tokens=1000):
+    """イベントを順に流し、各イベントの戻り値・最後の RunState・通知の並びを返す。True が出たら止める。"""
+    events: list = []
+    request = make_request(tmp_path, events)
+    limits = AgyLimits(max_steps=max_steps, max_total_tokens=max_total_tokens)
+    state = core_module.RunState()
+    returns = []
+    for msg in msgs:
+        returns.append(core_module._process_event(msg, request, limits, state))
+        if returns[-1]:
+            break
+    return returns, state, [(e.kind, e.text) for e in events]
+
+
+def test_process_event_step_done_and_token_limit_records_text_and_step_before_stopping(tmp_path):
+    returns, state, emitted = feed(
+        tmp_path,
+        [
+            step(1, "ACTIVE", "agent_response", text_delta="big "),
+            step(
+                1,
+                "DONE",
+                "agent_response",
+                text_delta="answer",
+                usage={"input_tokens": 900, "output_tokens": 200},
+            ),
+        ],
+    )
+    assert returns == [False, True]
+    assert state.limit_reason == "max_total_tokens"
+    assert state.texts == ["big answer"]
+    assert state.steps == 1
+    assert state.cumulative_usage["total_tokens"] == 1100
+    assert emitted == [("text", "big answer")]
+
+
+def test_process_event_new_step_after_max_steps_stops_without_text_or_tool(tmp_path):
+    returns, state, emitted = feed(
+        tmp_path,
+        [
+            step(1, "DONE", "tool", tool_name="read_file"),
+            step(2, "ACTIVE", "tool", tool_name="write_file", text_delta="ignored"),
+        ],
+        max_steps=1,
+    )
+    assert returns == [False, True]
+    assert state.limit_reason == "max_steps"
+    assert state.steps == 1
+    assert state.text_buffers == {}
+    assert emitted == [("tool", "read_file")]
+
+
+def test_process_event_at_max_steps_continues_counted_step_and_non_agent_step(tmp_path):
+    returns, state, emitted = feed(
+        tmp_path,
+        [
+            step(1, "ACTIVE", "agent_response", text_delta="a"),
+            step(1, "DONE", "agent_response", text_delta="b"),
+            step(1, "DONE", "agent_response", text_delta="c"),
+            step(2, "DONE", "user_input", text_delta="d"),
+        ],
+        max_steps=1,
+    )
+    assert returns == [False, False, False, False]
+    assert state.limit_reason is None
+    assert state.steps == 1
+    assert state.texts == ["ab", "c"]
+    assert state.text_buffers == {2: ["d"]}
+    assert emitted == [("text", "ab"), ("text", "c")]
+
+
+def test_process_event_duplicate_done_counts_step_and_tokens_once(tmp_path):
+    usage = {"input_tokens": 10, "output_tokens": 5}
+    returns, state, _ = feed(
+        tmp_path,
+        [
+            step(1, "DONE", "tool", tool_name="read_file", usage=usage),
+            step(1, "DONE", "tool", tool_name="read_file", usage=usage),
+        ],
+    )
+    assert returns == [False, False]
+    assert state.steps == 1
+    assert state.cumulative_usage == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+
+
+def test_process_event_tool_emitted_once_per_step_but_error_always(tmp_path):
+    _, state, emitted = feed(
+        tmp_path,
+        [
+            step(1, "ACTIVE", "tool", tool_name="read_file"),
+            step(1, "DONE", "tool", tool_name="read_file"),
+            step(2, "ACTIVE", "", tool_name="write_file"),
+            step(2, "ERROR", "tool", tool_name="write_file", error={"message": "denied"}),
+            step(3, "ERROR", "tool", tool_info={"error": "boom"}),
+        ],
+    )
+    assert emitted == [
+        ("tool", "read_file"),
+        ("tool", "write_file"),
+        ("tool", "write_file: denied"),
+        ("tool", "tool: boom"),
+    ]
+    assert state.tool_errors == ["write_file: denied", "tool: boom"]
+    assert state.steps == 3
+
+
+def test_process_event_init_and_conversation_id_updates(tmp_path):
+    returns, state, _ = feed(
+        tmp_path,
+        [
+            {"event": "init", "conversation_id": "c1", "init": {"model": "m1"}},
+            {"event": "init", "conversation_id": "", "init": {"model": ""}},
+            {"event": "step_update", "step_update": {"conversation_id": "c2"}},
+            {"event": "step_update", "step_update": {"conversation_id": ""}},
+            {"event": "result", "result": {"conversation_id": "c3"}},
+        ],
+    )
+    assert returns == [False, False, False, False, True]
+    assert state.conversation_id == "c3"
+    assert state.model == "m1"
+    assert state.limit_reason is None
+
+
+def test_process_event_malformed_events_do_not_raise(tmp_path):
+    returns, state, emitted = feed(
+        tmp_path,
+        [
+            {"event": "init", "init": "not-a-dict"},
+            {"event": "step_update", "step_update": "not-a-dict"},
+            {"event": "step_update"},
+            step(None, "ACTIVE", "agent_response", text_delta="x"),
+            step(None, "DONE", "agent_response", text_delta="y"),
+            {"event": "unknown"},
+            {},
+            {"event": "result", "result": "not-a-dict"},
+        ],
+    )
+    assert returns == [False, False, False, False, False, False, False, True]
+    assert state.texts == ["xy"]
+    assert state.counted_steps == {-1}
+    assert state.result_event is None
+    assert emitted == [("text", "xy")]
+
+
+def test_process_event_result_over_token_limit(tmp_path):
+    request = make_request(tmp_path)
+    limits = AgyLimits(max_steps=5, max_total_tokens=1000)
+
+    with_usage = core_module.RunState()
+    result = {"status": "SUCCESS", "usage": {"input_tokens": 900, "output_tokens": 200}}
+    assert core_module._process_event(
+        {"event": "result", "result": result}, request, limits, with_usage
+    )
+    assert with_usage.limit_reason == "max_total_tokens"
+    assert with_usage.result_event == result
+
+    from_steps = core_module.RunState(cumulative_usage={"total_tokens": 1200})
+    msg = {"event": "result", "result": {"status": "SUCCESS", "usage": {}}}
+    assert core_module._process_event(msg, request, limits, from_steps)
+    assert from_steps.limit_reason == "max_total_tokens"
+
+    under = core_module.RunState(cumulative_usage={"total_tokens": 1200})
+    msg = {"event": "result", "result": {"status": "SUCCESS", "usage": {"input_tokens": 1}}}
+    assert core_module._process_event(msg, request, limits, under)
+    assert under.limit_reason is None
+
+
+def test_to_result_text_falls_back_to_done_and_pending_texts_in_step_order(tmp_path):
+    events: list = []
+    state = core_module.RunState(
+        texts=["first", "second"],
+        text_buffers={5: ["late"], 3: ["mid", "dle"], 4: []},
+        result_event={"status": "SUCCESS", "response": ""},
+    )
+    result = core_module.to_result(
+        state, returncode=0, stderr_text="", request=make_request(tmp_path, events)
+    )
+    assert result.status == "success"
+    assert result.terminal_reason == "completed"
+    assert result.text == "first\nsecond\nmiddle\nlate"
+    assert result.extra == {"steps": 0, "returncode": 0, "result_status": "SUCCESS"}
+    assert [(e.kind, e.text, e.data) for e in events] == [
+        ("result", "success steps=0 tokens=None reason=completed", {"status": "success"})
+    ]
+
+
+def test_to_result_without_result_event(tmp_path):
+    events: list = []
+    state = core_module.RunState(steps=2, tool_errors=["x: y"])
+    request = make_request(tmp_path, events)
+
+    no_result = core_module.to_result(state, returncode=0, stderr_text="warn", request=request)
+    assert (no_result.status, no_result.terminal_reason) == ("failed", "no_result")
+    assert no_result.extra == {
+        "steps": 2,
+        "returncode": 0,
+        "tool_errors": ["x: y"],
+        "stderr": "warn",
+    }
+    assert no_result.num_turns is None
+    assert no_result.text == ""
+
+    assert (
+        core_module.to_result(
+            state, returncode=None, stderr_text="", request=request
+        ).terminal_reason
+        == "no_result"
+    )
+    assert (
+        core_module.to_result(state, returncode=3, stderr_text="", request=request).terminal_reason
+        == "process_exit"
+    )
+    assert [e.kind for e in events] == ["result", "result", "result"]
+
+
+def test_to_result_failed_result_fields(tmp_path):
+    events: list = []
+    state = core_module.RunState(
+        conversation_id="c",
+        model="m",
+        result_event={
+            "status": "ERROR",
+            "error": "bad",
+            "num_turns": True,
+            "duration_seconds": 0.5,
+        },
+    )
+    result = core_module.to_result(
+        state, returncode=1, stderr_text="", request=make_request(tmp_path, events)
+    )
+    assert (result.status, result.terminal_reason) == ("failed", "ERROR")
+    assert result.num_turns is None
+    assert (result.session_id, result.model) == ("c", "m")
+    assert result.extra == {
+        "steps": 0,
+        "returncode": 1,
+        "result_status": "ERROR",
+        "duration_seconds": 0.5,
+        "error": "bad",
+    }
+    assert events[0].text == "failed steps=0 tokens=None reason=ERROR error=bad"

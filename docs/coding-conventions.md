@@ -20,7 +20,7 @@ status: draft
 1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow/config.toml`）。例外は `automation` で、次の注記を参照。agentflow は他リポジトリから使う CLI なので、作業先・ユーザー共通の設定を先に探す（解決順は [agentflow の設定とログの場所](../agentflow/AGENTS.md#設定とログの場所)）。
 2. **Git 管理するのは見本の `config.example.toml` だけ。** 実ファイル `config.toml` は gitignore する（ルートの [`.gitignore`](../.gitignore) で一括指定済み）。見本はそのまま `cp` すれば動く値で埋め、各キーにコメントで意味・選べる値・既定値を書く。
 3. **モデル ID・プロバイダ・エンドポイントはコードに直書きしない。** `MODEL = "gpt-..."` のような定数や、`os.environ.get("X_MODEL", "sonnet")` のフォールバック値も直書きに当たる。値は `config.toml` にだけ書き、コードは設定から受け取る。
-4. **コードやラベル・TODO ファイルからは、カタログのエイリアスで指す。** 実 ID（`claude-opus-5-5` など）への対応は設定ファイルの `[models.<alias>]` に書く。モデルを差し替えるときは設定ファイル 1 か所を直せば済むようにする。
+4. **コードやラベル・TODO ファイルからは、カタログのエイリアスで指す。** 実 ID（`claude-opus-5-6` など）への対応は設定ファイルの `[models.<alias>]` に書く。モデルを差し替えるときは設定ファイル 1 か所を直せば済むようにする。
 5. **既定モデルは設定ファイルの `default` で決める。** コード側に既定モデルを持たない。
 6. **秘密情報は設定ファイルに書かない。** API キー・トークン・秘密鍵のパスは `.env`（見本は `.env.example`）か環境変数から読む。`config.toml` に秘密情報らしきキー（`*_key`、`*_token`、`*_secret`）があれば読み込み時にエラーで止める。
 7. **`config.toml` が無いときは、黙って見本を読まずにエラーで止める。** メッセージには探したパスと `cp config.example.toml config.toml` の手順を出す。
@@ -55,12 +55,12 @@ note = "要約・分類など軽い処理"
 
 [models.standard]
 provider = "anthropic"
-id = "claude-sonnet-5-5"
+id = "claude-sonnet-5-6"
 note = "通常のコーディングタスク"
 
 [models.deep]
 provider = "anthropic"
-id = "claude-opus-5-5"
+id = "claude-opus-5-6"
 note = "設計・難しいデバッグ。コスト高"
 
 [providers.anthropic]

@@ -29,7 +29,7 @@ def test_example_loads_settings() -> None:
 def test_example_independent_of_current_directory(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     config = Config.from_env(EXAMPLE)
-    assert config.models[config.default_model].id == "sonnet"
+    assert config.models[config.default_model].id == "claude-sonnet-5-6"
 
 
 def test_from_env_reads_overrides(monkeypatch) -> None:

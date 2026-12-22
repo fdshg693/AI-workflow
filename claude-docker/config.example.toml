@@ -1,12 +1,14 @@
 # config.toml にコピーして編集。秘密情報は環境変数または .env に置く。
+# id は完全な ID にする。エイリアス（sonnet など）の解決先は、イメージの claude-agent-sdk に同梱の Claude Code の版で変わる。
+# ID はアンブレラの registry/models.yaml（SSOT）に従う。fable は models.yaml に無いのでエイリアスのまま。
 [models]
 default = "sonnet"
 [models.haiku]
-id = "haiku"
+id = "claude-haiku-5-5"
 [models.sonnet]
-id = "sonnet"
+id = "claude-sonnet-5-6"
 [models.opus]
-id = "opus"
+id = "claude-opus-5-6"
 [models.fable]
 id = "fable"
 

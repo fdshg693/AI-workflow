@@ -1,6 +1,6 @@
 [project]
 name = "agentflow"
-version = "0.2.30"
+version = "0.2.32"
 description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI (agy) のコアを差し替えて使う）"
 requires-python = ">=3.11" # Copilot SDK の下限
 dependencies = [
@@ -15,7 +15,7 @@ dependencies = [
 agentflow = "agentflow.cli:main"
 
 [project.optional-dependencies]
-claude = ["claude-agent-sdk>=0.2.199"]
+claude = ["claude-agent-sdk>=0.2.201"]
 codex = ["openai-codex>=0.172.0"]
 cursor = ["cursor-sdk>=1.0.27"]
 copilot = ["github-copilot-sdk>=1.0.35,<2"] # 2.x は CopilotClient の引数が変わる。上限を外すときは cores/copilot を直す

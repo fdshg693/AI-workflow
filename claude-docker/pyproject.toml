@@ -3,7 +3,7 @@ name = "claude-docker"
 version = "0.1.0"
 description = "Run Claude Agent SDK in a disposable Docker container"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2", "python-dotenv"]
+dependencies = ["pydantic>=2,<3", "python-dotenv>=1.2.2,<2"]
 
 [project.scripts]
 claude-docker = "claude_docker.cli:main"

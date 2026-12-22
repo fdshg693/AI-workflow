@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "認可済みの GitHub ISSUE 1 件を Docker 内の Claude Code で処理し、ホストが検証して PR にする単体のアクション（ISSUE の検知は automation）"
 requires-python = ">=3.11"
 dependencies = [
-    "pydantic>=2",
+    "pydantic>=2,<3",
     "claude-docker",
-    "python-dotenv",
+    "python-dotenv>=1.2.2,<2",
 ]
 
 [tool.uv.sources]

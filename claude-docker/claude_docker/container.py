@@ -117,6 +117,8 @@ async def invoke(request: dict, port: int) -> dict:
             "ANTHROPIC_API_KEY": "relay-placeholder",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            # Without MCP there is nothing to defer; otherwise the CLI adds a placeholder tool.
+            "ENABLE_TOOL_SEARCH": "false",
         },
     )
     record = {

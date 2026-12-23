@@ -2,6 +2,7 @@
 
 - SDK は run() の中で遅延 import する（extra `claude` が無くても設定の読み込みやテストはできる）
 - 保護ファイルは PreToolUse フックと disallowed_tools の deny ルールで事前に拒否する（pre-deny）
+- 書き込み範囲（writable_paths）も PreToolUse フックで事前に拒否する
 - 1 回の run() は常に新しいセッション（query() は resume しない）
 - タイムアウトは共通層（common.run）が強制する
 """
@@ -30,6 +31,8 @@ TOOLS: dict[str, list[str]] = {
 }
 # フックで引数を検査するツール（ファイルに触れるもの全部）。
 HOOK_MATCHER = "Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep"
+# フックで書き込み範囲を検査するツール（ファイルを変えるもの全部）。
+WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 PATTERN_KEYS = ("glob", "pattern")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -122,6 +125,44 @@ def make_protect_hook(workdir: Path, protected: tuple[Path, ...]):
     return hook
 
 
+def outside_writable(tool_input: dict, workdir: Path, writable: tuple[Path, ...]) -> str | None:
+    """書き込み先が許可した範囲の外なら、そのパスを返す（リンクと `..` は解決してから比べる）。
+
+    パスの無い入力は、どこに書くか分からないので範囲外として扱う。
+    """
+    raws = [tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str)]
+    raws = [raw for raw in raws if raw]
+    if not raws:
+        return "（パスなし）"
+    for raw in raws:
+        resolved = _resolve(raw, workdir)
+        if not any(resolved == root or root in resolved.parents for root in writable):
+            return raw
+    return None
+
+
+def make_write_scope_hook(workdir: Path, writable: tuple[Path, ...]):
+    async def hook(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+        del tool_use_id, context
+        tool_input = input_data.get("tool_input")
+        target = outside_writable(
+            tool_input if isinstance(tool_input, dict) else {}, workdir, writable
+        )
+        if target is None:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"{target} は書き込みを許可した範囲の外なので変更できません（読み取りはできます）。"
+                ),
+            }
+        }
+
+    return hook
+
+
 def deny_rules(workdir: Path, protected: tuple[Path, ...]) -> list[str]:
     """disallowed_tools に入れるパスの deny ルール（cwd 内は `./` 相対、外は `//` 絶対）。"""
     rules: list[str] = []
@@ -186,6 +227,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         protection="pre-deny",
         system_prompt="native",
         tool_guidance="ファイルの読み書き・検索は Read / Write / Edit / Glob / Grep ツールで行う。",
+        write_scope=True,
     )
 
     # --- 設定の検証 ---
@@ -238,18 +280,23 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             env["ANTHROPIC_API_KEY"] = key
             if provider.base_url:
                 env["ANTHROPIC_BASE_URL"] = provider.base_url
-        hooks = None
+        pre_tool_use: list[Any] = []
         disallowed: list[str] = []
         if request.protected_paths:
-            hooks = {
-                "PreToolUse": [
-                    sdk.HookMatcher(
-                        matcher=HOOK_MATCHER,
-                        hooks=[make_protect_hook(request.workdir, request.protected_paths)],
-                    )
-                ]
-            }
+            pre_tool_use.append(
+                sdk.HookMatcher(
+                    matcher=HOOK_MATCHER,
+                    hooks=[make_protect_hook(request.workdir, request.protected_paths)],
+                )
+            )
             disallowed = deny_rules(request.workdir, request.protected_paths)
+        if request.writable_paths is not None:
+            pre_tool_use.append(
+                sdk.HookMatcher(
+                    matcher=WRITE_MATCHER,
+                    hooks=[make_write_scope_hook(request.workdir, request.writable_paths)],
+                )
+            )
         return sdk.ClaudeAgentOptions(
             model=request.model_id,
             system_prompt=request.system_prompt,
@@ -261,7 +308,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             max_turns=limits.max_turns,
             max_budget_usd=limits.max_budget_usd,
             setting_sources=[],
-            hooks=hooks,
+            hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
             effort=options.effort,
         )

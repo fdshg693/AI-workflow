@@ -25,7 +25,9 @@ from agentflow.cores.claude.core import (  # noqa: E402
     ClaudeProvider,
     deny_rules,
     make_protect_hook,
+    make_write_scope_hook,
     normalize_usage,
+    outside_writable,
     protected_hit,
     status_of,
 )
@@ -176,6 +178,55 @@ def test_deny_rules(tmp_path):
         "Read(//elsewhere/x.json)",
         "Edit(//elsewhere/x.json)",
     ]
+
+
+# --- 書き込み範囲 ---
+
+
+def test_outside_writable(tmp_path):
+    root = tmp_path.resolve()
+    (root / "src").mkdir()
+    (root / "outside").mkdir()
+    (root / "src/link").symlink_to(root / "outside")
+    writable = (root / "src", root / "one.py")
+
+    def denied(raw):
+        return outside_writable({"file_path": raw}, root, writable) is not None
+
+    assert not denied("src/new/deep.py")
+    assert not denied(str(root / "one.py"))
+    assert denied("two.py")
+    assert denied("sub/one.py")  # 同じ名前の別のファイル
+    assert denied("src/../two.py")
+    assert denied("src/link/x.py")  # リンクの先は範囲の外
+    assert denied("src2/x.py")  # 名前の前方一致では通さない
+    assert denied("/etc/hosts")
+    assert denied("")
+    assert outside_writable({}, root, writable) is not None
+    assert outside_writable({"notebook_path": "a.ipynb"}, root, writable) == "a.ipynb"
+    assert outside_writable({"file_path": "src/a.py"}, root, ()) == "src/a.py"
+
+
+def test_write_scope_hook_denies_only_writes(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(request(root, writable_paths=(root / "src",)), sdk)
+    (matcher,) = options.hooks["PreToolUse"]
+    assert "Read" not in matcher.matcher and "Grep" not in matcher.matcher  # 読み取りは制限しない
+    assert {"Write", "Edit"} <= set(matcher.matcher.split("|"))
+    assert options.disallowed_tools == []
+
+    hook = make_write_scope_hook(root, (root / "src",))
+    out = asyncio.run(hook({"tool_name": "Edit", "tool_input": {"file_path": "a.py"}}, None, {}))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert asyncio.run(hook({"tool_input": {"file_path": "src/a.py"}}, None, {})) == {}
+
+
+def test_write_scope_combines_with_protection(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(
+        request(root, writable_paths=(root,), protected_paths=(root / "todo.json",)), sdk
+    )
+    assert len(options.hooks["PreToolUse"]) == 2
 
 
 # --- オプションの組み立て ---

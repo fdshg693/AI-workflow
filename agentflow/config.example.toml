@@ -160,7 +160,8 @@ note = "opus でも難しい作業だけに明示して使う。opus の約 2 �
 #   components.<c>.model : 省略可。省略時は models.default
 #   components.<c>.limits.timeout_seconds : 1 回の実行の秒数上限（全コア共通）
 #   components.<c>.limits.<core> : コアごとの上限。キーと単位は各コアが決める
-#       claude: max_turns（ターン数）/ max_budget_usd（USD）
+#       claude: max_turns（ターン数）/ max_budget_usd（USD）。超えたら limit_exceeded。契約の利用上限や過負荷はこれとは別で、
+#               failed のまま記録（result.json）の error_kind に usage_limit / overloaded / auth が入る
 #       codex : max_items（完了した item 数）/ max_total_tokens（トークン累計）
 #               item はメッセージ・コマンド実行・パッチ・推論の 1 つずつで増えるので、Claude の max_turns の
 #               4〜8 倍が目安（例: max_turns = 15 なら max_items = 60〜120）。どちらも通知単位の判定なので少し超えうる

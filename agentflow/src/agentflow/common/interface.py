@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
 EventKind = Literal["text", "tool", "result", "session"]
+# 指示や上限ではなく、サービス側の都合で失敗したときの種類。呼び出し側が「待つ・止める」を決めるのに使う。
+ErrorKind = Literal["usage_limit", "overloaded", "auth"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
 
 
@@ -77,6 +79,10 @@ class AgentResult:
     - model: SDK が返した解決後のモデル ID（取れなければ None。ログには指定 ID も残る）
     - usage: トークン数（input / output / total など、取れたものだけ）
     - violations: 共通層が事後検査で見つけて元に戻した保護ファイル（コアは設定しない）
+    - error_kind: status="failed" の理由がサービス側にあると分かったときだけ入れる。usage_limit は利用上限
+      （待てば直る。request.limits の超過は status="limit_exceeded" で、これとは別）、overloaded は過負荷
+      （間隔を空けてやり直す）、auth は認証（待っても直らない）。見分けられないコアは None のまま
+    - retry_at: usage_limit が解ける時刻（Unix 秒）。分からなければ None
     """
 
     status: Status
@@ -89,6 +95,8 @@ class AgentResult:
     text: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
     violations: tuple[str, ...] = ()
+    error_kind: ErrorKind | None = None
+    retry_at: int | None = None
 
     def __post_init__(self) -> None:
         if self.status not in STATUSES:

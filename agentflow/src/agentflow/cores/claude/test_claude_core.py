@@ -24,6 +24,7 @@ from agentflow.cores.claude.core import (  # noqa: E402
     ClaudeOptions,
     ClaudeProvider,
     deny_rules,
+    error_kind_of,
     make_protect_hook,
     make_write_scope_hook,
     normalize_usage,
@@ -70,12 +71,14 @@ def result_message(**kw):
     return sdk.ResultMessage(**base)
 
 
-def stub_query(messages, captured: dict | None = None):
+def stub_query(messages, captured: dict | None = None, raises: Exception | None = None):
     async def query(*, prompt, options=None, transport=None):
         if captured is not None:
             captured.update(prompt=prompt, options=options)
         for m in messages:
             yield m
+        if raises is not None:
+            raise raises
 
     return query
 
@@ -311,6 +314,64 @@ def test_run_limit_and_no_result(tmp_path, monkeypatch):
     monkeypatch.setattr(sdk, "query", stub_query([sdk.SystemMessage("init", {"model": "m"})]))
     r = asyncio.run(CORE.run(request(tmp_path)))
     assert (r.status, r.terminal_reason, r.model) == ("failed", "no_result", "m")
+
+
+def rate_limit(status: str, resets_at: int | None = None):
+    info = sdk.RateLimitInfo(status=status, resets_at=resets_at)
+    return sdk.RateLimitEvent(rate_limit_info=info, uuid="u", session_id="sess")
+
+
+def test_error_kind_of():
+    assert error_kind_of("failed", 429, False) == "usage_limit"
+    assert error_kind_of("failed", None, True) == "usage_limit"
+    assert error_kind_of("failed", 529, False) == error_kind_of("failed", 500, True) == "overloaded"
+    assert error_kind_of("failed", 401, False) == "auth"
+    assert error_kind_of("failed", 400, False) is error_kind_of("failed", None, False) is None
+    assert error_kind_of("success", None, True) is None  # 上限に触れても、最後まで動けば成功
+    assert error_kind_of("limit_exceeded", None, True) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "events", "expected"),
+    [
+        (
+            {"api_error_status": 429, "terminal_reason": "api_error"},
+            [rate_limit("allowed_warning", 5), rate_limit("rejected", 1234)],
+            ("failed", "api_error", "usage_limit", 1234),
+        ),
+        (
+            {"api_error_status": 529, "terminal_reason": "api_error"},
+            [],
+            ("failed", "api_error", "overloaded", None),
+        ),
+        (
+            {"api_error_status": 401, "terminal_reason": "api_error"},
+            [],
+            ("failed", "api_error", "auth", None),
+        ),
+        (
+            {"subtype": "error_max_turns", "terminal_reason": "max_turns"},
+            [],
+            ("limit_exceeded", "max_turns", None, None),
+        ),
+    ],
+)
+def test_error_result_is_returned_instead_of_the_exception(
+    tmp_path, monkeypatch, message, events, expected
+):
+    """SDK はエラーの結果のあとに ResultError を投げる。費用と理由を失わずに返す。"""
+    messages = [*events, result_message(is_error=True, **message)]
+    error = sdk.ResultError("Claude Code returned an error result")
+    monkeypatch.setattr(sdk, "query", stub_query(messages, raises=error))
+    r = asyncio.run(CORE.run(request(tmp_path)))
+    assert (r.status, r.terminal_reason, r.error_kind, r.retry_at) == expected
+    assert r.cost_usd == 0.01
+
+
+def test_exception_without_a_result_is_raised(tmp_path, monkeypatch):
+    monkeypatch.setattr(sdk, "query", stub_query([], raises=sdk.ProcessError("died")))
+    with pytest.raises(sdk.ProcessError, match="died"):
+        asyncio.run(CORE.run(request(tmp_path)))
 
 
 def test_run_agent_logs_claude_fields(tmp_path, monkeypatch):

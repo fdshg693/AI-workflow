@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import json
 import os
@@ -16,7 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
+from agentflow.common.interface import (
+    AgentRequest,
+    AgentResult,
+    Core,
+    CoreCapabilities,
+    ErrorKind,
+)
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -213,6 +220,19 @@ def status_of(subtype: str | None, is_error: bool | None) -> str:
     return "failed"
 
 
+def error_kind_of(status: str, api_error_status: int | None, rejected: bool) -> ErrorKind | None:
+    """失敗の理由がサービス側にあれば、その種類。rejected は利用上限の通知（RateLimitEvent）が来たか。"""
+    if status != "failed":
+        return None
+    if api_error_status == 401:
+        return "auth"
+    if api_error_status == 429 or (rejected and api_error_status is None):
+        return "usage_limit"
+    if api_error_status is not None and api_error_status >= 500:
+        return "overloaded"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # コア本体
 # ---------------------------------------------------------------------------
@@ -325,23 +345,41 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         session_id: str | None = None
         texts: list[str] = []
         result_msg = None
-        async for message in sdk.query(prompt=request.prompt, options=sdk_options):
-            if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
-                init_model = message.data.get("model")
-                session_id = message.data.get("session_id") or session_id
-                if session_id:
-                    request.emit("session", "", session_id=session_id)
-            elif isinstance(message, sdk.AssistantMessage):
-                assistant_model = message.model or assistant_model
-                for block in message.content:
-                    if isinstance(block, sdk.TextBlock):
-                        texts.append(block.text)
-                        request.emit("text", block.text)
-                    elif isinstance(block, sdk.ToolUseBlock):
-                        request.emit("tool", block.name, input=_summarize(block.input))
-            elif isinstance(message, sdk.ResultMessage):
-                result_msg = message
-        return self.to_result(result_msg, init_model, assistant_model, session_id, texts, request)
+        rejected: Any = None  # 利用上限に達したという通知（RateLimitInfo）
+        try:
+            async for message in sdk.query(prompt=request.prompt, options=sdk_options):
+                if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
+                    init_model = message.data.get("model")
+                    session_id = message.data.get("session_id") or session_id
+                    if session_id:
+                        request.emit("session", "", session_id=session_id)
+                elif isinstance(message, sdk.AssistantMessage):
+                    assistant_model = message.model or assistant_model
+                    for block in message.content:
+                        if isinstance(block, sdk.TextBlock):
+                            texts.append(block.text)
+                            request.emit("text", block.text)
+                        elif isinstance(block, sdk.ToolUseBlock):
+                            request.emit("tool", block.name, input=_summarize(block.input))
+                elif isinstance(message, sdk.RateLimitEvent):
+                    info = message.rate_limit_info
+                    rejected = info if info.status == "rejected" else None
+                elif isinstance(message, sdk.ResultMessage):
+                    result_msg = message
+        except sdk.ClaudeSDKError:
+            # SDK はエラーの ResultMessage を渡したあとに ResultError を投げる。結果（費用と終了理由）は
+            # もう届いているので、例外を捨てて結果を返す。届いていなければ本当の異常。
+            if result_msg is None:
+                raise
+        result = self.to_result(result_msg, init_model, assistant_model, session_id, texts, request)
+        if result_msg is None:
+            return result
+        kind = error_kind_of(result.status, result_msg.api_error_status, rejected is not None)
+        return dataclasses.replace(
+            result,
+            error_kind=kind,
+            retry_at=rejected.resets_at if rejected and kind == "usage_limit" else None,
+        )
 
     def to_result(
         self,
@@ -391,6 +429,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                 "duration_api_ms": msg.duration_api_ms,
                 "permission_denials": denials,
                 "errors": list(msg.errors or []),
+                "api_error_status": msg.api_error_status,
             },
         )
 

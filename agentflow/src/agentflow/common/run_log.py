@@ -47,6 +47,8 @@ def build_record(
         "duration_ms": None,
         "violations": [],
         "error": None,
+        "error_kind": None,  # usage_limit / overloaded / auth（AgentResult.error_kind）
+        "retry_at": None,
         "extra": {},
     }
 
@@ -61,6 +63,8 @@ def apply_result(record: dict[str, Any], result: AgentResult) -> None:
         usage=dict(result.usage),
         cost_usd=result.cost_usd,
         violations=list(result.violations),
+        error_kind=result.error_kind,
+        retry_at=result.retry_at,
         extra=dict(result.extra),
     )
 

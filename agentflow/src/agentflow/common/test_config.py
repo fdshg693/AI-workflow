@@ -98,14 +98,18 @@ def test_example_loads():
 
 
 @pytest.mark.parametrize(
-    ("core", "alias", "provider"),
+    ("core", "alias", "provider", "runner_tokens"),
     [
-        ("cursor", "cursor-composer", None),
-        ("copilot", "copilot-byok", "copilot-openai"),
-        ("agy", "agy-hydrogen", None),
+        ("cursor", "cursor-composer", None, 200000),
+        ("copilot", "copilot-byok", "copilot-openai", 200000),
+        ("copilot_cli", "copilot-haiku", None, 1000000),
+        ("cline", "cline-glm", "cline-pass", 1000000),
+        ("agy", "agy-helium", None, 500000),
     ],
 )
-def test_additional_core_example_resolves_in_all_workflows(tmp_path, core, alias, provider):
+def test_additional_core_example_resolves_in_all_workflows(
+    tmp_path, core, alias, provider, runner_tokens
+):
     lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
     headers = {f"# [models.{alias}]"}
     if provider:
@@ -127,7 +131,9 @@ def test_additional_core_example_resolves_in_all_workflows(tmp_path, core, alias
             resolved = config.resolve_component(workflow, component, cli_model=alias)
             assert resolved.core.name == core
             assert resolved.model.provider == provider
-            assert resolved.limits.max_total_tokens == 200000
+            # minimal_agent は 1 回の問い合わせなので、どのコアも 20 万のまま
+            expected = 200000 if workflow == "minimal_agent" else runner_tokens
+            assert resolved.limits.max_total_tokens == expected
 
 
 def test_missing_file(tmp_path):

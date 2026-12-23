@@ -41,8 +41,11 @@ id = "fable"
 note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opus より低い。明示して使うときだけ"
 
 # Codex を使う例（`uv sync --package agentflow --extra codex` と 専用 home での `codex login` が必要）。
-# 使うときはコメントを外し、そのモデルを使うコンポーネントに limits.codex を足す。
+# 使うときはコメントを外し、そのモデルを使いうるコンポーネントすべてに limits.codex を足す。allowed_models を省略した
+# ワークフロー（下の minimal_agent・todo_runner）と、allowed_models に codex のモデルを入れたワークフローの全コンポーネントが対象。
+# minimal_agent と split には例を置いていない（未測定）。
 # codex のエイリアスは provider を持てない（認証は codex login のログイン状態だけ）。
+# 機械的な書き換えなら options.codex.effort は "medium" から試す（別のモデルでの実測。dogfood/model-comparison.md）。
 # ID は `codex debug models` で確認済み（2026-12-18）。高額枠の gpt-6.3-astra（gpt-6.2-sol の約 4 倍）は既定にしない。
 # [models.terra]
 # core = "codex"
@@ -70,12 +73,12 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 
 # Cline（Node の @cline/agents をブリッジ経由で使う）。アンブレラのルートで `pnpm install` が必要（Node 22 以上）。
 # cline のエイリアスは provider が必須（無いと読み込み時にエラー）。
-# ブリッジは実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。下の kimi-k3.1-pro は未確認。
-# [models.cline-kimi]
+# ブリッジは実 API で確認済み（2026-12-16、@cline/agents 0.2.0、cline-pass/minimax-m3.1-flash）。
+# 下の glm-5.3 は todo_runner で動作を確認済み（2026-12-20）。役割の下限を満たすかは未確認なので role は書かない。
+# [models.cline-glm]
 # core = "cline"
-# id = "cline-pass/kimi-k3.1-pro" # cline-pass のモデル ID は接頭辞付き
-# note = "通常の作業（Cline）。ClinePass の定額枠"
-# role = "daily"
+# id = "cline-pass/glm-5.3" # cline-pass のモデル ID は接頭辞付き
+# note = "機械的な書き換え（Cline）。ClinePass の定額枠"
 # provider = "cline-pass"
 
 # Copilot CLI（手元の `copilot` コマンドを子プロセスで起動する。extra は不要）。id は `copilot --model` に渡す名前。
@@ -98,11 +101,13 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 # Antigravity CLI（agy）を使う例。事前に agy CLI のインストール（https://antigravity.google/docs/install）と
 # `agy auth login`（または GEMINI_API_KEY 等の環境変数）が必要。
 # agy のエイリアスは provider を持てない。options.agy.effort を使う場合は effort 無しのベーススラッグを指定する。
-# gemini-4-hydrogen は実 CLI で確認済み（2026-12-04、Windows）。軽い作業は gemini-3.8-flash、
-# 難しい作業は gemini-4-neon（どちらも未確認）。
-# [models.agy-hydrogen]
+# options.agy.effort は "medium" を明示する（gemini-helium の既定は "high" で、書かないと使用量が増える）。
+# "low" は勧めない。機械的なファイル分割で足りた実測は前の世代のモデルのもので、gemini-helium の "low" は
+# 関数の整理で複雑度の条件を外した（dogfood/model-comparison.md）。
+# gemini-helium は実 CLI で確認済み（2026-12-20、Linux、agy 1.6.1）。難しい作業は gemini-4-neon（一覧にあることだけ確認済み）。
+# [models.agy-helium]
 # core = "agy"
-# id = "gemini-4-hydrogen"
+# id = "gemini-helium"
 # note = "通常の作業（Antigravity CLI）"
 # role = "daily"
 
@@ -146,6 +151,7 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 # [providers.cline-pass]
 # provider_id = "cline-pass"
 # api_key_env = "CLINE_API_KEY"
+
 # copilot_cli の BYOK のキー: type（openai / azure / anthropic / google）/ base_url / api_key_env /
 #   wire_api（openai / azure の completions / responses）/ azure_api_version（azure のみ）。COPILOT_PROVIDER_* に渡す
 # [providers.copilot-openai]
@@ -172,15 +178,19 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 #       cline  : max_iterations（SDK の maxIterations）/ max_total_tokens（入力＋出力トークンの累計）が必須、
 #                max_cost_usd（USD）は任意。SDK は未報告のコストを 0 として集計し、cline-pass は単価が 0 なので
 #                費用だけでは止まらない。トークンの上限は usage 通知ごとの判定なので少し超えうる
-#       agy    : max_steps（完了した応答・ツールステップ数）/ max_total_tokens（トークン累計）が必須。
+#       agy    : max_steps（完了した応答・ツールステップ数）/ max_total_tokens（入力＋キャッシュの読み取り＋出力トークンの累計）が必須。
 #                ステップ数・トークン数は step_update / result 通知ごとの判定なので少し超えうる
+#     max_total_tokens の合計は、どのコアでもキャッシュの読み取りを含む（cursor / copilot は未確認）。反復の使用量の大半を占めるので、大きめに取る。
+#     todo_runner / todo_detail_runner の例の根拠（2026-12-20 の todo_runner での実測。1 反復の最大）:
+#       copilot_cli 21 ターン・455,248 / cline 38 回・850,592 / agy 24 ステップ・213,168 / codex 21 item・247,320 トークン
+#       cursor / copilot は実 API での使用量が未測定
 #     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
 #   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）
 #       claude: effort（low / medium / high / xhigh / max）
 #       codex : effort（none / minimal / low / medium / high / xhigh / max / ultra）
 #       cursor: variant（SDK へ渡す名前と文字列値の表。利用できる値はモデルによる）
 #       agy   : effort（low / medium / high / xhigh / max。ベーススラッグ専用。
-#               gemini-4-hydrogen-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
+#               gemini-helium-low のような effort 付きモデルスラッグと別値の effort を併用するとエラーになる）
 # モデルの優先順: タスクの model → CLI の --model → components.<c>.model → models.default
 # limits.claude.max_budget_usd = 5.0 は 1 回の呼び出しの安全上限。sonnet で 1 回 $0.1 前後の見込み（haiku 4.5 時代の実測
 # $0.02〜0.05 を単価比で換算した値。要再測定）に対し、暴走したときだけ止まる値にしている。
@@ -196,7 +206,7 @@ limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
 # limits.copilot_cli = { max_turns = 6, max_total_tokens = 200000 } # ツールを呼ぶたびに 1 ターン増える
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
 # limits.agy = { max_steps = 3, max_total_tokens = 200000 }
-# options.agy = { effort = "low" }
+# options.agy = { effort = "medium" }
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。
 # worker は毎回 1 タスクを進め、todo.json を自分で更新する（全反復で同じモデル）。
@@ -206,11 +216,13 @@ max_stagnant = 3
 [workflows.todo_runner.components.worker]
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
+# limits.codex = { max_items = 120, max_total_tokens = 400000 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
-# limits.copilot_cli = { max_turns = 15, max_total_tokens = 200000 }
-# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
-# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
+# limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
+# limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
+# limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 
 # タスクごとに detail と model を持つ反復ランナー。todo.json はアプリだけが書く。
 #   plan    : todo.json が無いときの初回のタスク分割
@@ -228,12 +240,13 @@ allowed_models = ["haiku", "sonnet", "opus"]
 # model = "opus"
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
-# limits.codex = { max_items = 60, max_total_tokens = 200000 }
+# limits.codex = { max_items = 120, max_total_tokens = 400000 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
-# limits.copilot_cli = { max_turns = 15, max_total_tokens = 200000 }
-# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
-# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
+# limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
+# limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
+# limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 [workflows.todo_detail_runner.components.execute]
 # Claude と Codex を混ぜる例: plan は Claude のまま、execute だけ Codex にする（allowed_models にも "terra" を足す）
 # model = "terra"
@@ -242,18 +255,20 @@ limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
-# limits.copilot_cli = { max_turns = 15, max_total_tokens = 200000 }
-# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
-# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
+# limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
+# limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
+# limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 [workflows.todo_detail_runner.components.split]
 # model = "opus"
 limits.timeout_seconds = 1800
 limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 # limits.cursor = { max_turns = 15, max_total_tokens = 200000 }
 # limits.copilot = { max_turns = 15, max_total_tokens = 200000 }
-# limits.copilot_cli = { max_turns = 15, max_total_tokens = 200000 }
-# limits.cline = { max_iterations = 15, max_total_tokens = 200000 }
-# limits.agy = { max_steps = 30, max_total_tokens = 200000 }
+# limits.copilot_cli = { max_turns = 40, max_total_tokens = 1000000 }
+# limits.cline = { max_iterations = 60, max_total_tokens = 1000000 }
+# limits.agy = { max_steps = 50, max_total_tokens = 500000 }
+# options.agy = { effort = "medium" }
 
 # ---------------------------------------------------------------------------
 # [git]（省略可）: --commit の設定。

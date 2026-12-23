@@ -14,6 +14,7 @@ agent.jsonl の各行には run_id / iteration が入り（RunContext）、こ�
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import secrets
@@ -273,8 +274,11 @@ class RunRecorder:
         alias: str,
         core: str,
         fix_final_verify: bool = False,
+        limits: Any = None,
     ) -> None:
         """実際に渡したプロンプトを書き、使ったコンポーネントを meta に足す。
+
+        limits（コアの parse_limits の戻り値。CLI の上書き後）は result.json の `limits` に残す。
 
         fix_final_verify（最後の検証の修正反復）なら、result.json に `fix_final_verify: true` を残す。
         """
@@ -287,6 +291,8 @@ class RunRecorder:
         self._last_call = {"component": component, "alias": alias, "core": core}
         if fix_final_verify:
             self._last_call["fix_final_verify"] = True
+        if limits is not None:
+            self._last_call["limits"] = _limits_record(limits)
 
     def save_result(self, result: AgentResult) -> None:
         """result.json を書き、合計に足す。"""
@@ -355,6 +361,13 @@ class RunRecorder:
                 on_event(event)
 
         return handle
+
+
+def _limits_record(limits: Any) -> dict[str, Any]:
+    """コアの上限（dataclass か dict）を記録用の dict にする。None（省略した任意の上限）は落とす。"""
+    if dataclasses.is_dataclass(limits) and not isinstance(limits, type):
+        limits = dataclasses.asdict(limits)
+    return {k: v for k, v in dict(limits).items() if v is not None}
 
 
 # --- 読む側（runs.py）の小道具 ---

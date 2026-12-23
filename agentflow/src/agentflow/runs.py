@@ -17,15 +17,15 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from collections.abc import Callable, Sequence
 from typing import Any
 
+from agentflow import core_views
 from agentflow.common.cli import PROG
 from agentflow.common.handoff import NEXT_FILE
-from agentflow.common.paths import AGENTFLOW_ROOT, log_file_in, resolve_log_dir
+from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.run_record import (
     PROMPT_FILE,
     SNAPSHOTS,
@@ -42,21 +42,14 @@ from agentflow.common.run_record import (
     resolve_run_dir,
 )
 from agentflow.common.todo import load_todo_state, newly_done_titles
+from agentflow.core_views import cut
 
-UMBRELLA_ROOT = AGENTFLOW_ROOT.parents[
-    1
-]  # agent-logs CLI のある uv プロジェクト（editable インストール前提）
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
 FINAL_NEXT_LINES = 20
 
 
 # --- 表示の小道具 ---
-def _cut(text: Any, width: int) -> str:
-    s = "" if text is None else " ".join(str(text).split())
-    return s if len(s) <= width else s[: width - 1] + "…"
-
-
 def _cost(value: float | None) -> str:
     return "-" if value is None else f"${value:.4f}"
 
@@ -117,11 +110,11 @@ def _verify_cell(it: IterationRecord) -> str:
     cell = "pass" if ok is True else "fail" if ok is False else "?"
     failed = _failed_command(it.verify) if ok is False else None
     if failed is not None:
-        command = _cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
+        command = cut(failed.get("command"), VERIFY_SUMMARY_WIDTH)
         return f"{cell} ({command} — {_command_status(failed)})"
     lines = [line for line in str(it.verify.get("tail") or "").splitlines() if line.strip()]
     summary = lines[-1].strip().strip("=").strip() if lines else ""
-    return f"{cell} ({_cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
+    return f"{cell} ({cut(summary, VERIFY_SUMMARY_WIDTH)})" if summary else cell
 
 
 def _model_mismatches(
@@ -187,63 +180,6 @@ def _outcome_cell(it: IterationRecord) -> str:
     return "none"
 
 
-def _transcript(result: dict[str, Any] | None, log_dir: Path) -> dict[str, Any] | None:
-    """session_id ごとの全文の開き方。session_id が無ければ None。
-
-    log_dir はコアの専用 home が result に記録されていないときの既定の置き場（実行記録のログディレクトリ）。
-    """
-    if not result or not result.get("session_id"):
-        return None
-    session_id, core = result["session_id"], result.get("core")
-    opener = TRANSCRIPT_CORES.get(core or "")
-    how = opener(result, log_dir) if opener else {}
-    return {
-        "session_id": session_id,
-        "core": core,
-        "command": how.get("command"),
-        "path": how.get("path"),
-    }
-
-
-def _claude_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    del log_dir
-    return {
-        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show claude:{result['session_id']}"
-    }
-
-
-def _copilot_cli_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("copilot_home") or log_dir / "copilot_cli_home"
-    return {"path": str(Path(home) / "session-state" / result["session_id"] / "events.jsonl")}
-
-
-def _agy_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    return {
-        "command": f"uv run --project {UMBRELLA_ROOT} agent-logs show antigravity:{result['session_id']}"
-    }
-
-
-def _codex_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("codex_home") or log_dir / "codex_home"
-    return {
-        "command": f"AGENT_LOGS_CODEX_DIR={shlex.quote(str(home))} uv run --project {shlex.quote(str(UMBRELLA_ROOT))} agent-logs show {shlex.quote('codex:' + result['session_id'])}"
-    }
-
-
-def _cline_transcript(result: dict[str, Any], log_dir: Path) -> dict[str, str]:
-    home = (result.get("extra") or {}).get("cline_home") or log_dir / "cline_home"
-    return {"path": str(Path(home) / f"{result['session_id']}.jsonl")}
-
-
-TRANSCRIPT_CORES: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
-    "claude": _claude_transcript,
-    "codex": _codex_transcript,
-    "cline": _cline_transcript,
-    "copilot_cli": _copilot_cli_transcript,
-    "agy": _agy_transcript,
-}
-
-
 def _summary(run_dir: Path) -> dict[str, Any]:
     meta = read_meta(run_dir)
     return {
@@ -280,7 +216,7 @@ def cmd_list(args: argparse.Namespace) -> None:
             str(s["iterations"]),
             s["stop_reason"] or ("実行中/中断" if s["finished_at"] is None else "?"),
             _cost(s["cost_usd"]),
-            _cut(s["goal"], GOAL_WIDTH),
+            cut(s["goal"], GOAL_WIDTH),
         ]
         for s in summaries
     ]
@@ -288,14 +224,16 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 # --- show ---
-def _print_run_header(run_id: str, run_dir: Path, meta: dict[str, Any]) -> None:
+def _print_run_header(
+    run_id: str, run_dir: Path, meta: dict[str, Any], iterations: list[IterationRecord]
+) -> None:
     """実行の見出し（実行 ID から上限まで）を出す。"""
     totals = meta.get("totals") or {}
     git = meta.get("git") or {}
     print(f"実行 ID: {run_id}")
     print(f"記録: {run_dir}")
     print(f"ワークフロー: {meta.get('workflow')}  workdir: {meta.get('workdir')}")
-    print(f"目標: {_cut(meta.get('goal'), 200)}")
+    print(f"目標: {cut(meta.get('goal'), 200)}")
     print(f"開始: {meta.get('started_at')}  終了: {meta.get('finished_at') or '（未記録）'}")
     if meta.get("resumed_from"):
         print(
@@ -303,11 +241,11 @@ def _print_run_header(run_id: str, run_dir: Path, meta: dict[str, Any]) -> None:
         )
     print(
         f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
-        + (f"  error: {_cut(meta.get('error'), 120)}" if meta.get("error") else "")
+        + (f"  error: {cut(meta.get('error'), 120)}" if meta.get("error") else "")
     )
     print(
         f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
-        f"  トークン {(totals.get('usage') or {}).get('total_tokens', '-')}"
+        f"  トークン {core_views.run_tokens(iterations).text()}"
     )
     if git:
         print(f"Git: branch={git.get('branch')} head={str(git.get('head') or '')[:12]}")
@@ -331,10 +269,10 @@ def _iteration_row(it: IterationRecord, titles: list[str] | None) -> list[str]:
     return [
         f"{it.number:02d}",
         r.get("component") or "-",
-        _cut(r.get("model") or r.get("alias"), 28) or "-",
+        cut(r.get("model") or r.get("alias"), 28) or "-",
         _outcome_cell(it),
         _done_cell(titles),
-        str(r.get("num_turns") if r.get("num_turns") is not None else "-"),
+        core_views.used_cell(r),
         _cost(r.get("cost_usd")),
         str(r.get("session_id") or "-")[:8],
         _commit_cell(it),
@@ -355,7 +293,7 @@ def _print_iterations(
                 "MODEL",
                 "OUTCOME",
                 "DONE",
-                "TURNS",
+                "USED",
                 "COST",
                 "SESSION",
                 "COMMIT",
@@ -371,7 +309,16 @@ def _print_iteration_warnings(
     iterations: list[IterationRecord],
     newly_done: dict[int, list[str] | None],
 ) -> None:
-    """反復の表の下に出す警告（まとめて done・最後の検証失敗）。"""
+    """反復の表の下に出す行（ツールの失敗・まとめて done・最後の検証失敗）。"""
+    failed = [
+        f"反復 {it.number:02d} で {core_views.failures_text(*failures)}"
+        for it in iterations
+        if it.result is not None
+        and (failures := core_views.tool_failures(it.result))
+        and failures[0]
+    ]
+    if failed:
+        print(f"ツールの失敗: {'、'.join(failed)}")
     for number, titles in newly_done.items():
         if titles and len(titles) >= 2:
             print(f"警告: 反復 {number:02d} で {len(titles)} 件まとめて done")
@@ -402,7 +349,7 @@ def _print_commits(commits: list[dict[str, Any]]) -> None:
         print("\nコミット:")
         for c in commits:
             label = "取り込み" if c["kind"] == "merged" else "反復"
-            print(f"  {c['hash'][:10]} [{label}] {_cut(c['subject'], 80)}")
+            print(f"  {c['hash'][:10]} [{label}] {cut(c['subject'], 80)}")
 
 
 def _print_transcripts(transcripts: list[dict[str, Any]]) -> None:
@@ -434,7 +381,9 @@ def cmd_show(args: argparse.Namespace) -> None:
     iterations = read_iterations(run_dir)
     git = meta.get("git") or {}
     commits = find_commits(run_id, git.get("common_dir"))
-    transcripts = [t for it in iterations if (t := _transcript(it.result, args.log_file.parent))]
+    transcripts = [
+        t for it in iterations if (t := core_views.transcript(it.result, args.log_file.parent))
+    ]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
     mismatches = _model_mismatches(meta, iterations)
@@ -453,7 +402,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
 
-    _print_run_header(run_id, run_dir, meta)
+    _print_run_header(run_id, run_dir, meta, iterations)
     _print_model_mismatches(mismatches)
     print()
 
@@ -469,29 +418,39 @@ def cmd_show(args: argparse.Namespace) -> None:
     print(f"\n反復の詳細: {PROG} runs show {run_id} --iteration N [--events] [--prompt]")
 
 
+def _read_snapshots(it_dir: Path, rel: str) -> dict[str, str | None]:
+    """写しの名前 → state ファイルの中身。ファイルの無い写しは None。"""
+    texts: dict[str, str | None] = {}
+    for snap in SNAPSHOTS:
+        path = it_dir / snap / rel
+        texts[snap] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+    return texts
+
+
+def _snapshot_diff(rel: str, a: str, b: str, texts: dict[str, str | None]) -> str:
+    """写し a から b への unified diff。ファイルの無い側は /dev/null。"""
+    before, after = texts[a], texts[b]
+    return "".join(
+        difflib.unified_diff(
+            (before or "").splitlines(keepends=True),
+            (after or "").splitlines(keepends=True),
+            fromfile="/dev/null" if before is None else f"{a}/{rel}",
+            tofile="/dev/null" if after is None else f"{b}/{rel}",
+        )
+    )
+
+
 def _state_diffs(it_dir: Path, state_files: list[str]) -> list[dict[str, str]]:
     """state ファイルごとに before→agent（エージェント）と agent→after（after_run）の差分。"""
     diffs = []
     for rel in state_files:
-        texts = {}
-        for snap in SNAPSHOTS:
-            path = it_dir / snap / rel
-            texts[snap] = (
-                path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
-            )
+        texts = _read_snapshots(it_dir, rel)
         for a, b, label in (("before", "agent", "エージェント"), ("agent", "after", "after_run")):
             if texts[b] is None and not (it_dir / b).is_dir():
                 continue  # その写しが無い回（prepare で止まった・例外）
             if texts[a] == texts[b]:
                 continue
-            diff = "".join(
-                difflib.unified_diff(
-                    (texts[a] or "").splitlines(keepends=True),
-                    (texts[b] or "").splitlines(keepends=True),
-                    fromfile=f"{a}/{rel}" if texts[a] is not None else "/dev/null",
-                    tofile=f"{b}/{rel}" if texts[b] is not None else "/dev/null",
-                )
-            )
+            diff = _snapshot_diff(rel, a, b, texts)
             diffs.append({"file": rel, "step": label, "from": a, "to": b, "diff": diff})
     return diffs
 
@@ -514,12 +473,28 @@ def _print_result(it: IterationRecord) -> None:
             f"結果: {r.get('status')} ({r.get('terminal_reason')})  component={r.get('component')}"
             f"  alias={r.get('alias')}  core={r.get('core')}  model={r.get('model')}"
         )
-        print(
-            f"ターン: {r.get('num_turns')}  コスト: {_cost(r.get('cost_usd'))}"
-            f"  トークン: {(r.get('usage') or {}).get('total_tokens', '-')}"
-        )
+        _print_usage(r)
         if r.get("violations"):
             print(f"違反: {', '.join(map(str, r['violations']))}")
+
+
+def _print_usage(r: dict[str, Any]) -> None:
+    """反復の使用量・コスト・トークン・ツールの失敗を表示する。"""
+    limits = r.get("limits") or {}
+    note = ""
+    if r.get("core") == "claude":
+        limit = f"={limits['max_turns']}" if limits.get("max_turns") is not None else ""
+        note = f"（max_turns{limit} とは数え方が違う。並列のツール呼び出しも数える）"
+    print(f"使用量: {core_views.used_cell(r)}{note}  コスト: {_cost(r.get('cost_usd'))}")
+    max_tokens = limits.get("max_total_tokens")
+    print(
+        f"トークン: {core_views.tokens(r).text()}"
+        + (f"  上限 {max_tokens:,}" if max_tokens is not None else "")
+    )
+    failures = core_views.tool_failures(r)
+    print(
+        f"ツールの失敗: {'記録なし' if failures is None else core_views.failures_text(*failures)}"
+    )
 
 
 def _print_commit(it: IterationRecord) -> None:
@@ -575,7 +550,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     events = read_events(run_dir, it.number) if args.events or args.json else None
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
-    transcript = _transcript(it.result, args.log_file.parent)
+    transcript = core_views.transcript(it.result, args.log_file.parent)
 
     if args.json:
         data = {

@@ -153,6 +153,11 @@ def test_git_info(tmp_path):
     assert info["common_dir"] == str((tmp_path / ".git").resolve())
 
 
+def test_git_info_reads_non_ascii_branch(tmp_path):
+    subprocess.run(["git", "init", "-q", "-b", "dogfood/表示", str(tmp_path)], check=True)
+    assert git_info(tmp_path)["branch"] == "dogfood/表示"
+
+
 def write_todo(workdir, *statuses):
     tasks = [{"id": i, "status": s} for i, s in enumerate(statuses, 1)]
     (workdir / "todo.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")

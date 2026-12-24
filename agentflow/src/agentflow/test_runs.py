@@ -368,11 +368,13 @@ def test_find_commits_by_trailer(tmp_path):
     git("config", "user.email", "t@example.com")
     git("config", "user.name", "t")
     git("commit", "-q", "--allow-empty", "-m", "dogfood: iter 1\n\nRun-Id: r1\nIteration: 1")
-    git("commit", "-q", "--allow-empty", "-m", "feat: merged\n\nDogfood-Run: r1")
+    git("commit", "-q", "--allow-empty", "-m", "feat: 取り込み表示\n\nDogfood-Run: r1")
     git("commit", "-q", "--allow-empty", "-m", "other\n\nRun-Id: r2")
 
     found = find_commits("r1", repo / ".git")
     assert sorted(c["kind"] for c in found) == ["iteration", "merged"]
+    # git の出力は UTF-8。ロケールの文字コード（Windows の cp932 など）で読まない
+    assert {c["subject"] for c in found} == {"dogfood: iter 1", "feat: 取り込み表示"}
     assert find_commits("r1", tmp_path / "missing") == []
     assert find_commits("r1", None) == []
 

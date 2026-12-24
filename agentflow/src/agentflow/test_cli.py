@@ -244,7 +244,7 @@ def _git(repo: Path, *args: str) -> str:
     import subprocess
 
     return subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
+        ["git", "-C", str(repo), *args], capture_output=True, encoding="utf-8", check=True
     ).stdout
 
 

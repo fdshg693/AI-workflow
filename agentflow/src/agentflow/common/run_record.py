@@ -94,7 +94,8 @@ def git_info(workdir: Path) -> dict[str, str | None] | None:
             done = subprocess.run(
                 ["git", "-C", str(workdir), *args],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=10,
             )
@@ -513,7 +514,8 @@ def find_commits(run_id: str, git_dir: str | Path | None) -> list[dict[str, str]
                     "--format=%H%x09%s",
                 ],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=10,
             )

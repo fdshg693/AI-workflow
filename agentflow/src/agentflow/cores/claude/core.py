@@ -2,12 +2,14 @@
 
 - SDK は run() の中で遅延 import する（extra `claude` が無くても設定の読み込みやテストはできる）
 - 保護ファイルは PreToolUse フックと disallowed_tools の deny ルールで事前に拒否する（pre-deny）
+- 書き込み範囲（writable_paths）も PreToolUse フックで事前に拒否する
 - 1 回の run() は常に新しいセッション（query() は resume しない）
 - タイムアウトは共通層（common.run）が強制する
 """
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import json
 import os
@@ -15,7 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
+from agentflow.common.interface import (
+    AgentRequest,
+    AgentResult,
+    Core,
+    CoreCapabilities,
+    ErrorKind,
+)
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -30,6 +38,8 @@ TOOLS: dict[str, list[str]] = {
 }
 # フックで引数を検査するツール（ファイルに触れるもの全部）。
 HOOK_MATCHER = "Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep"
+# フックで書き込み範囲を検査するツール（ファイルを変えるもの全部）。
+WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 PATTERN_KEYS = ("glob", "pattern")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -122,6 +132,44 @@ def make_protect_hook(workdir: Path, protected: tuple[Path, ...]):
     return hook
 
 
+def outside_writable(tool_input: dict, workdir: Path, writable: tuple[Path, ...]) -> str | None:
+    """書き込み先が許可した範囲の外なら、そのパスを返す（リンクと `..` は解決してから比べる）。
+
+    パスの無い入力は、どこに書くか分からないので範囲外として扱う。
+    """
+    raws = [tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str)]
+    raws = [raw for raw in raws if raw]
+    if not raws:
+        return "（パスなし）"
+    for raw in raws:
+        resolved = _resolve(raw, workdir)
+        if not any(resolved == root or root in resolved.parents for root in writable):
+            return raw
+    return None
+
+
+def make_write_scope_hook(workdir: Path, writable: tuple[Path, ...]):
+    async def hook(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+        del tool_use_id, context
+        tool_input = input_data.get("tool_input")
+        target = outside_writable(
+            tool_input if isinstance(tool_input, dict) else {}, workdir, writable
+        )
+        if target is None:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"{target} は書き込みを許可した範囲の外なので変更できません（読み取りはできます）。"
+                ),
+            }
+        }
+
+    return hook
+
+
 def deny_rules(workdir: Path, protected: tuple[Path, ...]) -> list[str]:
     """disallowed_tools に入れるパスの deny ルール（cwd 内は `./` 相対、外は `//` 絶対）。"""
     rules: list[str] = []
@@ -172,6 +220,19 @@ def status_of(subtype: str | None, is_error: bool | None) -> str:
     return "failed"
 
 
+def error_kind_of(status: str, api_error_status: int | None, rejected: bool) -> ErrorKind | None:
+    """失敗の理由がサービス側にあれば、その種類。rejected は利用上限の通知（RateLimitEvent）が来たか。"""
+    if status != "failed":
+        return None
+    if api_error_status == 401:
+        return "auth"
+    if api_error_status == 429 or (rejected and api_error_status is None):
+        return "usage_limit"
+    if api_error_status is not None and api_error_status >= 500:
+        return "overloaded"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # コア本体
 # ---------------------------------------------------------------------------
@@ -186,6 +247,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         protection="pre-deny",
         system_prompt="native",
         tool_guidance="ファイルの読み書き・検索は Read / Write / Edit / Glob / Grep ツールで行う。",
+        write_scope=True,
     )
 
     # --- 設定の検証 ---
@@ -238,18 +300,23 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             env["ANTHROPIC_API_KEY"] = key
             if provider.base_url:
                 env["ANTHROPIC_BASE_URL"] = provider.base_url
-        hooks = None
+        pre_tool_use: list[Any] = []
         disallowed: list[str] = []
         if request.protected_paths:
-            hooks = {
-                "PreToolUse": [
-                    sdk.HookMatcher(
-                        matcher=HOOK_MATCHER,
-                        hooks=[make_protect_hook(request.workdir, request.protected_paths)],
-                    )
-                ]
-            }
+            pre_tool_use.append(
+                sdk.HookMatcher(
+                    matcher=HOOK_MATCHER,
+                    hooks=[make_protect_hook(request.workdir, request.protected_paths)],
+                )
+            )
             disallowed = deny_rules(request.workdir, request.protected_paths)
+        if request.writable_paths is not None:
+            pre_tool_use.append(
+                sdk.HookMatcher(
+                    matcher=WRITE_MATCHER,
+                    hooks=[make_write_scope_hook(request.workdir, request.writable_paths)],
+                )
+            )
         return sdk.ClaudeAgentOptions(
             model=request.model_id,
             system_prompt=request.system_prompt,
@@ -261,7 +328,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             max_turns=limits.max_turns,
             max_budget_usd=limits.max_budget_usd,
             setting_sources=[],
-            hooks=hooks,
+            hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
             effort=options.effort,
         )
@@ -278,23 +345,41 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         session_id: str | None = None
         texts: list[str] = []
         result_msg = None
-        async for message in sdk.query(prompt=request.prompt, options=sdk_options):
-            if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
-                init_model = message.data.get("model")
-                session_id = message.data.get("session_id") or session_id
-                if session_id:
-                    request.emit("session", "", session_id=session_id)
-            elif isinstance(message, sdk.AssistantMessage):
-                assistant_model = message.model or assistant_model
-                for block in message.content:
-                    if isinstance(block, sdk.TextBlock):
-                        texts.append(block.text)
-                        request.emit("text", block.text)
-                    elif isinstance(block, sdk.ToolUseBlock):
-                        request.emit("tool", block.name, input=_summarize(block.input))
-            elif isinstance(message, sdk.ResultMessage):
-                result_msg = message
-        return self.to_result(result_msg, init_model, assistant_model, session_id, texts, request)
+        rejected: Any = None  # 利用上限に達したという通知（RateLimitInfo）
+        try:
+            async for message in sdk.query(prompt=request.prompt, options=sdk_options):
+                if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
+                    init_model = message.data.get("model")
+                    session_id = message.data.get("session_id") or session_id
+                    if session_id:
+                        request.emit("session", "", session_id=session_id)
+                elif isinstance(message, sdk.AssistantMessage):
+                    assistant_model = message.model or assistant_model
+                    for block in message.content:
+                        if isinstance(block, sdk.TextBlock):
+                            texts.append(block.text)
+                            request.emit("text", block.text)
+                        elif isinstance(block, sdk.ToolUseBlock):
+                            request.emit("tool", block.name, input=_summarize(block.input))
+                elif isinstance(message, sdk.RateLimitEvent):
+                    info = message.rate_limit_info
+                    rejected = info if info.status == "rejected" else None
+                elif isinstance(message, sdk.ResultMessage):
+                    result_msg = message
+        except sdk.ClaudeSDKError:
+            # SDK はエラーの ResultMessage を渡したあとに ResultError を投げる。結果（費用と終了理由）は
+            # もう届いているので、例外を捨てて結果を返す。届いていなければ本当の異常。
+            if result_msg is None:
+                raise
+        result = self.to_result(result_msg, init_model, assistant_model, session_id, texts, request)
+        if result_msg is None:
+            return result
+        kind = error_kind_of(result.status, result_msg.api_error_status, rejected is not None)
+        return dataclasses.replace(
+            result,
+            error_kind=kind,
+            retry_at=rejected.resets_at if rejected and kind == "usage_limit" else None,
+        )
 
     def to_result(
         self,
@@ -344,6 +429,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                 "duration_api_ms": msg.duration_api_ms,
                 "permission_denials": denials,
                 "errors": list(msg.errors or []),
+                "api_error_status": msg.api_error_status,
             },
         )
 

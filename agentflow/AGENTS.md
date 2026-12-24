@@ -8,8 +8,8 @@
 
 - 推奨構成は [`config.example.toml`](config.example.toml) が正（既定は Claude の `sonnet`、`todo_detail_runner` の候補は `haiku` / `sonnet` / `opus`）。コピーすればそのまま推奨構成で動く
 - サンプルのモデル ID（コメントの他コアの例を含む）は、アンブレラの [`registry/models.yaml`](../../registry/models.yaml)（モデル選定の SSOT。選定基準は `maintenance/docs/model-selection.md`）に従う。ID を変えたらアンブレラで `just models-check` を通す。未確認の ID はサンプルのコメントに「未確認」と書く
-- claude コアの `id` は `registry/models.yaml` の完全な ID（`claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`）。`fable` は models.yaml に無いのでエイリアスのまま。解決後の実 ID は `result.json` の `model` で確かめる
-- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新、claude コアの完全な ID 化）を取り込むなら手で写す
+- claude コアの `id` は `registry/models.yaml` の完全な ID（`claude-haiku-5-5` / `claude-sonnet-5-6` / `claude-opus-5-6`）。`fable` は models.yaml に無いのでエイリアスのまま。解決後の実 ID は `result.json` の `model` で確かめる
+- 各自の `config.toml` は gitignore されているので、サンプルを変えても変わらない。2026-12 の更新（既定 `haiku` → `sonnet`、`sonnet[1m]`・`opus[1m]` の削除、他コアの例の ID 更新、claude コアの完全な ID 化、Sonnet・Opus の 5.6 化、copilot_cli・cline・agy・codex の上限の引き上げ）を取り込むなら手で写す。agy は合計にキャッシュの読み取りを含めるようになったので、以前の例の上限（20 万トークン）のままだと正常な反復が止まりうる
 - 下の各コアの節にある日付付きの実 API 確認記録は当時の ID のまま残す（書き換えると事実と食い違う）
 
 ## 構成と依存の向き
@@ -34,6 +34,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
   - `cli.py` — エントリスクリプト共通の設定読み込みとオプション（`--config` / `--log-dir` の事前パース・`--model` / `--workdir` / `--max-iterations` / `--max-turns` / `--max-stagnant` / `--commit` / `--verify` / `--require-verify` / `--fix-final-verify` / `--verify-timeout`）と、todo 系ワークフロー共通の main の本体 `run_todo_loop()`
 - [`cli.py`](src/agentflow/cli.py) — 単一コマンド `agentflow`（`[project.scripts]`）。`agentflow <workflow> [args...]` は第 1 引数で登録表を引き、残りの引数をワークフローの `main(argv)` にそのまま渡す。ほかに `agentflow list`（登録済みワークフローと説明）・`agentflow runs list|show`・`agentflow help [<workflow>]`・`agentflow --version`（`pyproject.toml` の版数）
 - [`runs.py`](src/agentflow/runs.py) — 実行記録を引く CLI（`agentflow runs list` / `show`）。[実行記録](#実行記録)
+- [`core_views.py`](src/agentflow/core_views.py) — 実行記録の、コアごとに違う読み方（セッションの全文の開き方・使用量・トークンの内訳・ツールの失敗）。表示は `runs.py`。SDK の無い環境でも読めるよう、`cores/` は import しない
 - [`dogfood/`](dogfood/README.md) — ドッグフーディングの改善ネタ（`backlog.md`）と評価（`findings/<run_id>.md`）。[ドッグフーディング](#ドッグフーディング)
 - [`cores/<name>/`](src/agentflow/cores/AGENTS.md) — 各 SDK をラップするコア。`CORE` を公開し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` でコア固有の設定を検証し、`run()` の中で SDK を遅延 import する
 - [`workflows/<workflow>/`](src/agentflow/workflows/AGENTS.md) — ワークフロー本体。コード一式は `src/agentflow/` の `agentflow` パッケージ（src レイアウト）。外からは `agentflow.common` / `agentflow.cores` / `agentflow.workflows.<workflow>` で import し、ワークフロー内の兄弟モジュールは相対 import にする。起動は `agentflow <workflow>`（登録表は [`workflows/registry.py`](src/agentflow/workflows/registry.py)）。CLI を入れずに `python -m agentflow.workflows.<workflow>.<workflow>` でも起動できる。非 editable インストールでは `todo.json.example` などのデータファイルと cline bridge の `node_modules` が同梱されない（editable インストールだけを対象にする）
@@ -103,7 +104,7 @@ workflows/<workflow>/  ──→  common/  ←──  cores/<name>/
 | `iterations/NN/agent/`                         | エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `iterations/NN/after/`                         | `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `iterations/NN/prompt.md` / `system_prompt.md` | 実際に渡したプロンプト                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）。`--fix-final-verify` の修正反復だけ `fix_final_verify: true`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `iterations/NN/result.json`                    | `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）。`limits` はその回に使ったコアの上限（`limits.<core>`。`--max-turns` の上書き後の値で、省略した任意の上限は入らない。0.2.31 以前の記録には無い）。`--fix-final-verify` の修正反復だけ `fix_final_verify: true`                                                                                                                                                                                                                                                                                                                                      |
 | `iterations/NN/commit.json`                    | `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `iterations/NN/verify.json` / `verify.log`     | `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `iterations/NN/stop.json`                      | `prepare` がエージェントを呼ばずに止めた回だけ。`{"reason": "all_done" \| "prepare_stopped"}`（起動時点で全完了・todo_detail_runner の `todo.json` の破損など）。この機能より前の記録には無い                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -149,7 +150,7 @@ ID を通知するコアでは、タイムアウト時も判明済みの `sessio
 
 ```sh
 agentflow runs list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
-agentflow runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・ターン・コスト・session_id・コミット・検証）・最後の NEXT.md
+agentflow runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・使用量・コスト・session_id・コミット・検証）・最後の NEXT.md
 agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
 ```
 
@@ -158,6 +159,9 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 - `meta.json` の Git の `common_dir` が残っていれば、`git log --all --grep` でトレーラ `Run-Id: <run_id>`（反復ごとのコミット）と `Dogfood-Run: <run_id>`（取り込んだコミット）を探して出す
 - `meta.json` の `configured_models` と、反復で実際に使ったエイリアスが違えば、表の前に「注意: components.<c>.model=<設定> だが、反復 NN は <使ったもの> で実行された」と出す（タスクの `model` が設定より優先されるため。`--json` では `model_mismatches`）
 - 表の DONE は、その反復の `before/` と `after/` の `todo.json` を比べて新しく done になった数（`+N`。`after/todo.json` が無い・壊れている回は `-`）。2 以上の反復があれば表の下に「警告: 反復 NN で N 件まとめて done」と出す（止めはしない）。`--json` では反復ごとの `newly_done`（タスク名のリスト、数えられない回は null）
+- 表の USED は、そのコアの上限が数えている単位での使用量と上限（agy は `24/80 steps`、codex は `21/120 items`、cline は `38/40 iterations`、copilot_cli・copilot・cursor は `21/80 turns`）。`result.json` に `limits` の無い古い記録は値だけ、値が無ければ `-`。claude は `21 turns` と値だけ出す。`num_turns` は並列のツール呼び出しも数えるので、`max_turns` を超えても上限の超過ではない
+- トークンは「新規の入力・キャッシュの読み取り・出力」に分けて、冒頭の「合計」と `--iteration` に出す（`--iteration` では `max_total_tokens` も並べる）。claude の新規の入力はキャッシュの書き込みを含む。cursor・copilot（入力にキャッシュの読み取りを含むかが未確認）と、`usage` のキーが欠けた記録は合計だけで、そういう反復が混じる実行の「合計」も合計だけにする。内訳が分かるコアの合計は内訳の和なので、キャッシュの読み取りを合計に含めていなかった 0.2.30 以前の agy の記録では、`--json` の `total_tokens` より大きい
+- ツールの失敗があれば、表の下に「ツールの失敗: 反復 02 で 7 件（replace_in_file 7）」と出す。`--iteration` では 0 件も出す。copilot_cli は件数だけ。失敗を記録しないコア（claude・codex・cursor・copilot）と `timeout` の回は「記録なし」
 - 表の VERIFY は `pass` / `fail` に要約を括弧で添える。失敗なら `verify.json` の `commands` から、失敗したコマンドと終わり方（`make lint — 終了コード 2`・タイムアウト・起動できません）。成功なら `tail` の最後の空でない行（前後の `=` を除く。pytest なら `185 passed, 1 skipped in 3.2s`）。`commands` の無い古い記録は失敗でも `tail` の最後の行
 - `stop_reason` が `all_done` で、最後に検証した反復の検証が失敗していれば、表の下に「警告: 最後の検証（反復 NN）が失敗したまま全タスクが完了しました」と出す
 - `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
@@ -174,7 +178,8 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 3. SDK を `pyproject.toml` の extra に足し、SDK が無いときはどの extra が要るかをエラーで出す
    - SDK が Node 専用のとき（例: cline）は、extra の代わりに `cores/<name>/bridge/` に pnpm のパッケージを置いてアンブレラの `pnpm-workspace.yaml` に登録し、Python のコアから子プロセスとして起動する。契約テストでは `sdk_module` を書かずに `NODE_BRIDGES` に足し、依存が無いときのエラーに `pnpm install` を入れる。`provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
    - 手元の CLI を子プロセスで起動するコア（例: copilot_cli、agy）は、依存が extra でも pnpm でもなく、CLI のバイナリになる。場所は `[cores.<name>] command`（既定はコマンド名）で変えられるようにし、`shutil.which` は `run()` の中だけで呼んで、無ければインストール方法を添えた `RuntimeError` にする。契約テストは `CLI_BINARIES`（コア名 → 既定のバイナリ名）に足す。テストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
-4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `runs.py` の開き方を決める
+4. `config.example.toml` のコメント（`limits.<core>` のキーなど）と、この AGENTS.md のコア一覧を更新し、ネイティブの記録の置き場と `core_views.py` の開き方（`TRANSCRIPT_CORES`）を決める
+5. `core_views.py` の `CORE_VIEWS` に、使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキーを足す（漏れは `test_runs.py` が検出する）
 
 ## コア一覧
 
@@ -197,7 +202,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 - SDK はエラーの `ResultMessage` のあとに `ResultError` を投げる。結果を受け取っていれば例外を捨てて `AgentResult` を返す（費用と終了理由が残る）。受け取る前の例外は再送出する
 - `failed` のうちサービス側の理由は `AgentResult.error_kind` に入る（`agent.jsonl` と `result.json` にも残る）。HTTP 429 か `RateLimitEvent` の `rejected` は `usage_limit`（解ける時刻が分かれば `retry_at`）、5xx は `overloaded`、401 は `auth`。待つ・やり直す判断は呼び出し側がする（今の 3 ワークフローは `failed` として止まる）。ローカルの模擬 API で見た値（2026-12-23）で、本物の利用上限では未確認
 - ログの `extra` に旧版の `init_model` / `canonicalModel` / `subtype` / `is_error` と、`stop_reason` / `sdk_duration_ms` / `permission_denials` を残す。`usage` はトークン数と `total_tokens`
-- モデル: SDK は同梱の Claude Code（`claude_agent_sdk/_bundled/claude --version`）を使い、PATH の `claude` は使わない。エイリアス（`sonnet` など）の解決先はその版で決まり、0.2.134 同梱の 2.1.226 では退役した Sonnet 5 の旧 ID になった。0.2.199 同梱の 2.1.352 と完全な ID で `claude-sonnet-5-5` を確認（2026-12-18）
+- モデル: SDK は同梱の Claude Code（`claude_agent_sdk/_bundled/claude --version`）を使い、PATH の `claude` は使わない。エイリアス（`sonnet` など）の解決先はその版で決まり、0.2.134 同梱の 2.1.226 では退役した Sonnet 5 の旧 ID になった。0.2.201 同梱の 2.1.354 と完全な ID で `claude-sonnet-5-6`・`claude-opus-5-6` を確認（2026-12-22）
 - 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は `common/cli.py` が読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
 
 ### cores/codex
@@ -284,7 +289,7 @@ agentflow todo_detail_runner "タスクを1件だけ作る: todo.json を読ん�
 
 - 実 API での起動計測では、起動と初回実行の上乗せの合計が初回 1.68 秒、単独での再計測では −0.30 秒と 0.17 秒だった。API 応答時間のばらつきがあり、単独の 2 回は基準の 1.1 秒未満だったため単発起動を継続する
 
-実 API の確認では `minimax` を ClinePass のエイリアス（ID は `config.example.toml` の例と同じ `cline-pass/minimax-m3.1-flash`。2026-12-16 に `cline-pass/minimax-m3` は `model not found` だった）にし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
+実 API の確認では `minimax` を ClinePass のエイリアス（ID は `cline-pass/minimax-m3.1-flash`。2026-12-16 に `cline-pass/minimax-m3` は `model not found` だった）にし、`todo_detail_runner` の `allowed_models` に `haiku` と `minimax` を指定した。計画は Claude の `haiku`、実行は Cline の `minimax` を選ぶ。以下は `workflow/agentflow/` から実行する。
 
 ```sh
 agentflow minimal_agent --model minimax
@@ -294,26 +299,32 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 
 読み取り専用の確認では、作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した。Windows は未確認。
 
+2026-12-20 に、別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行した（`@cline/agents` 0.2.0）。`cline-pass/glm-5.3`（2 実行）と `cline-pass/minimax-m3.1-flash` は最後の検証が pass し、手直しは無かった。1 反復の最大は 38 回・850,592 トークン（minimax。`replace_in_file` の失敗が多かった）。比較は [dogfood/model-comparison.md](dogfood/model-comparison.md)。
+
 ### cores/agy
 
 - Antigravity CLI バイナリ（`agy`、`[cores.agy] command` で差し替え可、既定 `agy`）を子プロセス実行する（追加の Python extra・pnpm 依存は不要）。`--input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> [--effort <effort>] --settings <一時 JSON>` で起動し、プロンプトは `stdin` に 1 行の JSON（`{"event":"user","message":{"content": ...}}`）として渡してすぐ閉じる（Windows のコマンドライン長・改行・先頭 `-` の問題を回避）。一時 JSON は終了時に削除する
 - `--system-prompt` フラグが無いため `system_prompt = "prepend"` とし、共通層がプロンプト先頭へ付与する
 - 権限・保護は一時 `--settings` JSON の `permissions.deny`（常に `Deny > Ask > Allow`）で事前に拒否する（`can_disable_shell = true`、`protection = "pre-deny"`）。常時 `command(*)`・`mcp(*)`・`read_url(*)`・`execute_url(*)` を拒否し、`read-only` では `agentMode = ""` と `write_file(*)` 拒否、`workspace-write` では `agentMode = "accept-edits"`・`toolPermission = "request-review"`・`allowNonWorkspaceAccess = false`・`enableTerminalSandbox = false`・`artifactReviewPolicy = "always-proceed"`・`disableSlashCommands = true` を設定する。`protected_paths` は `workdir` 配下なら相対 POSIX パス、外なら絶対 POSIX パスに変換し、`read_file(<path>)` と `write_file(<path>)` の両方を `deny` に入れる（`write_file(<path>)` ルールは `write_file` だけでなく `edit_file` も事前拒否することを実 CLI で確認済み）。さらに共通層の事後検査が重なる
 - 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）。受信フック `agent_mailbox` だけは、子プロセスに `AGENT_MAILBOX_DISABLE=1` を渡して止める（フック側で無人実行を見分けられないため）
-- `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` 累計および `result.usage` の `total_tokens`）が必須。上限を超えたら子プロセスを終了して `limit_exceeded` を返す。`cost_usd` は取得できないため常に null
-- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-4-hydrogen-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` の累計と `result.usage` の両方で判定）が必須。上限に達したら子プロセスを終了して `limit_exceeded` を返す。合計は入力＋キャッシュの読み取り＋出力で、コアが計算する（思考は出力に含まれるので足さない）。CLI の `total_tokens` はキャッシュの読み取りを含まないので使わない。0.2.30 以前の記録の合計は CLI の値のままで、キャッシュの読み取りを含まない。`cost_usd` は取得できないため常に null
+- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-helium-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
 - 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
 - ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `runs.py show` が出す `agent-logs show antigravity:<session_id>` で参照できる
 
-実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。以下はアンブレラのルートから実行する。
+実 CLI での確認（2026-12-04、Windows / `agy` 1.5.23）では `agy-hydrogen`（`gemini-4-hydrogen-low`）を使い、`todo_detail_runner` は `plan` に Claude `haiku`、`execute` に `agy-hydrogen` を割り当てた混在構成で完走した。今の見本のエイリアスは `agy-helium`（`gemini-helium`）で、同じ確認は次のコマンドで行う（アンブレラのルートから実行する）。
 
 ```sh
-uv run agentflow minimal_agent --model agy-hydrogen
-uv run agentflow todo_runner "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-hydrogen
-uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-hydrogen" --workdir <dir> --model haiku
+uv run agentflow minimal_agent --model agy-helium
+uv run agentflow todo_runner "俳句を2つ作り、haiku1.txt と haiku2.txt に1句ずつ書く" --workdir <dir> --model agy-helium
+uv run agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は agy-helium" --workdir <dir> --model haiku
 ```
 
 読み取り専用の確認では `write_file(*)` が事前拒否されてファイルは生成されず、保護ファイル（`todo.json`）では `read_file`・`write_file`・`edit_file` のいずれも事前拒否されて `violations` は空だった。極小の `max_steps` / `max_total_tokens` で `limit_exceeded`、短い `timeout_seconds` で `timeout` となり子プロセス `agy.exe` が残留しないこと、`options.agy.effort = "low"`（ベーススラッグ `gemini-4-hydrogen`）および `runs.py` / `agent-logs show antigravity:<session_id>` も確認済み。
+
+2026-12-20 に、Linux でも `gemini-4-hydrogen`（`options.agy.effort` は `low` と `medium`）で別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行し、どちらも最後の検証が pass して手直しは無かった。1 反復の最大は 24 ステップ・213,168 トークン（キャッシュの読み取りを含む）。比較は [dogfood/model-comparison.md](dogfood/model-comparison.md)。
+
+同じ日に `gemini-helium` も確認した（Linux / `agy` 1.6.1）。effort を付けない ID と `options.agy.effort = "low"` の `minimal_agent` が成功し、記録の `model` は `gemini-helium` だった。`todo_runner`（`low` と `medium`）で Python の不具合の修正と関数の整理をさせると、どちらも最後の検証に通り、`low` だけが複雑度の条件を外した。1 反復の最大は 11 ステップ・148,426 トークン。helium の effort の既定は `high` なので、`medium` を明示して使う。
 
 ## セットアップ
 

@@ -1,10 +1,12 @@
 import json
+import shutil
 import subprocess
 
 import pytest
 
-from agentflow import runs
+from agentflow import core_views, runs
 from agentflow.common.interface import AgentResult
+from agentflow.common.registry import CORE_MODULES
 from agentflow.common.run_record import (
     COMMIT_FILE,
     VERIFY_FILE,
@@ -13,6 +15,7 @@ from agentflow.common.run_record import (
     agent_records,
     find_commits,
     list_run_dirs,
+    read_iterations,
     resolve_run_dir,
 )
 
@@ -375,8 +378,6 @@ def test_find_commits_by_trailer(tmp_path):
 
 
 def test_copilot_cli_transcript_paths(tmp_path):
-    from agentflow.runs import _transcript
-
     logs = tmp_path / "logs"
 
     result = {
@@ -384,24 +385,22 @@ def test_copilot_cli_transcript_paths(tmp_path):
         "session_id": "session-1",
         "extra": {"copilot_home": str(tmp_path)},
     }
-    transcript = _transcript(result, logs)
+    transcript = core_views.transcript(result, logs)
     assert transcript["path"] == str(tmp_path / "session-state/session-1/events.jsonl")
     assert transcript["command"] is None
     result.pop("extra")
-    assert _transcript(result, logs)["path"] == str(
+    assert core_views.transcript(result, logs)["path"] == str(
         logs / "copilot_cli_home/session-state/session-1/events.jsonl"
     )
 
 
 def test_cline_transcript_paths(tmp_path):
-    from agentflow.runs import _transcript
-
     logs = tmp_path / "logs"
 
     result = {"core": "cline", "session_id": "session-1", "extra": {"cline_home": str(tmp_path)}}
-    assert _transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
+    assert core_views.transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
     result.pop("extra")
-    assert _transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
+    assert core_views.transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
 
 
 def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
@@ -430,20 +429,20 @@ def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
 
     home = tmp_path / "home with spaces"
     result = {"core": "codex", "session_id": "thread-1", "extra": {"codex_home": str(home)}}
-    command = runs._transcript(result, logs)["command"]
+    command = core_views.transcript(result, logs)["command"]
     assert shlex.split(command) == [
         f"AGENT_LOGS_CODEX_DIR={home}",
         "uv",
         "run",
         "--project",
-        str(runs.UMBRELLA_ROOT),
+        str(core_views.UMBRELLA_ROOT),
         "agent-logs",
         "show",
         "codex:thread-1",
     ]
     result.pop("extra")
     assert (
-        shlex.split(runs._transcript(result, logs)["command"])[0]
+        shlex.split(core_views.transcript(result, logs)["command"])[0]
         == f"AGENT_LOGS_CODEX_DIR={logs / 'codex_home'}"
     )
 
@@ -518,3 +517,268 @@ def test_show_verify_failure_without_commands_falls_back_to_tail(tmp_path, capsy
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
     line = next(line for line in out.splitlines() if line.startswith("01 "))
     assert line.endswith("fail (boom)")
+
+
+def add_iteration(recorder, number, core, result, limits=None):
+    recorder.begin_iteration(number)
+    recorder.save_call(
+        prompt="p", system_prompt=None, component="worker", alias="m", core=core, limits=limits
+    )
+    recorder.save_result(result)
+
+
+def make_core_run(tmp_path, *iterations):
+    """(コア, AgentResult, 上限) を 1 反復ずつ記録した実行を作る。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    recorder = RunRecorder(
+        "todo_runner",
+        goal="goal",
+        workdir=tmp_path,
+        state_files=(),
+        log_file=log_file,
+        run_id="20261201T000000Z-todo_runner-aaaa",
+    )
+    recorder.start()
+    for number, (core, result, limits) in enumerate(iterations, 1):
+        add_iteration(recorder, number, core, result, limits)
+    recorder.finish(0, "max_iterations")
+    return recorder.run_id, str(log_file)
+
+
+def test_core_views_cover_all_cores():
+    assert core_views.CORE_VIEWS.keys() == CORE_MODULES.keys()
+
+
+USED_CASES = [
+    ("agy", {"num_turns": 1, "extra": {"steps": 24}}, {"max_steps": 80}, "24/80 steps"),
+    ("codex", {"extra": {"items": 21}}, {"max_items": 120}, "21/120 items"),
+    ("cline", {"num_turns": 38}, {"max_iterations": 40}, "38/40 iterations"),
+    ("copilot_cli", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("copilot", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("cursor", {"num_turns": 21}, {"max_turns": 80}, "21/80 turns"),
+    ("claude", {"num_turns": 21}, {"max_turns": 15}, "21 turns"),
+    ("agy", {"num_turns": 1, "extra": {"steps": 24}}, None, "24 steps"),  # 上限の無い古い記録
+    ("agy", {"num_turns": 1}, {"max_steps": 80}, "-"),
+    ("codex", {}, {"max_items": 120}, "-"),
+]
+
+
+@pytest.mark.parametrize(("core", "fields", "limits", "expected"), USED_CASES)
+def test_show_used_in_the_unit_of_the_limit(tmp_path, capsys, core, fields, limits, expected):
+    run_id, log_file = make_core_run(
+        tmp_path, (core, AgentResult(status="success", **fields), limits)
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    header = next(line for line in out.splitlines() if line.startswith("# "))
+    row = next(line for line in out.splitlines() if line.startswith("01 "))
+    assert "TURNS" not in header
+    assert row[header.index("USED") : header.index("COST")].strip() == expected
+
+    _, out, _ = run_cli(capsys, "show", run_id, "-i", "1", "--log-file", log_file)
+    line = next(line for line in out.splitlines() if line.startswith("使用量: "))
+    assert line.startswith(f"使用量: {expected}")
+    assert ("max_turns=15 とは数え方が違う" in line) is (core == "claude")
+
+
+AGY_USAGE = {
+    "input_tokens": 100,
+    "cache_read_tokens": 900,
+    "output_tokens": 10,
+    "total_tokens": 110,  # 0.2.30 以前の記録: キャッシュの読み取りを含まない
+}
+CLINE_USAGE = {
+    "input_tokens": 1000,
+    "cache_read_tokens": 900,
+    "output_tokens": 10,
+    "total_tokens": 1010,
+}
+
+
+@pytest.mark.parametrize(
+    ("core", "usage", "expected"),
+    [
+        (
+            "claude",
+            {
+                "input_tokens": 5,
+                "cache_creation_input_tokens": 95,
+                "cache_read_input_tokens": 900,
+                "output_tokens": 10,
+                "total_tokens": 1010,
+            },
+            core_views.Tokens(1010, (100, 900, 10)),
+        ),
+        (
+            "codex",
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 900,
+                "output_tokens": 10,
+                "total_tokens": 1010,
+            },
+            core_views.Tokens(1010, (100, 900, 10)),
+        ),
+        ("cline", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
+        ("copilot_cli", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
+        ("agy", AGY_USAGE, core_views.Tokens(1010, (100, 900, 10))),
+        # 入力にキャッシュを含むかが未確認のコア
+        ("cursor", CLINE_USAGE, core_views.Tokens(1010)),
+        ("copilot", CLINE_USAGE, core_views.Tokens(1010)),
+        # 引き算が負になる記録・キーの欠けた記録
+        ("cline", {**CLINE_USAGE, "cache_read_tokens": 2000}, core_views.Tokens(1010)),
+        ("copilot_cli", {"output_tokens": 10, "total_tokens": 10}, core_views.Tokens(10)),
+        ("agy", {}, core_views.Tokens(None)),
+    ],
+)
+def test_tokens_split_per_core(core, usage, expected):
+    assert core_views.tokens({"core": core, "usage": usage}) == expected
+
+
+def test_show_tokens_of_mixed_cores(tmp_path, capsys):
+    """コアが混ざっても反復ごとの内訳を足す。--json の記録は変えない。"""
+    run_id, log_file = make_core_run(
+        tmp_path,
+        ("agy", AgentResult(status="success", usage=AGY_USAGE), {"max_total_tokens": 200000}),
+        ("cline", AgentResult(status="success", usage=CLINE_USAGE), None),
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert "トークン 2,020（新規の入力 200・キャッシュの読み取り 1,800・出力 20）" in out
+
+    _, out, _ = run_cli(capsys, "show", run_id, "-i", "1", "--log-file", log_file)
+    assert (
+        "トークン: 1,010（新規の入力 100・キャッシュの読み取り 900・出力 10）  上限 200,000" in out
+    )
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file, "--json")
+    data = json.loads(out)
+    assert data["meta"]["totals"]["usage"]["total_tokens"] == 1120
+    assert data["iterations"][0]["result"]["limits"] == {"max_total_tokens": 200000}
+
+
+@pytest.mark.parametrize(
+    ("core", "usage", "expected"),
+    [("cursor", CLINE_USAGE, "トークン 2,020\n"), ("agy", {}, "トークン 1,010\n")],
+)
+def test_show_run_tokens_without_split(tmp_path, capsys, core, usage, expected):
+    """内訳の分からない反復が混じれば合計だけにする。"""
+    run_id, log_file = make_core_run(
+        tmp_path,
+        ("cline", AgentResult(status="success", usage=CLINE_USAGE), None),
+        (core, AgentResult(status="success", usage=usage), None),
+    )
+    capsys.readouterr()
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert expected in out
+
+
+def test_show_tool_failures(tmp_path, capsys):
+    errors = [
+        "read_file: not found: a.py",
+        "replace_in_file: oldString not found",
+        "replace_in_file: 2 matches",
+    ]
+    cases = [
+        ("cline", "success", {"tool_errors": errors}, "3 件（replace_in_file 2・read_file 1）"),
+        ("copilot_cli", "success", {"tool_failures": 4}, "4 件"),
+        ("agy", "success", {"steps": 3}, "0 件"),
+        ("claude", "success", {}, "記録なし"),
+        ("cline", "timeout", {}, "記録なし"),
+    ]
+    run_id, log_file = make_core_run(
+        tmp_path,
+        *(
+            (core, AgentResult(status=status, extra=extra), None)
+            for core, status, extra, _ in cases
+        ),
+    )
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    lines = [line for line in out.splitlines() if line.startswith("ツールの失敗")]
+    assert lines == [
+        "ツールの失敗: 反復 01 で 3 件（replace_in_file 2・read_file 1）、反復 02 で 4 件"
+    ]
+    for number, (*_, expected) in enumerate(cases, 1):
+        _, out, _ = run_cli(capsys, "show", run_id, "-i", str(number), "--log-file", log_file)
+        assert f"ツールの失敗: {expected}\n" in out
+
+
+def test_show_without_tool_failures_has_no_line(tmp_path, capsys):
+    run_id, log_file = make_core_run(tmp_path, ("cline", AgentResult(status="success"), None))
+    capsys.readouterr()
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", log_file)
+    assert "ツールの失敗" not in out
+
+
+def _state_diffs(tmp_path, capsys, snapshots):
+    """写し（フォルダ名 → ファイル名と中身。None はフォルダ自体が無い）から `state_diffs` を引く。"""
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    capsys.readouterr()
+    it_dir = read_iterations(list_run_dirs(log_file)[0])[0].path
+    for snap in ("before", "agent", "after"):
+        shutil.rmtree(it_dir / snap, ignore_errors=True)
+        if snapshots[snap] is None:
+            continue
+        (it_dir / snap).mkdir()
+        for name, text in snapshots[snap].items():
+            (it_dir / snap / name).write_text(text, encoding="utf-8")
+    argv = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file), "--json")
+    _, out, _ = run_cli(capsys, *argv)
+    return json.loads(out)["state_diffs"]
+
+
+def test_state_diffs_of_changed_added_and_unchanged_files(tmp_path, capsys):
+    diffs = _state_diffs(
+        tmp_path,
+        capsys,
+        {
+            "before": {"todo.json": "a\n"},
+            "agent": {"todo.json": "b\n"},
+            "after": {"todo.json": "b\n", "NEXT.md": "next\n"},
+        },
+    )
+    assert diffs == [
+        {
+            "file": "todo.json",
+            "step": "エージェント",
+            "from": "before",
+            "to": "agent",
+            "diff": "--- before/todo.json\n+++ agent/todo.json\n@@ -1 +1 @@\n-a\n+b\n",
+        },
+        {
+            "file": "NEXT.md",
+            "step": "after_run",
+            "from": "agent",
+            "to": "after",
+            "diff": "--- /dev/null\n+++ after/NEXT.md\n@@ -0,0 +1 @@\n+next\n",
+        },
+    ]
+
+
+def test_state_diffs_skip_missing_snapshot_dir(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": None, "after": None}
+    assert _state_diffs(tmp_path, capsys, snapshots) == []
+
+
+def test_state_diffs_report_file_missing_in_existing_dir_as_deletion(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": {}, "after": None}
+    assert _state_diffs(tmp_path, capsys, snapshots) == [
+        {
+            "file": "todo.json",
+            "step": "エージェント",
+            "from": "before",
+            "to": "agent",
+            "diff": "--- before/todo.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n",
+        }
+    ]
+
+
+def test_state_diffs_compare_after_even_if_agent_dir_is_missing(tmp_path, capsys):
+    snapshots = {"before": {"todo.json": "a\n"}, "agent": None, "after": {"todo.json": "a\n"}}
+    diffs = _state_diffs(tmp_path, capsys, snapshots)
+    assert [(d["from"], d["to"]) for d in diffs] == [("agent", "after")]
+    assert diffs[0]["diff"].startswith("--- /dev/null\n+++ after/todo.json\n")

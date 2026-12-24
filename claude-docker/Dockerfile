@@ -1,8 +1,8 @@
-FROM python:3.12-slim-bookworm
+FROM python:3.13-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir claude-agent-sdk==0.2.134 \
+    && pip install --no-cache-dir claude-agent-sdk==0.2.201 \
     && mkdir -p /work /etc/claude-code \
     && groupadd --gid 10001 claude \
     && useradd --uid 10001 --gid 10001 --home-dir /tmp/claude-home --no-create-home claude

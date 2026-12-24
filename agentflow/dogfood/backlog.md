@@ -4,7 +4,7 @@
 
 ## ドッグフーディングで直させるネタ
 
-- **`runs.py` の `_state_diffs` と `common/loop.py` の `_iterate` を分割する** — 認知的複雑度が 24 と 27。`_iterate` はループの本体なので、`--runner main` で動かし、止まり方（stop_reason）ごとの比較の検査を先に作る
+- **`common/loop.py` の `_iterate` を分割する** — 認知的複雑度が 27。ループの本体なので、`--runner main` で動かし、止まり方（stop_reason）ごとの比較の検査を先に作る
 - **todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる** — 引数の並びが重複 4 件と数えられている。公開の引数が変わるので、次に引数を足すときに一緒に決める（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）
 
 ## agentflow 自身の改善（findings から）
@@ -13,16 +13,13 @@
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）
 - **検証の失敗の扱い** — 今は記録とプロンプトへの注入だけ。止めるか・前進判定に使うかを findings を見て決める。sonnet・terra の 26 実行で出た fail 8 反復は、どれもモデルの誤りではなかった（タスクの順番 4・検査の欠陥 3・不安定なテスト 1。[比較](model-comparison.md)）。fail で止める前に、下の「start で検証を base に流す」を先にやる
-- **退役モデルへの解決を警告する** — claude コアはエイリアス `sonnet` を SDK 同梱の Claude Code で解決し、版によっては registry/models.yaml の retired（Sonnet 5 の旧 ID）になる。起動時か `runs show` で、解決後の ID が retired に当たれば警告する。`config.example.toml` は 2026-12-18 に完全な ID（claude-sonnet-5-5 など）へ変えたので、エイリアスを使う利用者向け（[findings](findings/20261218T045504Z-todo_runner-f36b.md)、[確認](findings/20261218T052806Z-todo_runner-ced6.md)）
+- **退役モデルへの解決を警告する** — claude コアはエイリアス `sonnet` を SDK 同梱の Claude Code で解決し、版によっては registry/models.yaml の retired（Sonnet 5 の旧 ID）になる。起動時か `runs show` で、解決後の ID が retired に当たれば警告する。`config.example.toml` は完全な ID（claude-sonnet-5-6 など）で書いているので、エイリアスを使う利用者向け（[findings](findings/20261218T045504Z-todo_runner-f36b.md)、[確認](findings/20261218T052806Z-todo_runner-ced6.md)）
 - **Codex に NEXT.md は起動時に無いと伝える** — todo_runner は `prepare` で NEXT.md を消すが、Codex は残っていると見て `apply_patch` の Update・Delete を書き、ほぼ毎反復 2 回失敗してから全文を書き直す。codex コアの `tool_guidance` か todo_runner のプロンプトに「NEXT.md は新しく作る（Add File）」と書く（[findings](findings/20261218T055212Z-todo_runner-2bb1.md)）
 - **dogfood.py の start で設定を先に検査する** — 今は `git worktree add` の後に agentflow が設定の不備で止まり、空の worktree の cleanup が要る（同じ findings）
 - **`runs show` の VERIFY 列で複数の検証を区別する** — 最後のコマンドの要約しか出ず、pytest を 2 つ流しても片方の件数しか分からない。コマンドの数か合計を出す（[findings](findings/20261218T061005Z-todo_runner-6f57.md)）
 - **worktree で作った agent-tooling の生成物の整形がずれる** — `build.py` の `ruff format` は設定を出力先から上へ探すので、アンブレラの外の worktree では `line-length` が既定の 88 になる。直す場所は agent-compat の `build.py`（設定を明示する）。それまでは取り込み時にメインで `generate` を流し直す（[findings](findings/20261218T062347Z-todo_runner-86e5.md)）
 - **dogfood.py の start で検証を base に流す** — 起動前から落ちる検証があると、直るまでの反復がすべて fail になり、`verify` は最初の失敗で止まるので後ろの pytest も流れない。worktree を作った直後に 1 回流し、落ちたら知らせる。`--verify` に足した検査自体の欠陥（worktree のパスの違いで必ず落ちる）でも、3 反復すべて fail になり修正の反復が無駄に走った（[findings](findings/20261218T063519Z-todo_runner-64e2.md)、[同](findings/20261218T080051Z-todo_runner-3267.md)）
 - **dogfood.py に TS/JS 用の検証プリセットを足す** — worktree には `node_modules` が無く、型検査と `node --test` をそのまま流せない。パッケージを一時フォルダに写し、メインのチェックアウトの `node_modules` をリンクして流せば、worktree を汚さずに検証できた（[findings](findings/20261218T070421Z-todo_runner-4f46.md)）
-- **`runs show` の TURNS と `max_turns` の単位の違いを示す** — TURNS（claude の `num_turns`）は並列のツール呼び出しも数えるので、`max_turns = 15` でも 21 と出て上限を超えたように見える。列名か README で説明する（[findings](findings/20261218T075024Z-todo_runner-f5ce.md)）
-
-- **`runs show` のトークンをキャッシュの読み取りと分けて出す** — Codex の合計は約 9 割がキャッシュの読み取りで、合計だけ見ると Claude の約 3 倍使ったように見える。`input_tokens` にキャッシュを含むかもコアで違う（codex は含む、claude は含まない）ので、新規の入力・キャッシュの読み取り・出力にそろえて出す（[比較](model-comparison.md)）
 
 ## 済
 
@@ -37,3 +34,5 @@ haiku（simple 役割）で取った 2026-12-02〜03 の findings 4 件は、結
 - 全完了を検出するのが次の反復の prepare — `run_loop` に `finished` を足し、成功した反復のコミットの後・停滞判定の前に全完了を判定する。上限の回の全完了も `all_done`・exit 0。同じコミット
 - 1 反復で done になったタスク数の検査 — 記録の形式は増やさず、`runs.py show` が `before/`・`after/` の `todo.json` から数えて DONE 列に出し、2 以上なら表の下に警告（`--json` は `newly_done`）。過去の実行にも効く。止めるかは数が溜まってから（1 反復で複数 done は haiku での観測で、sonnet では再測定待ち）。コミット「feat(wrapper): show newly done tasks, the last NEXT.md and a verify summary in runs.py show」
 - 最終の NEXT.md と検証の要約行を `runs.py show` に出す — 末尾に「最後の NEXT.md」（`after/` を持つ最後の反復、先頭 20 行）、VERIFY 列に `verify.json` の `tail` の最終行（`pass (185 passed, 1 skipped in 8.75s)`）。同じコミット
+- `runs show` の TURNS と `max_turns` の単位の違いを示す — TURNS を USED に替え、コアの上限が数えている単位で上限と並べた（`24/80 steps`）。claude は単位が違うので値だけ（[findings](findings/20261218T075024Z-todo_runner-f5ce.md)）。コミット「feat(agentflow): show usage against limits, token split and tool failures in runs show」
+- `runs show` のトークンをキャッシュの読み取りと分けて出す — 新規の入力・キャッシュの読み取り・出力にそろえて、冒頭の合計と `--iteration` に出した（[比較](model-comparison.md)）。同じコミット

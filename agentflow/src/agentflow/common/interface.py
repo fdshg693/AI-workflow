@@ -77,7 +77,9 @@ class AgentResult:
     """正規化した結果。SDK 固有の終了理由は terminal_reason、そのほかは extra に残す。
 
     - model: SDK が返した解決後のモデル ID（取れなければ None。ログには指定 ID も残る）
-    - usage: トークン数（input / output / total など、取れたものだけ）
+    - usage: トークン数（input / output / total など、取れたものだけ）。`total_tokens` はキャッシュの読み取りを
+      含める（コアの間で使用量を比べ、`max_total_tokens` を同じ意味にするため）。SDK・CLI の合計が含まないなら
+      コアが足す
     - violations: 共通層が事後検査で見つけて元に戻した保護ファイル（コアは設定しない）
     - error_kind: status="failed" の理由がサービス側にあると分かったときだけ入れる。usage_limit は利用上限
       （待てば直る。request.limits の超過は status="limit_exceeded" で、これとは別）、overloaded は過負荷

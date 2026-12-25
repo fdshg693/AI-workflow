@@ -43,3 +43,7 @@ flowchart LR
 ### ブラウザテストの生成
 
 - [playwright-app](playwright-app/AGENTS.md) — 自然言語のテストストーリーを AI が `playwright-cli` で実行し、再実行可能な Playwright テスト（`.spec.ts`）を生成する（Playwright 研究用クローンから移設）
+
+### サイトの評価
+
+- [site-review](site-review/README.md) — サイトを巡回して、画面つきの地図を 1 枚の HTML にする。ログインが要るサイトにも対応する。移動の直感性とデザインの評価は、これから足す

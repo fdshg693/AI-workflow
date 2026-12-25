@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "site-review"
+version = "0.1.0"
+description = "サイトを巡回して画面つきの地図を作り、移動の直感性とデザインを評価する"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+site-review = "site_review.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9.1.1"]
+
+[tool.setuptools.packages.find]
+include = ["site_review*"]
+
+[tool.setuptools.package-data]
+site_review = ["js/*.js", "map.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib -m 'not browser'"
+markers = ["browser: playwright-cli で実際のブラウザを動かす（既定では実行しない）"]

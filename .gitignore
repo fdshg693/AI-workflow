@@ -47,3 +47,7 @@ fb/
 # with a trailing "/", which matches Windows junctions but not macOS/Linux symlinks.
 /_umbrella/
 /.claude/skills/committing
+
+# site-review: crawled pages (may hold personal data) and playwright-cli records
+/site-review/data/
+.playwright-cli/

@@ -57,7 +57,7 @@ uv run --package site-review site-review run https://example.com/
 | `--goal "<目的>"` | 確かめたい目的。何度でも書ける。残りの数は AI が決める           |
 | `--reuse`         | 巡回せず、前回の記録を評価する。同じ条件で結果の揺れを見るときに |
 
-- 費用の上限は 1 回 $3。上限・モデルは `config.toml` で変える（役割に `model = "opus"` と書くと、その役割だけ上位モデルになる。説明は [config.example.toml](config.example.toml)）。上限に達したら、そこまでの結果でレポートを出す。
+- 費用の上限は 1 回 $3。上限・モデルは `config.toml` で変える（既定では、デザインを見る役と確かめる役だけが Opus、ほかは Sonnet。説明は [config.example.toml](config.example.toml)）。上限に達したら、そこまでの結果でレポートを出す。
 - 認証は `ANTHROPIC_API_KEY` か、無ければ claude CLI のログインを使う。
 - **画面の画像と文章は Claude に送られる。** 見せたくない画面があるサイトでは、先に次の設定を書く。
 

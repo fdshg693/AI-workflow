@@ -9,13 +9,13 @@ default = "sonnet"
 [models.sonnet]
 core = "claude" # 読み取り範囲を制限できるコアだけが使える（今は claude だけ）
 id = "claude-sonnet-5-6"
-note = "全役割の既定"
+note = "既定"
 role = "daily"
 
 [models.opus]
 core = "claude"
 id = "claude-opus-5-6"
-note = "上位モデル。下の役割に model = \"opus\" と書くと使う"
+note = "上位モデル。デザインを見る役と、指摘を確かめる役"
 role = "complex"
 
 # --- 1 回の評価（run）の上限。どれも正の整数 ---
@@ -42,10 +42,12 @@ limits.claude = { max_turns = 15, max_budget_usd = 0.3 }
 
 # 代表の画面のデザインを見る（2 画面ごとに 1 回）
 [workflows.site_review.components.design]
+model = "opus"
 limits.timeout_seconds = 600
 limits.claude = { max_turns = 30, max_budget_usd = 0.8 }
 
 # 挙がった指摘を確かめ、まとめ、重さを付け直す（1 回）
 [workflows.site_review.components.checker]
+model = "opus"
 limits.timeout_seconds = 600
 limits.claude = { max_turns = 40, max_budget_usd = 0.8 }

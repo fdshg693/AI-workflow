@@ -58,9 +58,22 @@ def depths(run: Run) -> dict[str, int]:
     return result
 
 
+def _types(run: Run) -> dict[str, str]:
+    """型。開くと必ず別の型へ移るもの（/c/<ID> → /c/<ID>/b/<ID>）は、移動先に入れる。"""
+    types = types_of(run)
+    every = types_of(run, aliases=True)
+    opened = {types[url] for url in run.pages if url in types}
+    targets: dict[str, set[str]] = defaultdict(set)
+    for url in run.aliases:
+        if (target := resolve(run, url)) in types and target != resolve(run, run.start):
+            targets[every[url]].add(types[target])
+    moved = {a: next(iter(b)) for a, b in targets.items() if len(b) == 1 and a not in opened}
+    return {url: moved.get(label, label) for url, label in types.items()}
+
+
 def summarize(run: Run) -> dict:
     # 開く前に壊れていると分かったページは、似た画面の数に入れない
-    types = {u: label for u, label in types_of(run).items() if run.checks.get(u, 0) < 400}
+    types = {u: label for u, label in _types(run).items() if run.checks.get(u, 0) < 400}
     known = list(types)
     names = page_names(run, known)
     depth = depths(run)

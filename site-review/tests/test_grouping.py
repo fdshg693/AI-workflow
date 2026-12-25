@@ -33,6 +33,34 @@ def test_one_different_page_is_kept_apart():
     assert {result[url] for url in urls if url != urls[4]} == {"/p/*"}
 
 
+def test_features_right_under_the_top_stay_separate_even_if_alike():
+    names = ("memory", "maps", "skills", "sets", "projects", "actions", "schedules")
+    urls = [f"{BASE}/{name}" for name in names] + [f"{BASE}/guide/{name}" for name in names]
+    result = group(urls, dict.fromkeys(urls, POST))
+    assert {result[url] for url in urls[:7]} == {f"/{name}" for name in names}
+    assert {result[url] for url in urls[7:]} == {"/guide/*"}
+
+
+def test_children_of_different_directories_are_not_siblings():
+    urls = [f"{BASE}/{a * 3}/{b * 3}" for a in "abcde" for b in "vwxyz"]
+    result = group(urls, dict.fromkeys(urls[::5], POST))
+    assert len(set(result.values())) == len(urls)
+
+
+def test_many_posts_right_under_the_top_are_grouped():
+    urls = [f"{BASE}/post-{a}{b}/" for a in "abcde" for b in "vwxyz"]
+    assert set(group(urls, dict.fromkeys(urls[:3], POST)).values()) == {"/*"}
+
+
+def test_many_pages_of_one_shape_do_not_decide_for_the_others():
+    chats = [f"{BASE}/c/{n}" for n in range(20)]
+    others = [f"{BASE}/{name}" for name in ("about", "price", "blog", "help", "jobs", "news")]
+    skeletons = dict.fromkeys(chats, POST) | {others[0]: LIST, others[1]: [">canvas", "h3"]}
+    result = group(chats + others, skeletons)
+    assert {result[url] for url in chats} == {"/c/:id"}
+    assert len({result[url] for url in others}) == len(others)
+
+
 def test_one_template_at_several_depths():
     urls = [f"{BASE}/s/{a}/x/{b * 3}/" for a in ("one", "two", "three") for b in "abc"]
     result = group(urls, {url: POST for url in urls[::3]})

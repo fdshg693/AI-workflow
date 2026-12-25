@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 from site_review.urls import shape
 
 MIN_SIBLINGS = 6  # これより少なければ、まとめずに全部開く
+# トップの直下は、役割の違う画面が並ぶのが普通。SPA では外枠が同じで似て見えるので、多く並ぶときだけまとめる
+MIN_TOP_SIBLINGS = 20
 MIN_SAMPLES = 3
 MIN_TOKENS = 4  # 骨組みがこれより小さいと、似ているとは言えない
 SIMILAR = 0.6
@@ -39,24 +41,25 @@ def group(urls: Iterable[str], skeletons: Mapping[str, list[str]]) -> dict[str, 
     shapes = {url: shape(url) for url in urls}
     result: dict[str, str] = {}
 
-    def collapse(members: list[str]) -> bool:
+    def collapse(members: list[str], siblings: int = MIN_SIBLINGS) -> bool:
         distinct = {shapes[url] for url in members}
-        samples = [url for url in members if url in skeletons]
-        if len(distinct) < MIN_SIBLINGS or len({shapes[u] for u in samples}) < MIN_SAMPLES:
+        # 同じ形のページは 1 件だけを見る。何件も数えると、その形だけで「似ている」と決まってしまう
+        samples = list({shapes[url]: url for url in members if url in skeletons}.values())
+        if len(distinct) < siblings or len(samples) < MIN_SAMPLES:
             return False
         alike = _alike(samples, skeletons)
         if len(alike) < len(samples) * DOMINANT:
             return False
-        others = set(samples) - set(alike)
+        others = {shapes[url] for url in samples} - {shapes[url] for url in alike}
         common = os.path.commonprefix(sorted(distinct))
         label = common[: common.rindex("/") + 1] + "*"
-        result.update({url: shapes[url] if url in others else label for url in members})
+        result.update({url: shapes[url] if shapes[url] in others else label for url in members})
         return True
 
     def walk(prefix: str, members: list[str]) -> None:
         """``prefix`` は ``/`` で終わる。広い範囲から順に、まとめられるかを見る。"""
         below = [url for url in members if shapes[url] != prefix]
-        if collapse(below):
+        if prefix != "/" and collapse(below):
             members = [url for url in members if url not in result]
         children: dict[str, list[str]] = defaultdict(list)
         leaves = []
@@ -74,10 +77,14 @@ def group(urls: Iterable[str], skeletons: Mapping[str, list[str]]) -> dict[str, 
             url
             for group_ in children.values()
             for url in group_
-            if shapes[url].split("?")[0].count("/") == prefix.count("/") + 1
+            if (path := shapes[url].split("?")[0]).endswith("/")
+            and path.count("/") == prefix.count("/") + 1
         ]
-        if len(leaves) + len(single) < len(below):
-            collapse([url for url in [*leaves, *single] if shapes[url] != prefix])
+        if prefix == "/" or len(leaves) + len(single) < len(below):
+            collapse(
+                [url for url in [*leaves, *single] if shapes[url] != prefix],
+                MIN_TOP_SIBLINGS if prefix == "/" else MIN_SIBLINGS,
+            )
         for url in leaves:
             result.setdefault(url, shapes[url])
         for head, group_ in children.items():

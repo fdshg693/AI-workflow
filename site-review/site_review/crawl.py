@@ -232,8 +232,15 @@ class Crawler:
             return None
         if run.opened >= run.settings["max_pages"]:
             return None
-        types = types_of(run)
-        opened = Counter(types[url] for url in run.pages if url in types)
+        types = types_of(run, aliases=True)
+        opened = Counter()
+        moved_to = {alias["to"] for alias in run.aliases.values()}
+        for url in run.pages.keys() - moved_to:
+            opened[types.get(url)] += 1
+        # 別の URL へ移ったものは、元の型と移動先の型の両方で 1 回と数える。
+        # 元の型で数えないと、開くたびに移る URL（/c/<ID> → /c/<ID>/b/<ID>）を全部開いてしまう
+        for url, alias in run.aliases.items():
+            opened.update({types.get(url), types.get(alias["to"])})
         ready = [url for url in pending if opened[types[url]] < run.settings["per_type"]]
         # 見ていない型を優先し、同じなら見つけた順（入口に近い順）
         return min(ready, key=lambda url: opened[types[url]], default=None)
@@ -388,12 +395,12 @@ class Crawler:
             self.site.save(run)
 
 
-def types_of(run: Run) -> dict[str, str]:
-    """HTML のページの URL → 型。別の URL へ移ったものは含めない。"""
+def types_of(run: Run, aliases: bool = False) -> dict[str, str]:
+    """HTML のページの URL → 型。別の URL へ移ったものは、``aliases`` のときだけ含める。"""
     known = [
         url
         for url in dict.fromkeys([*run.candidates, *run.pages])
-        if url not in run.aliases and url not in run.files and url not in run.skipped
+        if (aliases or url not in run.aliases) and url not in run.files and url not in run.skipped
     ]
     skeletons = {u: p["skeleton"] for u, p in run.pages.items() if p["state"] == "ok"}
     return group(known, skeletons)

@@ -109,6 +109,15 @@ def test_trailing_slash_is_the_same_page(crawl):
     assert summarize(run)["found"] == 2
 
 
+def test_pages_that_always_move_are_limited_too(crawl):
+    chats = {f"{BASE}/c/{n}": {"url": f"{BASE}/c/{n}/b/{n}"} for n in range(9)}
+    browser = crawl.fake({ROOT: list(chats)} | chats)
+    run = crawl(browser)
+    assert len(browser.visited) == 1 + 3
+    groups = {g["label"]: (len(g["urls"]), g["opened"]) for g in summarize(run)["groups"]}
+    assert groups == {"/": (1, 1), "/c/:id/b/:id": (9, 3)}
+
+
 def test_redirect_outside_is_not_recorded_as_a_page(crawl):
     browser = crawl.fake({ROOT: [f"{BASE}/go"], f"{BASE}/go": {"url": "https://other.example/x"}})
     run = crawl(browser)

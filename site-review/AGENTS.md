@@ -64,6 +64,7 @@
 | `facts.py`                                     | 測った事実を、AI に見せる文にする                                                               |
 | `findings.py`・`report.py`                     | 指摘を 1 つの一覧にまとめて番号を振り、`report.html` に埋め込む                                 |
 | `feedback.py`                                  | 指摘へのユーザーの判断を残す                                                                    |
+| `export.py`                                    | 台帳の指摘を、直す AI に渡す Markdown にする                                                    |
 | `store.py`                                     | 記録の置き場所と保存。溜めるもの（`site.json`）と 1 回の実行の証跡（`runs/`）を分ける           |
 
 評価 1 回の記録は `data/<名前>/reviews/<ID>/`。`review.json`（結果）、`start.json`（始めたときの目的と台帳）、`feedback.json`（ユーザーの判断。番号は評価ごとに振り直すので、必ず評価 ID と組で扱う）、`work/<番号>-<役割>/`（その 1 回に見せたもの）と同名の `.json`（その答え。`--resume` で使う）、`logs/`（プロンプト・答え・費用。`agentflow runs list --log-dir <そのパス>` で読める）。

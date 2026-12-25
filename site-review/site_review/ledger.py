@@ -297,7 +297,7 @@ class Ledger:
         """
         ranked = []
         for entry in self._entries():
-            if entry["status"] != "open" or entry["kind"] == FACT or _missed(entry):
+            if entry["status"] != "open" or entry["kind"] == FACT or missed(entry):
                 continue
             if entry["run"] == self.mat.run.id or not (id_ := self.ids.get(entry["path"])):
                 continue
@@ -331,7 +331,7 @@ class Ledger:
         for group in checked["duplicates"]:
             # 持ち主が「外れ」としたものと、そうでないものは、まとめない
             for judged in (True, False):
-                same = [by_id[id_] for id_ in group if _missed(by_id[id_]) is judged]
+                same = [by_id[id_] for id_ in group if missed(by_id[id_]) is judged]
                 if len(same) < 2:
                     continue
                 entry = _merge(data, same, self.types)
@@ -344,7 +344,7 @@ class Ledger:
         shown, muted = [], []
         for finding in checked["findings"]:
             same = [*finding["same_as"], *(e["id"] for e in facts if finding["fact"])]
-            valid = [id_ for id_ in same if not _missed(by_id[id_])]
+            valid = [id_ for id_ in same if not missed(by_id[id_])]
             if same and not valid:
                 muted.append(finding | {"ledger": same[0], "verdict": by_id[same[0]]["verdict"]})
             else:
@@ -360,7 +360,7 @@ class Ledger:
             answers |= {entry["id"]: gone for entry in facts if entry["run"] != run.id}
         fixed, left = [], []
         for entry in data["findings"]:
-            if entry["id"] in touched or entry["status"] != "open" or _missed(entry):
+            if entry["id"] in touched or entry["status"] != "open" or missed(entry):
                 continue
             answer = answers.get(entry["id"], {"state": "unasked", "reason": ""})
             # まだあるのに今回は開いていない画面があれば、そこで直ったかは分からない
@@ -402,7 +402,7 @@ class Ledger:
         }
 
 
-def _missed(entry: dict) -> bool:
+def missed(entry: dict) -> bool:
     return bool(entry["verdict"]) and entry["verdict"]["verdict"] == "miss"
 
 

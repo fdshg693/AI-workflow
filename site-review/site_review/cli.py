@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from site_review import feedback, ledger, profiles, urls
+from site_review import export, feedback, ledger, profiles, urls
 from site_review.browser import Browser, BrowserError
 from site_review.crawl import Crawler, default_settings
 from site_review.mapview import write_map
@@ -301,6 +301,14 @@ def cmd_feedback(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    site = _known(args)
+    with site.lock():
+        path, count = export.write(site, ledger.load(site), args.ids)
+    print(f"{count} 件を書き出しました（{len(path.read_text(encoding='utf-8'))} 文字）: {path}")
+    return 0
+
+
 def cmd_delete(args: argparse.Namespace) -> int:
     site = _known(args)
     size = sum(p.stat().st_size for p in site.home.rglob("*") if p.is_file())
@@ -377,6 +385,12 @@ def parser() -> argparse.ArgumentParser:
     judge.add_argument("--note", action="append", default=[], help="全体への感想（何度でも書ける）")
     judge.add_argument("--review", help="評価の ID（既定は最後のレポート）")
     judge.set_defaults(run=cmd_feedback)
+    out = commands.add_parser(
+        "export", parents=[shared], help="指摘を、直す AI に渡す Markdown に書き出す（課金なし）"
+    )
+    out.add_argument("site", help="記録の名前")
+    out.add_argument("ids", nargs="*", metavar="K番号", help="無ければ、残っている指摘を全部")
+    out.set_defaults(run=cmd_export)
     delete = commands.add_parser("delete", parents=[shared], help="サイトの記録を消す")
     delete.add_argument("site")
     delete.add_argument("--yes", action="store_true")

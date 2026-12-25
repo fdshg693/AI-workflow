@@ -291,6 +291,35 @@ def test_past_goals_are_shown_to_the_goal_maker(play):
     assert "前の評価で確かめた目的" in text(play(quiet()), "goals")
 
 
+def test_export_for_the_one_who_fixes(play, capsys):
+    def placed(data):
+        for item in data["findings"]:
+            item |= {"top": 10, "bottom": 20}
+        return data
+
+    found = [finding(problem="甲"), finding(problem="乙", severity="high"), finding()]
+    review = play(quiet(*found, check=checked(placed)))
+    args = ["--data", str(play.site.data), play.site.name]
+    assert cli.main(["feedback", *args, "K3=外れ"]) == 0
+
+    def export(*ids):
+        assert cli.main(["export", *args, *ids]) == 0
+        [path] = sorted(play.site.home.glob("exports/*.md"))[-1:]
+        text = path.read_text("utf-8")
+        path.unlink()
+        return text, re.findall(r"^## (K\d+)", text, re.M)
+
+    text, found = export()
+    assert found == ["K1", "K2"] and "外れ" not in text  # K1 は重いので、1 番になった乙
+    image = re.search(r"`(reviews/.+?\.jpg)` の 10〜20%", text)[1]
+    assert (play.site.home / image).is_file() and review.state["id"] in image
+    assert play.site.home.resolve().as_posix() in text
+    text, found = export("k2", "K3", "K2")
+    assert found == ["K2", "K3"] and "持ち主の判断: 外れ" in text
+    assert cli.main(["export", *args, "K1", "K9"]) == 2
+    assert not list(play.site.home.glob("exports/*.md"))
+
+
 # --- 今までの評価の取り込み ---
 
 

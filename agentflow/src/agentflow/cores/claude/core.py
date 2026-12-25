@@ -393,6 +393,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             max_turns=limits.max_turns,
             max_budget_usd=limits.max_budget_usd,
             setting_sources=[],
+            # setting_sources では外れない、アカウントのコネクタ（Gmail など）も読み込ませない
+            strict_mcp_config=True,
             hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
             effort=options.effort,

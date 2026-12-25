@@ -72,7 +72,17 @@ def walk(ai: Ai, mat: Material, record: dict, max_steps: int, save: Callable[[],
     """``record`` に 1 歩ずつ書き足す。途中で止まっても、そこまでの道のりが残る。
 
     outcome: reached（達成）/ wrong_end（違う画面で達成したと思った）/ gave_up / too_long / failed
+    / hidden（見せない設定の画面に当たって失敗した。サイトのせいとは言えない）
     """
+    _walk(ai, mat, record, max_steps, save)
+    if record["outcome"] in ("wrong_end", "gave_up", "too_long"):
+        if any(step.get("kind") == "hidden" for step in record["steps"]):
+            record["outcome"] = "hidden"
+        elif record["outcome"] == "too_long":
+            record["passed"] = arrival(record) is not None
+
+
+def _walk(ai: Ai, mat: Material, record: dict, max_steps: int, save: Callable[[], None]) -> None:
     goal, steps = record["goal"], record["steps"]
     here = mat.ids[mat.start]
     history: list[str] = []
@@ -95,14 +105,13 @@ def walk(ai: Ai, mat: Material, record: dict, max_steps: int, save: Callable[[],
         step = {"page": here, "name": mat.name(here), **answer}
         steps.append(step)
         if answer["action"] == "done":
-            record["outcome"] = "reached" if here in goal["success"] else "wrong_end"
+            # 目的の画面に着いてから、さらに詳しい画面へ進んで終えてもよい
+            record["outcome"] = "wrong_end" if arrival(record) is None else "reached"
         elif answer["action"] == "give_up":
             record["outcome"] = "gave_up"
         if record["outcome"]:
             save()
             return
-        if here in goal["success"]:
-            record["passed"] = True  # 目的の画面にいるのに、気づかずに離れた
         title = f"「{mat.name(here)}」の画面で、"
         if answer["action"] == "back":
             here = history.pop()
@@ -123,6 +132,12 @@ def walk(ai: Ai, mat: Material, record: dict, max_steps: int, save: Callable[[],
     record["outcome"] = "too_long"
 
 
+def arrival(record: dict) -> int | None:
+    """目的の画面に初めて着いたのは、何歩目か（0 から）。"""
+    success = record["goal"]["success"]
+    return next((n for n, s in enumerate(record["steps"]) if s["page"] in success), None)
+
+
 def moves(record: dict) -> int:
-    """画面が変わった回数。最短と比べる。"""
-    return sum(1 for step in record["steps"] if step.get("to"))
+    """画面が変わった回数。目的の画面に着いていれば、着くまでの回数。最短と比べる。"""
+    return sum(1 for step in record["steps"][: arrival(record)] if step.get("to"))

@@ -20,7 +20,10 @@ def resolve(run: Run, url: str) -> str:
 
 
 def page_names(run: Run, known: list[str]) -> dict[str, str]:
-    """見出し、そこへのリンクの表示名、パスの順。多くのページで同じ見出しは名前に使わない。"""
+    """見出し、そこへのリンクの表示名、パスの順。多くのページで同じ見出しは名前に使わない。
+
+    入口だけは、リンクの表示名が「戻る」などになりやすいので、見出しが無ければタイトルを使う。
+    """
     texts: dict[str, Counter] = defaultdict(Counter)
     ok = {url: page for url, page in run.pages.items() if page["state"] == "ok"}
     for page in ok.values():
@@ -37,6 +40,8 @@ def page_names(run: Run, known: list[str]) -> dict[str, str]:
         heading = first.get(url, "")
         if heading and repeated[heading] > max(1, len(ok) // 3):
             heading = ""
+        if not heading and url == resolve(run, run.start) and url in ok:
+            heading = ok[url]["title"]
         linked = texts[url].most_common(1)
         path = url.split("/", 3)[-1]
         names[url] = heading or (linked[0][0] if linked else "") or f"/{path}"

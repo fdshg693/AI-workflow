@@ -42,7 +42,7 @@ const page = id => el('a', { href: D.urls[id], target: '_blank', rel: 'noopener 
 const section = (title, note, ...body) => $('main').append(el('section', {}, el('h2', { textContent: title }), note ? p(note, 'sub') : null, ...body));
 const ref = no => el('a', { href: `#f${no}`, textContent: `${no}` });
 const SEVERITY = { high: '重い', medium: '中くらい', low: '軽い' };
-const OUTCOME = { reached: '達成した', wrong_end: '違う画面で達成したと思った', gave_up: '諦めた', too_long: '着けなかった', failed: '確かめられなかった', '': '途中で止まった' };
+const OUTCOME = { reached: '達成した', wrong_end: '違う画面で達成したと思った', gave_up: '諦めた', too_long: '着けなかった', failed: '確かめられなかった', hidden: '確かめられなかった（見せない設定の画面に当たった）', '': '途中で止まった' };
 
 $('title').textContent = document.title = `${new URL(D.site).host} の評価`;
 $('sub').textContent = `評価 ${D.id}（巡回 ${D.run}）。感想は、番号と一言で返せます。例: 3 は当たり、5 は外れ、7 は好みの問題`;
@@ -97,7 +97,7 @@ const walk = (w, i) => {
     p(`${w.goal.visitor}。想定した最短の道（${w.least} 回）: ${w.path.join(' → ')}`, 'sub'));
   if (w.note) card.append(p(w.note, 'sub'));
   if (w.numbers.length) card.append(el('p', {}, '指摘: ', ...w.numbers.flatMap((n, j) => [j ? '、' : '', ref(n)])));
-  if (w.steps.length) card.append(el('details', { open: w.outcome !== 'reached' || w.moves > w.least }, el('summary', { textContent: `実際の道（画面の移動 ${w.moves} 回）` }), el('ol', {}, ...w.steps.map(step))));
+  if (w.steps.length) card.append(el('details', { open: w.outcome !== 'reached' || w.moves > w.least }, el('summary', { textContent: `実際の道（${w.arrived ? '目的の画面に着くまで' : '画面の移動'} ${w.moves} 回）` }), el('ol', {}, ...w.steps.map(step))));
   else if (!w.outcome) card.append(p('まだ歩いていません。', 'sub'));
   return card;
 };

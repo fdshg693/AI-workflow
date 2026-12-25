@@ -290,11 +290,15 @@ def test_wanted_goals_come_first(review):
 
 
 def test_hidden_pages_are_never_shown(review):
-    state, core, _ = review(
+    state, core, page = review(
         [goals("005"), looked(), looked(), step("link", 2), step("done")],
         only=SiteSettings(hide=("/about",)),
     )
     assert state["walks"][0]["steps"][0]["kind"] == "hidden"
+    # 見せない設定のせいかもしれないので、指摘にも失敗の数にも入れない
+    assert state["walks"][0]["outcome"] == "hidden"
+    assert [f["kind"] for f in state["findings"]] == ["事実"]
+    assert "ほかに" not in ids(page)[0]["headline"][1]
     folders = {r.workdir for r in core.requests}
     assert not any(p.name.startswith("003") for f in folders for p in f.iterdir())
     assert "003" not in (core.requests[0].workdir / "task.md").read_text("utf-8")
@@ -316,6 +320,41 @@ def test_trouble_on_the_right_page_is_not_getting_lost(review):
     walking = [step("link", 1), step("link", 1), step("done", None, thin)]
     state, *_ = review([goals("005"), looked(), looked(), *walking])
     assert [f["kind"] for f in state["findings"]] == ["事実", "説明"]
+
+
+def test_going_deeper_after_arriving_is_still_reached(review):
+    thin = {"what": "どれか分からない", "better": "説明を足す"}
+    walking = [step("link", 1), step("link", 1, thin), step("done")]
+    state, _, page = review([goals("002"), looked(), looked(), *walking])
+    [walk] = ids(page)[0]["walks"]
+    assert (walk["outcome"], walk["passed"]) == ("reached", False)
+    assert (walk["moves"], walk["least"], walk["arrived"]) == (1, 1, True)
+    assert [f["kind"] for f in state["findings"]] == ["事実", "説明"]
+
+
+def test_giving_up_on_the_right_page_is_not_reached(review):
+    lost = {"what": "値段が無い", "better": "値段を書く"}
+    state, *_ = review(
+        [goals("002"), looked(), looked(), step("link", 1), step("give_up", None, lost)]
+    )
+    assert state["walks"][0]["outcome"] == "gave_up"
+    assert [(f["kind"], f["severity"]) for f in state["findings"]][0] == ("説明", "high")
+
+
+def test_trouble_after_a_hidden_page_is_not_reported(review):
+    confused = [{"what": f"迷い {n}", "better": "直す"} for n in range(3)]
+    walking = [step("link", 2, confused[0]), step("link", 1, confused[1]), step("done")]
+    state, *_ = review(
+        [goals("002"), looked(), looked(), *walking], only=SiteSettings(hide=("/about",))
+    )
+    assert state["walks"][0]["outcome"] == "reached"
+    texts = [text for f in state["findings"] for text in f["before"]]
+    assert "迷い 0" in texts and "迷い 1" not in texts
+
+
+def test_start_page_is_not_named_after_a_back_link(review):
+    _, _, page = review([goals("005"), looked(), looked(), step("done")])
+    assert ids(page)[0]["names"]["001"] == "共通のタイトル"
 
 
 def test_checker_merges_drops_and_ranks(review):

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from site_review.material import Material
-from site_review.walk import moves
+from site_review.walk import arrival, moves
 
 ORDER = {"high": 0, "medium": 1, "low": 2}
 TOP = 5
+UNSURE = ("", "failed", "hidden")  # 移動の良し悪しを言えない結果
 
 
 def _from_walks(mat: Material, walks: list[dict]) -> list[dict]:
@@ -14,7 +15,7 @@ def _from_walks(mat: Material, walks: list[dict]) -> list[dict]:
     result = []
     for number, walk in enumerate(walks, 1):
         goal, outcome = walk["goal"], walk["outcome"]
-        if outcome in ("", "failed"):
+        if outcome in UNSURE:
             continue
         base = {
             "kind": "移動",
@@ -27,13 +28,16 @@ def _from_walks(mat: Material, walks: list[dict]) -> list[dict]:
         }
         lost = outcome != "reached"
         detour = moves(walk) > len(goal["shortest"]) - 1
-        confused = [step for step in walk["steps"] if step["confusion"]]
-        for step in confused:
+        steps, arrived = walk["steps"], arrival(walk)
+        # 見せない画面から戻されたあとの迷いは、設定のせいかもしれないので使わない
+        blocked = next((n for n, s in enumerate(steps) if s.get("kind") == "hidden"), len(steps))
+        confused = [(n, s) for n, s in enumerate(steps) if s["confusion"] and n <= blocked]
+        for index, step in confused:
             result.append(
                 base
                 | {
                     # 着いた画面で困ったのは、道に迷ったのではなく、説明が足りない
-                    "kind": "説明" if step["page"] in goal["success"] else "移動",
+                    "kind": "移動" if arrived is None or index < arrived else "説明",
                     "page": step["page"],
                     "image": f"{step['page']}-desktop-1.jpg",
                     "problem": step["confusion"]["what"],
@@ -115,17 +119,19 @@ def number(findings: list[dict]) -> list[dict]:
 
 def headline(mat: Material, state: dict) -> list[str]:
     """3 行の要約。"""
-    summary, walks = mat.summary, [w for w in state["walks"] if w["outcome"] not in ("", "failed")]
+    summary, walks = mat.summary, [w for w in state["walks"] if w["outcome"] not in UNSURE]
     lines = [
         f"{summary['found']} ページ、{len(summary['groups'])} 種類の画面を見つけ、"
         f"{len(mat.urls)} ページの画像を評価の対象にしました。"
     ]
+    unsure = len(state["walks"]) - len(walks)
     if walks:
         reached = [w for w in walks if w["outcome"] == "reached"]
         direct = [w for w in reached if moves(w) <= len(w["goal"]["shortest"]) - 1]
         lines.append(
             f"移動: 訪問者の目的 {len(walks)} 件のうち {len(reached)} 件を達成し、"
             f"{len(direct)} 件は最短の道でした。"
+            + (f"ほかに {unsure} 件は、確かめられませんでした。" if unsure else "")
         )
     else:
         lines.append("移動: 確かめられた目的はありません。")

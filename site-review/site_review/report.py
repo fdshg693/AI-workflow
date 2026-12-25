@@ -8,7 +8,7 @@ from site_review.findings import TOP, headline
 from site_review.mapview import embed, render
 from site_review.material import Material
 from site_review.store import Run, Site, write_atomic
-from site_review.walk import moves
+from site_review.walk import arrival, moves
 
 TEMPLATE = Path(__file__).parent / "report.html"
 
@@ -22,6 +22,7 @@ def report_data(mat: Material, state: dict) -> dict:
             walk
             | {
                 "moves": moves(walk),
+                "arrived": arrival(walk) is not None,
                 "least": len(goal["shortest"]) - 1,
                 "path": [mat.name(id_) for id_ in goal["shortest"]],
                 "numbers": [f["no"] for f in state["findings"] if len(walks) + 1 in f["goals"]],

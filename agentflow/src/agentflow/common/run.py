@@ -39,6 +39,7 @@ async def run_agent(
     access: Access,
     protected_paths: tuple[Path, ...] = (),
     writable_paths: tuple[Path, ...] | None = None,
+    readable_paths: tuple[Path, ...] | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     run_context: RunContext | None = None,
@@ -49,6 +50,8 @@ async def run_agent(
     - 保護ファイルが変わっていたら元に戻し、AgentResult.violations にパスを入れる（status はコアの値のまま）
     - writable_paths を渡すと、書き込みをその範囲（ファイルかディレクトリ）に限る。相対パスは workdir から。
       事前に拒否できないコア（capabilities.write_scope が False）では、黙って無制限にせず ValueError にする
+    - readable_paths を渡すと、読み取りと検索をその範囲に限る。書き方と、対応しないコア
+      （capabilities.read_scope が False）の扱いは writable_paths と同じ
     - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     """
@@ -56,6 +59,10 @@ async def run_agent(
     if writable_paths is not None and not core.capabilities.write_scope:
         raise ValueError(
             f"コア {core.name} は書き込み範囲の制限（writable_paths）に対応していません"
+        )
+    if readable_paths is not None and not core.capabilities.read_scope:
+        raise ValueError(
+            f"コア {core.name} は読み取り範囲の制限（readable_paths）に対応していません"
         )
     log_file = Path(log_file or default_log_file())
     prepare_log_dir(log_file.parent)
@@ -65,6 +72,8 @@ async def run_agent(
     protected += tuple(p for p in state_protected_paths(workdir) if p not in protected)
     if writable_paths is not None:
         writable_paths = tuple(dict.fromkeys((workdir / p).resolve() for p in writable_paths))
+    if readable_paths is not None:
+        readable_paths = tuple(dict.fromkeys((workdir / p).resolve() for p in readable_paths))
     if system_prompt and core.capabilities.system_prompt == "prepend":
         prompt, system_prompt = prepend_system_prompt(system_prompt, prompt), None
     session_id: str | None = None
@@ -96,6 +105,7 @@ async def run_agent(
         provider=resolved.provider,
         protected_paths=protected,
         writable_paths=writable_paths,
+        readable_paths=readable_paths,
         timeout_seconds=resolved.timeout_seconds,
         on_event=handle_event,
         log_dir=log_file.parent,

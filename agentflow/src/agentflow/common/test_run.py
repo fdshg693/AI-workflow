@@ -146,6 +146,23 @@ def test_writable_paths_need_a_supporting_core(tmp_path):
     assert core.requests == []
 
 
+def test_readable_paths_are_passed_only_to_a_supporting_core(tmp_path):
+    caps = CoreCapabilities(
+        can_disable_shell=True, protection="pre-deny", system_prompt="native", read_scope=True
+    )
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(), FakeStep()], capabilities=caps)
+    go(resolved, workdir, log, readable_paths=(".", workdir))
+    assert core.requests[0].readable_paths == (workdir.resolve(),)
+    go(resolved, workdir, log)
+    assert core.requests[1].readable_paths is None
+
+    (tmp_path / "other").mkdir()
+    core, resolved, workdir, log = setup(tmp_path / "other", [FakeStep()])
+    with pytest.raises(ValueError, match="readable_paths"):
+        go(resolved, workdir, log, readable_paths=(workdir,))
+    assert core.requests == []
+
+
 def test_timeout(tmp_path):
     core, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=5)], timeout=0.05)
     got = go(resolved, workdir, log)

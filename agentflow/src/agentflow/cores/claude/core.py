@@ -51,6 +51,9 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # ResultMessage.subtype のうち、上限で止まったもの。
 LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
 DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
+# CLI の出力 1 行の上限。SDK の既定は 1MB で、超えると run() ごと落ちる。CLI は Read した画像を
+# base64 で 1 行に 2 回入れるので、既定では約 390KB の画像で超える。
+MAX_BUFFER_SIZE = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -395,6 +398,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             setting_sources=[],
             # setting_sources では外れない、アカウントのコネクタ（Gmail など）も読み込ませない
             strict_mcp_config=True,
+            max_buffer_size=MAX_BUFFER_SIZE,
             hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
             effort=options.effort,

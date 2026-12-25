@@ -198,6 +198,7 @@ agentflow runs show <run_id> --iteration N [--events] [--prompt]  # state の差
 
 - `access` ごとに `tools=` でモデルに見せるツールを列挙する（read-only: Read/Glob/Grep、workspace-write: ＋Write/Edit）。Bash は見せない。`permission_mode = acceptEdits`、`setting_sources = []`（設定では変えない）
 - `strict_mcp_config = True` で MCP サーバーを読み込ませない。claude CLI のログインで動かすと、`setting_sources = []` でもアカウントのコネクタ（Gmail・Calendar など）のツールがモデルに見え、1 回あたり約 4.7 万トークンを使っていた（2026-12-25 に実測）
+- `max_buffer_size` を 32MB にしている。SDK の既定（1MB）では、約 390KB を超える画像を Read しただけで `CLIJSONDecodeError` になる。CLI が画像を base64 で 1 行に 2 回入れるため（2026-12-26 に実測）
 - `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - `writable_paths`（`run_agent()` の引数。既定は制限なし）を渡すと、その外への Write / Edit を PreToolUse フックで拒否する。読み取りは制限しない。リンクと `..` は解決してから比べ、名前だけの一致では判定しない。対応するコアは今は claude だけ（`capabilities.write_scope`）で、ほかのコアに渡すと `ValueError`
 - `readable_paths` を渡すと、その外の Read / Glob / Grep（と編集）を PreToolUse フックで拒否する。パスを省いた検索は作業ディレクトリの読み取りとみなし、`..` を含む glob は拒否する。対応するコアは今は claude だけ（`capabilities.read_scope`）で、ほかのコアに渡すと `ValueError`。拒否するのはツールの呼び出しだけなので、信用できない文字列はプロンプトに入れず、範囲の中のファイルとして渡す（`@パス` の展開は対象外で、未確認）

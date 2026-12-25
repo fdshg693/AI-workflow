@@ -282,6 +282,7 @@ def test_readable_scope_hook(tmp_path):
 def test_build_options(tmp_path, monkeypatch):
     ro = CORE.build_options(request(tmp_path, access="read-only"), sdk)
     assert ro.tools == ["Read", "Glob", "Grep"] and "Bash" not in ro.allowed_tools
+    assert ro.max_buffer_size >= 16 * 1024 * 1024  # 大きい画像を Read しても落ちない
     assert ro.strict_mcp_config and not ro.mcp_servers  # アカウントのコネクタを見せない
     assert ro.setting_sources == [] and ro.hooks is None and ro.disallowed_tools == []
     assert (ro.max_turns, ro.max_budget_usd, ro.cwd) == (3, 0.5, str(tmp_path))

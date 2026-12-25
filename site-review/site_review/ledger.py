@@ -112,6 +112,22 @@ def _build(site: Site, log: Callable[[str], None]) -> dict:
 # --- 記録する ---
 
 
+def _merge(data: dict, entries: list[dict]) -> dict:
+    """同じ指摘と分かったものを、いちばん小さい番号にまとめる。文面は、最後に挙がったもの。"""
+    entry = min(entries, key=lambda e: int(e["id"][1:]))
+    newest = max(entries, key=lambda e: max(e["history"]))
+    kept = {"id": entry["id"], "merged": entry["merged"], "history": entry["history"]}
+    for other in entries:
+        if other is not entry:
+            kept["history"] += other["history"]
+            kept["merged"] += [other["id"], *other["merged"]]
+            data["findings"].remove(other)
+    entry |= newest | kept
+    if any(e["status"] == "open" for e in entries):
+        entry |= {"status": "open", "fixed": None}
+    return entry
+
+
 def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: list[dict]) -> set:
     """``shown`` の指摘を台帳に入れ、台帳の番号と変化を書き足す。触れた番号を返す。"""
     review, touched = state["id"], set()
@@ -120,13 +136,8 @@ def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: lis
         by_id = {entry["id"]: entry for entry in data["findings"]}
         old = [by_id[id_] for id_ in dict.fromkeys(finding["same_as"])]
         if old:
-            entry = min(old, key=lambda e: int(e["id"][1:]))
             change = "back" if all(e["status"] == "fixed" for e in old) else "again"
-            for other in old:
-                if other is not entry:
-                    entry["history"] += other["history"]
-                    entry["merged"] += [other["id"], *other["merged"]]
-                    data["findings"].remove(other)
+            entry = _merge(data, old)
         else:
             entry, change = {"id": f"K{data['next']}", "history": [], "merged": []}, "new"
             entry["verdict"] = None
@@ -305,6 +316,18 @@ class Ledger:
         """新しい台帳を返す。``state`` に、出す指摘と前回との差を書く。"""
         data = sync(self.site, copy.deepcopy(self.data))
         by_id = {entry["id"]: entry for entry in data["findings"]}
+        answers = dict(checked["known"])
+        for group in checked["duplicates"]:
+            # 持ち主が「外れ」としたものと、そうでないものは、まとめない
+            for judged in (True, False):
+                same = [by_id[id_] for id_ in group if _missed(by_id[id_]) is judged]
+                if len(same) < 2:
+                    continue
+                entry = _merge(data, same)
+                given = [answers[e["id"]] for e in same if e["id"] in answers]
+                by_id |= {e["id"]: entry for e in same}
+                if given:
+                    answers[entry["id"]] = given[0]
         review, run = state["id"], self.mat.run
         facts = [e for e in data["findings"] if e["kind"] == FACT]
         shown, muted = [], []
@@ -319,7 +342,6 @@ class Ledger:
         first, before = not data["reviews"], self.unseen()
         touched = _record(data, state, run, self.types, shown)
 
-        answers = dict(checked["known"])
         # 開いていないページが残る巡回では、壊れたリンクが直ったとは言えない
         if not any(f["fact"] for f in checked["findings"]) and not self.mat.summary["limited"]:
             reason = "巡回で、開けないリンクが見つからなかった"

@@ -162,6 +162,23 @@ def _merge(
     }
 
 
+def _duplicates(data: Any, known: list[dict]) -> list[list[str]]:
+    """台帳の中で、同じ問題を指しているものの組。"""
+    raw = data.get("duplicates", [])
+    types = {item["id"]: set(item["types"]) for item in known}
+    if not isinstance(raw, list) or any(not isinstance(group, list) for group in raw):
+        raise OutputError('duplicates は、番号の配列の配列にしてください（例: [["K3", "K8"]]）')
+    ids = [id_ for group in raw for id_ in group]
+    if unknown := [id_ for id_ in ids if not isinstance(id_, str) or id_ not in types]:
+        raise OutputError(f"duplicates に、前の評価までの指摘に無い番号があります: {unknown}")
+    if len(ids) != len(set(ids)):
+        raise OutputError("duplicates に、同じ番号が 2 回あります")
+    for group in raw:
+        if any(not types[group[0]] & types[id_] for id_ in group):
+            raise OutputError(f"duplicates の {', '.join(group)} は、別の種類の画面の指摘です")
+    return [sorted(group, key=lambda id_: int(id_[1:])) for group in raw if len(group) > 1]
+
+
 def _old_answers(data: Any, known: list[dict], matched: list[str]) -> dict[str, dict]:
     """残っているかの答え。今回の指摘と同じとしたものは、残っているので答えなくてよい。"""
     raw = data.get("known", [])
@@ -212,20 +229,37 @@ def parse(
             f"1 から {len(findings)} の指摘を、findings の from か dropped に 1 回ずつ入れてください。"
             f"入っていた番号: {sorted(used)}"
         )
+    groups = _duplicates(data, known)
+    lead = {id_: group[0] for group in groups for id_ in group}
+    for finding in kept:
+        # 台帳の中で同じとされたものは、代表の 1 つとして扱う
+        finding["same_as"] = list(dict.fromkeys(lead.get(i, i) for i in finding["same_as"]))
     matched = [id_ for finding in kept for id_ in finding["same_as"]]
     if twice := sorted({id_ for id_ in matched if matched.count(id_) > 1}):
         raise OutputError(
             f"{', '.join(twice)} を、2 つの指摘の same_as に書いています。"
             "同じ指摘なら 1 件にまとめ、別の問題なら、近いほうだけに書いてください"
         )
-    return {"findings": kept, "dropped": removed, "known": _old_answers(data, known, matched)}
+    matched += [id_ for group in groups if group[0] in matched for id_ in group]
+    answers = _old_answers(data, known, matched)
+    for group in groups:
+        if len({answers[i]["state"] == "gone" for i in group if i in answers}) > 1:
+            raise OutputError(f"{', '.join(group)} は同じ指摘なのに、known の答えが食い違います")
+    return {"findings": kept, "dropped": removed, "known": answers, "duplicates": groups}
 
 
 def check(ai: Ai, mat: Material, findings: list[dict], book: Ledger) -> dict:
     """確かめた結果。``done`` が偽なら、``findings`` は確かめる前のまま。"""
     known = book.known(findings)
     if not findings and not known:
-        return {"done": True, "note": "", "findings": [], "dropped": [], "known": {}}
+        return {
+            "done": True,
+            "note": "",
+            "findings": [],
+            "dropped": [],
+            "known": {},
+            "duplicates": [],
+        }
     olds = {item["id"]: _old_images(mat, item) for item in known if item["ask"]}
     images = _images(mat, findings)
     for shots in olds.values():
@@ -242,5 +276,12 @@ def check(ai: Ai, mat: Material, findings: list[dict], book: Ledger) -> dict:
             lambda data: parse(data, findings, images, known, type_of),
         )
     except CallFailed as exc:
-        return {"done": False, "note": str(exc), "findings": findings, "dropped": [], "known": {}}
+        return {
+            "done": False,
+            "note": str(exc),
+            "findings": findings,
+            "dropped": [],
+            "known": {},
+            "duplicates": [],
+        }
     return {"done": True, "note": "", **answer}

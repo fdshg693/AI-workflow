@@ -158,6 +158,31 @@ def test_two_old_entries_become_one(play):
     assert ledger.locate(book(play), "K2") == (second.state["id"], 1)
 
 
+def test_old_entries_that_say_the_same_are_merged(play):
+    def pair(*group, **states):
+        def change(data):
+            for item in data["known"]:
+                item["state"] = states.get(item["id"], "there")
+            return data | {"duplicates": [list(group)]}
+
+        return checked(change)
+
+    first = play(quiet(finding(problem="甲"), finding(problem="甲と同じ"), finding(problem="乙")))
+    second = play(quiet(check=pair("K2", "K1")))
+    assert [(e["id"], e["times"], e["how"]) for e in second.state["diff"]["left"]] == [
+        ("K1", 1, "there"),
+        ("K3", 1, "there"),
+    ]
+    assert ledger.locate(book(play), "K2") == (first.state["id"], 2)
+    # 同じなのに答えが食い違えば、使わない
+    split = [pair("K1", "K3", K1="gone"), pair("K1", "K3", K1="gone")]
+    third = play([*quiet()[:-1], *split])
+    assert not third.state["check"]["done"] and len(book(play)["findings"]) == 2
+    fourth = play(quiet(check=pair("K1", "K3", K1="gone", K3="gone")))
+    assert [e["id"] for e in fourth.state["diff"]["fixed"]] == ["K1"]
+    assert fourth.state["diff"]["left"] == []
+
+
 def test_broken_links_are_matched_without_the_checker(play):
     first = play(quiet(target="005"), site=SITE)
     assert [f["ledger"] for f in first.state["findings"]] == ["K1"]

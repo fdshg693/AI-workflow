@@ -46,7 +46,9 @@ def _images(mat: Material, findings: list[dict]) -> dict[str, Path]:
     return images
 
 
-def _old_lines(mat: Material, known: list[dict], olds: dict[str, dict[str, Path]]) -> list[str]:
+def _old_lines(
+    mat: Material, known: list[dict], olds: dict[str, dict[str, Path]], numbers: dict[str, int]
+) -> list[str]:
     lines = ["# 前の評価までの指摘", ""]
     for item in known:
         names = "、".join(f"{id_}「{mat.name(id_)}」" for id_ in item["pages"])
@@ -54,6 +56,7 @@ def _old_lines(mat: Material, known: list[dict], olds: dict[str, dict[str, Path]
             f"## {item['id']}（{item['kind']}、{item['severity']}）",
             "",
             f"- 画面: {names or '今回は開いていない'}",
+            f"- 画面の種類: {'、'.join(str(numbers[label]) for label in item['types'])}",
             f"- 問題: {item['problem']}",
         ]
         if item["ask"]:
@@ -70,7 +73,11 @@ def task(
     known: list[dict],
     olds: dict[str, dict[str, Path]],
     tastes: list[str],
+    type_of: Callable[[str], str],
 ) -> str:
+    # 種類の名前はパスの形なので、番号に置き換えて見せる
+    labels = [type_of(f["page"]) for f in findings] + [t for item in known for t in item["types"]]
+    numbers = {label: n for n, label in enumerate(dict.fromkeys(labels), 1)}
     lines = ["# 指摘", "", *([] if findings else ["無い。", ""])]
     for number, f in enumerate(findings, 1):
         where = f"`{f['image']}`"
@@ -80,6 +87,7 @@ def task(
             f"## 指摘 {number}（{f['kind']}、{f['severity']}）",
             "",
             f"- 画面: {f['page']}「{mat.name(f['page'])}」。根拠: {where}",
+            f"- 画面の種類: {numbers[type_of(f['page'])]}",
             f"- 問題: {f['problem']}",
             f"- 困る人: {f['who']}",
             f"- 直し方: {f['fix']}",
@@ -90,7 +98,7 @@ def task(
         if f["kind"] == "事実":
             lines.append("- プログラムが確かめた事実なので、外せない")
         lines.append("")
-    lines += _old_lines(mat, known, olds)
+    lines += _old_lines(mat, known, olds, numbers)
     lines += ["# 画面ごとに測った事実", ""]
     asked = [id_ for item in known if item["ask"] for id_ in item["pages"]]
     for id_ in dict.fromkeys([*(f["page"] for f in findings), *asked]):
@@ -271,7 +279,7 @@ def check(ai: Ai, mat: Material, findings: list[dict], book: Ledger) -> dict:
     try:
         answer = ai.ask(
             "checker",
-            task(mat, findings, images, known, olds, book.judged("taste")),
+            task(mat, findings, images, known, olds, book.judged("taste"), type_of),
             images,
             lambda data: parse(data, findings, images, known, type_of),
         )

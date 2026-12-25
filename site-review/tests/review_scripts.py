@@ -73,7 +73,7 @@ def checked(change=lambda data: data):
     def act(request):
         text = (request.workdir / "task.md").read_text(encoding="utf-8")
         found = re.findall(
-            r"^## 指摘 (\d+)（(.+?)、(\w+)）\n\n- 画面: .+?根拠: `(.+?)`.*?\n- 問題: (.*)",
+            r"^## 指摘 (\d+)（(.+?)、(\w+)）\n\n- 画面: .+?根拠: `(.+?)`.*?\n- 画面の種類: \d+\n- 問題: (.*)",
             text,
             re.M,
         )

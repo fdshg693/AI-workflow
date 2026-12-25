@@ -1,6 +1,7 @@
 """評価をまたぐところ。台帳、見る画面の選び方、続けて回す、途中から続ける。"""
 
 import json
+import re
 
 import pytest
 from PIL import Image
@@ -147,6 +148,15 @@ def test_unusable_matching_is_refused_and_not_recorded(play, change):
     assert second.state["check"]["note"] and second.state["diff"] is None
     assert book(play) == before
     assert [f["problem"] for f in second.state["findings"]] == ["乙", "丙"]
+
+
+def test_checker_is_told_which_screens_can_match(play):
+    play([goals("004"), looked(finding(problem="甲"), finding("002", problem="乙")), *quiet()[2:]])
+    second = play(quiet(finding(problem="丙")))
+    kinds = dict(
+        re.findall(r"^## (指摘 1|K\d).*?画面の種類: (\d+)", text(second, "checker"), re.M | re.S)
+    )
+    assert kinds == {"指摘 1": "1", "K1": "1", "K2": "2"}
 
 
 def test_two_old_entries_become_one(play):

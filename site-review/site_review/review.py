@@ -1,4 +1,4 @@
-"""評価の進行。目的を決め、デザインを見て、歩き、レポートを書く。
+"""評価の進行。目的を決め、デザインを見て、歩き、指摘を確かめ、レポートを書く。
 
 デザインを歩くより先にするのは、歩くだけで費用の上限を使い切らないようにするため。
 途中で止まっても、そこまでの結果でレポートを出す。
@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from site_review import design, findings, goals, walk
+from site_review import check, design, findings, goals, walk
 from site_review.ai import Ai, CallFailed, Stop
 from site_review.material import Material
 from site_review.report import write_report
@@ -57,6 +57,7 @@ class Review:
             "dropped": [],
             "design": {"pages": {}, "findings": [], "good": [], "failed": [], "left": []},
             "walks": [],
+            "check": {"done": False, "note": "そこまで進まなかった", "dropped": []},
             "calls": [],
             "findings": [],
         }
@@ -75,7 +76,9 @@ class Review:
             state |= {"status": exc.status, "reason": str(exc)}
         except KeyboardInterrupt:
             state |= {"status": "interrupted", "reason": "中断しました"}
-        state["findings"] = findings.collect(self.mat, state)
+        if not state["check"]["done"]:
+            state["findings"] = findings.collect(self.mat, state)
+        state["findings"] = findings.number(state["findings"])
         self.save()
         self.ai.finish()
         return write_report(self.site, self.run_record, self.mat, state, self.home)
@@ -109,3 +112,8 @@ class Review:
             self.log(f"歩きます（{number}/{len(chosen)}）: {record['goal']['goal']}")
             walk.walk(self.ai, mat, record, self.settings.max_steps, self.save)
             self.save()
+
+        self.log("指摘を確かめます")
+        result = check.check(self.ai, mat, findings.collect(mat, state))
+        state["findings"] = result.pop("findings")
+        state["check"] = result

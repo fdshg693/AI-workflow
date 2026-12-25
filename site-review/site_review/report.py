@@ -24,11 +24,7 @@ def report_data(mat: Material, state: dict) -> dict:
                 "moves": moves(walk),
                 "least": len(goal["shortest"]) - 1,
                 "path": [mat.name(id_) for id_ in goal["shortest"]],
-                "numbers": [
-                    f["no"]
-                    for f in state["findings"]
-                    if f.get("goal") == len(walks) + 1 and f["kind"] == "移動"
-                ],
+                "numbers": [f["no"] for f in state["findings"] if len(walks) + 1 in f["goals"]],
             }
         )
     design = state["design"]
@@ -49,6 +45,7 @@ def report_data(mat: Material, state: dict) -> dict:
         "urls": mat.urls,
         "findings": state["findings"],
         "good": design["good"],
+        "check": state["check"],
         "walks": walks,
         "dropped": state["dropped"],
         "unseen": {

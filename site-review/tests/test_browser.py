@@ -21,7 +21,10 @@ PAGES = {
       <a href="/wide">広い</a><a href="/dialog">確認</a><a href="/file.zip">ZIP</a>
       <a href="/download">保存</a><a href="/late#x">遅い</a><iframe src="/frame"></iframe>
       <button>押す</button></main>""",
-    "/new": "<h1>移動先</h1>",
+    "/new": """<h1>移動先</h1><details><summary style="list-style:none">詳しく</summary><input>
+      <button>中のボタン</button><a href="/late">中のリンク</a></details>
+      <div style="background:#fff"><p style="color:#bbb;font-size:10px">薄くて小さい</p></div>
+      <p>文の中の<a href="/late">リンク</a></p><button style="height:15px;padding:0">低い</button>""",
     "/frame": "<h1>枠の中</h1>",
     "/spa": "<script>setTimeout(() => history.replaceState(null, '', '/'), 50)</script>",
     "/wide": "<h1>広い</h1><div style='width:3000px'>x</div><script>throw new Error('壊れた')</script>",
@@ -90,6 +93,21 @@ def test_real_browser(tmp_path):
     assert wide["views"]["mobile"]["overflow_x"] > 2000
     assert "壊れた" in wide["errors"][0]["text"]
     assert data["pages"][f"{base}/"]["states"] == ["押す"]
+    folded = data["pages"][f"{base}/new"]
+    assert folded["states"] == ["低い"]
+    assert [link["visible"] for link in folded["links"]] == [False, True]
+    for facts in folded["views"].values():
+        [item] = facts["folded"]
+        assert (item["text"], item["mark"], item["fields"], item["buttons"]) == (
+            "詳しく",
+            False,
+            1,
+            1,
+        )
+        assert [(f["text"], f["ratio"]) for f in facts["faint"]] == [("薄くて小さい", 1.9)]
+        assert [(f["text"], f["size"]) for f in facts["small"]] == [("薄くて小さい", 10)]
+        assert "低い" in [t["text"] for t in facts["tiny"]]
+        assert "リンク" not in [t["text"] for t in facts["tiny"]]
     assert data["pages"][f"{base}/frame"]["embedded"]
     for page in data["pages"].values():
         images = site.run_dir(run.id) / "pages" / page["id"]

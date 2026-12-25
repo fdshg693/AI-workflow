@@ -39,7 +39,8 @@ async page => {
       };
       const visible = el => {
         const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+        // checkVisibility: what sits in a closed <details> still has a size
+        return r.width > 0 && r.height > 0 && el.checkVisibility({ visibilityProperty: true });
       };
       const landmark = (el, selector) => { const hit = el.closest(selector); return hit && !hit.closest('main,article,section'); };
       const region = el => {

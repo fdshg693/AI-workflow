@@ -75,6 +75,26 @@ def finding(page="001", **values):
     } | values
 
 
+def checked(change=lambda data: data):
+    """確かめる役の台本。既定では、task.md の指摘を全部そのまま残す。"""
+    step = FakeStep()
+
+    def act(request):
+        text = (request.workdir / "task.md").read_text(encoding="utf-8")
+        found = re.findall(
+            r"^## 指摘 (\d+)（(.+?)、(\w+)）\n\n- 画面: .+?根拠: `(.+?)`", text, re.M
+        )
+        items = [
+            {"from": [int(no)], "image": image, "top": None, "bottom": None, "severity": severity}
+            | {"problem": f"確かめた {no}", "who": "人", "fix": "直す"}
+            for no, _, severity, image in found
+        ]
+        step.result = answer(change({"findings": items, "dropped": []})).result
+
+    step.action = act
+    return step
+
+
 def fake_settings(tmp_path, steps, cost=3, read_scope=True):
     core = FakeCore(
         steps,
@@ -113,9 +133,9 @@ SITE = {
 
 @pytest.fixture
 def review(crawl, tmp_path):
-    def start(steps, cost=3, site=SITE, only=None, **options):
-        run = crawl(crawl.fake(site))
-        core, loaded = fake_settings(tmp_path, steps, cost)
+    def start(steps, cost=3, site=SITE, only=None, check=None, browser=None, **options):
+        run = crawl((browser or crawl.fake)(site))
+        core, loaded = fake_settings(tmp_path, [*steps, *(check or [checked()])], cost)
         result = Review(
             crawl.site, run, loaded, only or SiteSettings(), log=lambda _: None, **options
         )
@@ -123,6 +143,7 @@ def review(crawl, tmp_path):
         assert page.is_file() and (page.parent / "map.html").is_file()
         return result.state, core, page
 
+    start.fake = crawl.fake
     return start
 
 
@@ -151,7 +172,7 @@ def test_whole_path(review):
     assert (walk["outcome"], walk["moves"], walk["least"]) == ("reached", 2, 2)
     # 壊れたリンク（中くらい）が、軽い指摘より前に来る
     assert [(f["no"], f["kind"]) for f in data["findings"]] == [(1, "事実"), (2, "デザイン")]
-    assert data["cost"] == pytest.approx(0.6) and data["models"] == ["real"]
+    assert data["cost"] == pytest.approx(0.7) and data["models"] == ["real"]
     assert core.steps == []
 
 
@@ -183,13 +204,14 @@ def test_links_that_cannot_be_opened_return_to_the_same_page(review):
     assert [s.get("kind") for s in walk["steps"]] == ["broken", "outside", None]
     assert {s["page"] for s in walk["steps"]} == {"001"} and walk["outcome"] == "gave_up"
     top = ids(page)[0]["findings"][0]
-    assert (top["severity"], top["kind"], top["fix"]) == ("high", "移動", lost["better"])
+    assert (top["severity"], top["kind"], top["goals"]) == ("high", "移動", [1])
+    assert top["before"] == [lost["what"]]
 
 
 def test_wrong_end_detour_and_passing_by(review):
     state, *_ = review([goals("005"), looked(), looked(), step("link", 2), step("done")])
     assert state["walks"][0]["outcome"] == "wrong_end"
-    assert "想定は" in next(f for f in state["findings"] if f["kind"] == "移動")["problem"]
+    assert "想定は" in next(f for f in state["findings"] if f["kind"] == "移動")["before"][0]
 
     walking = [step("link", 1), step("link", 1), step("back"), step("link", 1)]
     state, *_ = review([goals("005"), looked(), looked(), *walking])
@@ -284,6 +306,88 @@ def test_report_does_not_let_the_site_break_out(review):
     }
     _, _, page = review([goals("005"), looked(), looked(), step("done")], site=site)
     assert "</script><b>" not in page.read_text(encoding="utf-8")
+
+
+# --- 指摘を確かめる ---
+
+
+def test_trouble_on_the_right_page_is_not_getting_lost(review):
+    thin = {"what": "大きさが無い", "better": "大きさを書く"}
+    walking = [step("link", 1), step("link", 1), step("done", None, thin)]
+    state, *_ = review([goals("005"), looked(), looked(), *walking])
+    assert [f["kind"] for f in state["findings"]] == ["事実", "説明"]
+
+
+def test_checker_merges_drops_and_ranks(review):
+    def change(data):
+        # 1 は壊れたリンク（事実）、2〜4 はデザイン
+        items = {f["from"][0]: f for f in data["findings"]}
+        merged = items[4] | {"from": [4, 2], "severity": "high", "top": 5, "bottom": 9}
+        return {"findings": [items[1], merged], "dropped": [{"no": 3, "reason": "写っている"}]}
+
+    found = [finding(problem="甲"), finding(problem="乙"), finding("005", problem="丙")]
+    state, core, page = review(
+        [goals("005"), looked(*found), looked(), step("link", 1), step("link", 1), step("done")],
+        check=[checked(change)],
+    )
+    first, second = ids(page)[0]["findings"]
+    assert (first["no"], first["before"], first["also"]) == (1, ["丙", "甲"], ["001"])
+    assert (first["page"], first["top"], first["severity"]) == ("005", 5, "high")
+    assert second["kind"] == "事実"
+    [gone] = ids(page)[0]["check"]["dropped"]
+    assert (gone["problem"], gone["reason"]) == ("乙", "写っている")
+    shown = {p.name for p in core.requests[-1].workdir.iterdir()}
+    assert "005-desktop-1.jpg" in shown
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d | {"findings": d["findings"][1:]},  # 抜け
+        lambda d: d | {"findings": [*d["findings"], d["findings"][0]]},  # 重なり
+        lambda d: (
+            d
+            | {
+                "findings": [f for f in d["findings"] if f["from"] != [2]],
+                "dropped": [{"no": 2, "reason": "事実を外す"}],
+            }
+        ),
+        lambda d: d | {"findings": [f | {"image": "009-desktop-1.jpg"} for f in d["findings"]]},
+        lambda d: d | {"findings": [f | {"from": [9]} for f in d["findings"]]},
+    ],
+)
+def test_unusable_check_keeps_the_findings(review, change):
+    state, core, page = review(
+        [goals("005"), looked(finding(problem="元の文")), looked(), step("done")],
+        check=[checked(change), checked(change)],
+    )
+    assert state["status"] == "done" and not state["check"]["done"] and state["check"]["note"]
+    assert "元の文" in [f["problem"] for f in state["findings"]]
+    assert core.steps == []
+
+
+def test_measured_facts_reach_the_ai(review):
+    facts = {"height": 9000, "overflow_x": 0, "overflowing": [], "cut": False}
+    folded = {"text": "提案", "y": 850, "mark": False, "fields": 1, "buttons": 2, "links": 0}
+    faint = {"ratio": 2.1, "need": 4.5, "text": "薄い", "y": 8900, "count": 3}
+    facts |= {"folded": [folded], "folded_count": 1, "faint": [faint], "small": [], "tiny": []}
+
+    class Browser(review.fake):
+        def shoot(self, directory):
+            taken = super().shoot(directory)
+            Image.new("RGB", (1280, 9000)).save(directory / "desktop-full.jpg")
+            taken["views"]["desktop"] = facts
+            return taken
+
+    _, core, _ = review([goals("005"), looked(), looked(), step("done")], browser=Browser)
+    text = (core.requests[1].workdir / "task.md").read_text("utf-8")
+    assert (
+        "「提案」。中に入力欄 1 個、ボタン 2 個。ブラウザ標準の開く印（三角）は消してある" in text
+    )
+    assert "`001-desktop-2.jpg` の上から 2%" in text
+    assert "比が 2.1（目安は 4.5 以上）の文字が 3 か所" in text and "見せていない下のほう" in text
+    assert "1 画面の高さの 11 倍" in text
+    assert "スマホ幅: 折りたたみ" in text  # 古い巡回の記録には、測った値が無い
 
 
 def test_long_pages_are_cut(tmp_path):

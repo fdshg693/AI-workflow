@@ -18,7 +18,7 @@ def _from_walks(mat: Material, walks: list[dict]) -> list[dict]:
             continue
         base = {
             "kind": "移動",
-            "goal": number,
+            "goals": [number],
             "who": f"「{goal['goal']}」をしに来た{goal['visitor']}",
             "top": None,
             "bottom": None,
@@ -32,6 +32,8 @@ def _from_walks(mat: Material, walks: list[dict]) -> list[dict]:
             result.append(
                 base
                 | {
+                    # 着いた画面で困ったのは、道に迷ったのではなく、説明が足りない
+                    "kind": "説明" if step["page"] in goal["success"] else "移動",
                     "page": step["page"],
                     "image": f"{step['page']}-desktop-1.jpg",
                     "problem": step["confusion"]["what"],
@@ -71,16 +73,26 @@ def _broken(mat: Material) -> list[dict]:
     if not broken:
         return []
     id_ = next(mat.ids[u] for u in broken[0]["from"] if u in mat.ids)
+    urls = {b["url"] for b in broken}
+    texts = dict.fromkeys(
+        link["text"]
+        for page in mat.summary["pages"].values()
+        for link in page["links"]
+        if link["to"] in urls and link["text"]
+    )
+    names = "、".join(f"「{text}」" for text in list(texts)[:3])
     return [
         {
             "kind": "事実",
+            "goals": [],
             "page": id_,
             "image": f"{id_}-desktop-1.jpg",
             "top": None,
             "bottom": None,
             "quote": "",
             "quoted": None,
-            "problem": f"開けないページへのリンクが {len(broken)} 件ある",
+            "problem": f"開けないページへのリンクが {len(broken)} 件ある"
+            + (f"（{names}{'など' if len(texts) > 3 else ''}）" if names else ""),
             "who": "そのリンクを押した人",
             "fix": "リンク先を直すか、リンクを外す。一覧は下の地図の「壊れたリンク」にある",
             "severity": "medium",
@@ -89,11 +101,16 @@ def _broken(mat: Material) -> list[dict]:
 
 
 def collect(mat: Material, state: dict) -> list[dict]:
-    """重い順に並べ、番号を振る。"""
-    design = [f | {"kind": "デザイン"} for f in state["design"]["findings"]]
+    """重い順に並べる。"""
+    design = [f | {"kind": "デザイン", "goals": []} for f in state["design"]["findings"]]
     every = [*_from_walks(mat, state["walks"]), *_broken(mat), *design]
-    every.sort(key=lambda f: ORDER[f["severity"]])
-    return [f | {"no": number} for number, f in enumerate(every, 1)]
+    return sorted(every, key=lambda f: ORDER[f["severity"]])
+
+
+def number(findings: list[dict]) -> list[dict]:
+    """重さの順に番号を振る。同じ重さの中では、渡された順（確かめた役が決めた順）のまま。"""
+    ranked = sorted(findings, key=lambda f: ORDER[f["severity"]])
+    return [f | {"no": n} for n, f in enumerate(ranked, 1)]
 
 
 def headline(mat: Material, state: dict) -> list[str]:

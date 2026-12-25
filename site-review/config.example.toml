@@ -12,6 +12,12 @@ id = "claude-sonnet-5-6"
 note = "全役割の既定"
 role = "daily"
 
+[models.opus]
+core = "claude"
+id = "claude-opus-5-6"
+note = "上位モデル。下の役割に model = \"opus\" と書くと使う"
+role = "complex"
+
 # --- 1 回の評価（run）の上限。どれも正の整数 ---
 [workflows.site_review]
 max_cost_usd = 3      # 費用の合計。次の呼び出しの上限（max_budget_usd）を足すと超える時点で止め、そこまででレポートを出す
@@ -38,3 +44,8 @@ limits.claude = { max_turns = 15, max_budget_usd = 0.3 }
 [workflows.site_review.components.design]
 limits.timeout_seconds = 600
 limits.claude = { max_turns = 30, max_budget_usd = 0.8 }
+
+# 挙がった指摘を確かめ、まとめ、重さを付け直す（1 回）
+[workflows.site_review.components.checker]
+limits.timeout_seconds = 600
+limits.claude = { max_turns = 40, max_budget_usd = 0.8 }

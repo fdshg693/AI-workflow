@@ -50,7 +50,8 @@ class FakeBrowser:
 
     def shoot(self, directory):
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "desktop.jpg").write_bytes(b"x")
+        for view in ("desktop", "mobile"):
+            (directory / f"{view}.jpg").write_bytes(b"x")
         self.shots.append(self.current)
         view = {"height": 800, "overflow_x": 0, "overflowing": [], "cut": False}
         return {"url": self.current, "views": {"desktop": view, "mobile": view}}

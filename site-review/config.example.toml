@@ -1,0 +1,40 @@
+# cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
+# 形式は agentflow の config.toml と同じ（../agentflow/config.example.toml）。秘密情報は書かない。
+# 認証は ANTHROPIC_API_KEY か、無ければ claude CLI のログイン。
+# モデルはアンブレラの registry/models.yaml（SSOT）に従う。
+
+[models]
+default = "sonnet"
+
+[models.sonnet]
+core = "claude" # 読み取り範囲を制限できるコアだけが使える（今は claude だけ）
+id = "claude-sonnet-5-6"
+note = "全役割の既定"
+role = "daily"
+
+# --- 1 回の評価（run）の上限。どれも正の整数 ---
+[workflows.site_review]
+max_cost_usd = 3      # 費用の合計。次の呼び出しの上限（max_budget_usd）を足すと超える時点で止め、そこまででレポートを出す
+max_minutes = 60      # 評価にかける時間。巡回の時間は含まない。利用上限を待つ時間は含む
+max_goals = 5         # 歩いて確かめる目的の数
+max_steps = 8         # 1 つの目的で画面を見る回数
+max_design_pages = 6  # デザインを見る画面の数。似た画面は代表の 1 枚だけを見る
+
+# --- 役割ごとの上限。model を書くと、その役割だけモデルを替えられる ---
+#   limits.timeout_seconds : 1 回の呼び出しの秒数
+#   limits.claude          : max_turns（ターン数）/ max_budget_usd（USD）
+
+# 訪問者の目的を決める（1 回）
+[workflows.site_review.components.goals]
+limits.timeout_seconds = 300
+limits.claude = { max_turns = 10, max_budget_usd = 0.4 }
+
+# 画面だけを見て、次のリンクを選ぶ（1 歩ごとに 1 回）
+[workflows.site_review.components.walker]
+limits.timeout_seconds = 300
+limits.claude = { max_turns = 15, max_budget_usd = 0.3 }
+
+# 代表の画面のデザインを見る（2 画面ごとに 1 回）
+[workflows.site_review.components.design]
+limits.timeout_seconds = 600
+limits.claude = { max_turns = 30, max_budget_usd = 0.8 }

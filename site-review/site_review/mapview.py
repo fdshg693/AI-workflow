@@ -11,12 +11,18 @@ from site_review.summary import summarize
 TEMPLATE = Path(__file__).parent / "map.html"
 
 
+def embed(data: dict) -> str:
+    """HTML の中に JSON を埋め込む。
+
+    サイトの文字列は信用しない。</script> で抜けられないように < を逃がし、画面では textContent だけを使う。
+    """
+    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    return text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
 def render(run: Run, images: str) -> str:
     data = summarize(run) | {"images": images}
-    # サイトの文字列は信用しない。</script> で抜けられないように < を逃がし、画面では textContent だけを使う
-    embedded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
-    embedded = embedded.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    return TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", embedded)
+    return TEMPLATE.read_text(encoding="utf-8").replace("__DATA__", embed(data))
 
 
 def write_map(site: Site, run: Run) -> Path:

@@ -7,7 +7,16 @@ name = "site-review"
 version = "0.1.0"
 description = "サイトを巡回して画面つきの地図を作り、移動の直感性とデザインを評価する"
 requires-python = ">=3.11"
-dependencies = []
+# claude コアだけを使う。ほかのコアは読み取り範囲を制限できない。
+dependencies = [
+    "agentflow[claude]",
+    "anyio>=4.14.2,<5",
+    "pillow>=12,<14",
+]
+
+# workflow だけを clone したときは解決できない。README の「workflow だけを clone したとき」の形で動かす。
+[tool.uv.sources]
+agentflow = { workspace = true }
 
 [project.scripts]
 site-review = "site_review.cli:main"
@@ -19,7 +28,7 @@ dev = ["pytest>=9.1.1"]
 include = ["site_review*"]
 
 [tool.setuptools.package-data]
-site_review = ["js/*.js", "map.html"]
+site_review = ["js/*.js", "map.html", "report.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

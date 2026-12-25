@@ -39,7 +39,8 @@ def project_root(cwd: Path | None = None) -> Path:
             ["git", "rev-parse", "--show-toplevel"],
             cwd=cwd,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except OSError:

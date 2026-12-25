@@ -16,6 +16,7 @@ import os
 import shlex
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 VERIFY_TIMEOUT_SECONDS = 600
+KILL_WAIT_SECONDS = 10  # 止めた後、終了と残りの出力を待つ上限
 TAIL_LINES = 60
 TAIL_CHARS = 4000
 
@@ -134,6 +136,21 @@ def parse_command(command: str) -> list[str]:
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
+    """子孫ごと止める。Windows にはプロセスグループへの kill が無いので taskkill で木をたどる。"""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=KILL_WAIT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        process.kill()  # taskkill が失敗しても直接の子は止める（終了済みなら何もしない）
+        return
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -163,7 +180,11 @@ def run_command(command: str, workdir: Path, timeout: int) -> CommandResult:
         out, _ = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(process)
-        out, _ = process.communicate()
+        try:
+            out, _ = process.communicate(timeout=KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            # 親が先に終わった孫は Windows ではたどれず、出力のパイプを握り続けることがある
+            out = exc.output
         return CommandResult(command, None, elapsed(), _decode(out), timed_out=True)
     except BaseException:  # Ctrl+C などで抜けるときも子を残さない
         _kill_group(process)

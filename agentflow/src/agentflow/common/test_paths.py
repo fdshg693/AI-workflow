@@ -44,7 +44,7 @@ def write(path: Path, text: str = "") -> Path:
 
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8"
     ).stdout
 
 
@@ -181,3 +181,10 @@ def test_state_protected_paths_for_an_unrelated_workdir(env, tmp_path):
 def test_core_home_is_under_the_log_dir(env):
     assert paths.core_home(env.root / "logs", "codex_home") == env.root / "logs" / "codex_home"
     assert paths.core_home(None, "codex_home") == env.state / "logs" / "codex_home"
+
+
+def test_project_root_with_non_ascii_path(tmp_path):
+    repo = tmp_path / "表示"
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    assert paths.project_root(repo / "sub") == repo.resolve()

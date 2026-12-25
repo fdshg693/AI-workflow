@@ -1,5 +1,6 @@
 import shlex
 import sys
+import time
 
 from agentflow.common.verify import (
     TAIL_CHARS,
@@ -68,6 +69,22 @@ def test_timeout_kills_process_group(tmp_path):
     assert result.duration_s < 10
     assert "started" in result.output
     assert result.status_text() == "タイムアウト"
+
+
+def test_timeout_leaves_no_descendants(tmp_path):
+    # 孫が生き残れば、3 秒後に marker を書く
+    grandchild = "import time; time.sleep(3); open('survived.txt', 'w').close()"
+    code = (
+        "import subprocess, sys, time;"
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}]);"
+        "time.sleep(30)"
+    )
+
+    result = run_command(py(code), tmp_path, timeout=1)
+    time.sleep(4)
+
+    assert result.timed_out
+    assert not (tmp_path / "survived.txt").exists()
 
 
 def test_unstartable_command_is_failure(tmp_path):

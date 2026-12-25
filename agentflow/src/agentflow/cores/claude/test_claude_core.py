@@ -24,8 +24,11 @@ from agentflow.cores.claude.core import (  # noqa: E402
     ClaudeOptions,
     ClaudeProvider,
     deny_rules,
+    error_kind_of,
     make_protect_hook,
+    make_write_scope_hook,
     normalize_usage,
+    outside_writable,
     protected_hit,
     status_of,
 )
@@ -68,12 +71,14 @@ def result_message(**kw):
     return sdk.ResultMessage(**base)
 
 
-def stub_query(messages, captured: dict | None = None):
+def stub_query(messages, captured: dict | None = None, raises: Exception | None = None):
     async def query(*, prompt, options=None, transport=None):
         if captured is not None:
             captured.update(prompt=prompt, options=options)
         for m in messages:
             yield m
+        if raises is not None:
+            raise raises
 
     return query
 
@@ -178,6 +183,55 @@ def test_deny_rules(tmp_path):
     ]
 
 
+# --- 書き込み範囲 ---
+
+
+def test_outside_writable(tmp_path):
+    root = tmp_path.resolve()
+    (root / "src").mkdir()
+    (root / "outside").mkdir()
+    (root / "src/link").symlink_to(root / "outside")
+    writable = (root / "src", root / "one.py")
+
+    def denied(raw):
+        return outside_writable({"file_path": raw}, root, writable) is not None
+
+    assert not denied("src/new/deep.py")
+    assert not denied(str(root / "one.py"))
+    assert denied("two.py")
+    assert denied("sub/one.py")  # 同じ名前の別のファイル
+    assert denied("src/../two.py")
+    assert denied("src/link/x.py")  # リンクの先は範囲の外
+    assert denied("src2/x.py")  # 名前の前方一致では通さない
+    assert denied("/etc/hosts")
+    assert denied("")
+    assert outside_writable({}, root, writable) is not None
+    assert outside_writable({"notebook_path": "a.ipynb"}, root, writable) == "a.ipynb"
+    assert outside_writable({"file_path": "src/a.py"}, root, ()) == "src/a.py"
+
+
+def test_write_scope_hook_denies_only_writes(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(request(root, writable_paths=(root / "src",)), sdk)
+    (matcher,) = options.hooks["PreToolUse"]
+    assert "Read" not in matcher.matcher and "Grep" not in matcher.matcher  # 読み取りは制限しない
+    assert {"Write", "Edit"} <= set(matcher.matcher.split("|"))
+    assert options.disallowed_tools == []
+
+    hook = make_write_scope_hook(root, (root / "src",))
+    out = asyncio.run(hook({"tool_name": "Edit", "tool_input": {"file_path": "a.py"}}, None, {}))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert asyncio.run(hook({"tool_input": {"file_path": "src/a.py"}}, None, {})) == {}
+
+
+def test_write_scope_combines_with_protection(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(
+        request(root, writable_paths=(root,), protected_paths=(root / "todo.json",)), sdk
+    )
+    assert len(options.hooks["PreToolUse"]) == 2
+
+
 # --- オプションの組み立て ---
 
 
@@ -260,6 +314,64 @@ def test_run_limit_and_no_result(tmp_path, monkeypatch):
     monkeypatch.setattr(sdk, "query", stub_query([sdk.SystemMessage("init", {"model": "m"})]))
     r = asyncio.run(CORE.run(request(tmp_path)))
     assert (r.status, r.terminal_reason, r.model) == ("failed", "no_result", "m")
+
+
+def rate_limit(status: str, resets_at: int | None = None):
+    info = sdk.RateLimitInfo(status=status, resets_at=resets_at)
+    return sdk.RateLimitEvent(rate_limit_info=info, uuid="u", session_id="sess")
+
+
+def test_error_kind_of():
+    assert error_kind_of("failed", 429, False) == "usage_limit"
+    assert error_kind_of("failed", None, True) == "usage_limit"
+    assert error_kind_of("failed", 529, False) == error_kind_of("failed", 500, True) == "overloaded"
+    assert error_kind_of("failed", 401, False) == "auth"
+    assert error_kind_of("failed", 400, False) is error_kind_of("failed", None, False) is None
+    assert error_kind_of("success", None, True) is None  # 上限に触れても、最後まで動けば成功
+    assert error_kind_of("limit_exceeded", None, True) is None
+
+
+@pytest.mark.parametrize(
+    ("message", "events", "expected"),
+    [
+        (
+            {"api_error_status": 429, "terminal_reason": "api_error"},
+            [rate_limit("allowed_warning", 5), rate_limit("rejected", 1234)],
+            ("failed", "api_error", "usage_limit", 1234),
+        ),
+        (
+            {"api_error_status": 529, "terminal_reason": "api_error"},
+            [],
+            ("failed", "api_error", "overloaded", None),
+        ),
+        (
+            {"api_error_status": 401, "terminal_reason": "api_error"},
+            [],
+            ("failed", "api_error", "auth", None),
+        ),
+        (
+            {"subtype": "error_max_turns", "terminal_reason": "max_turns"},
+            [],
+            ("limit_exceeded", "max_turns", None, None),
+        ),
+    ],
+)
+def test_error_result_is_returned_instead_of_the_exception(
+    tmp_path, monkeypatch, message, events, expected
+):
+    """SDK はエラーの結果のあとに ResultError を投げる。費用と理由を失わずに返す。"""
+    messages = [*events, result_message(is_error=True, **message)]
+    error = sdk.ResultError("Claude Code returned an error result")
+    monkeypatch.setattr(sdk, "query", stub_query(messages, raises=error))
+    r = asyncio.run(CORE.run(request(tmp_path)))
+    assert (r.status, r.terminal_reason, r.error_kind, r.retry_at) == expected
+    assert r.cost_usd == 0.01
+
+
+def test_exception_without_a_result_is_raised(tmp_path, monkeypatch):
+    monkeypatch.setattr(sdk, "query", stub_query([], raises=sdk.ProcessError("died")))
+    with pytest.raises(sdk.ProcessError, match="died"):
+        asyncio.run(CORE.run(request(tmp_path)))
 
 
 def test_run_agent_logs_claude_fields(tmp_path, monkeypatch):

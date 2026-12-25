@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
 EventKind = Literal["text", "tool", "result", "session"]
+# 指示や上限ではなく、サービス側の都合で失敗したときの種類。呼び出し側が「待つ・止める」を決めるのに使う。
+ErrorKind = Literal["usage_limit", "overloaded", "auth"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
 
 
@@ -42,6 +44,8 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - limits / options / core_config / provider: 各コアの parse_limits / parse_options / parse_config / parse_provider
       が返した値をそのまま渡す（型は Core の型引数）
     - protected_paths: 書き換え・読み取りをさせないファイル。pre-deny のコアは事前に拒否する。どのコアでも共通層が事後検査する
+    - writable_paths: 書き込みを許す範囲（ファイルか、その下すべてを許すディレクトリ）。None なら制限しない。
+      空の tuple はどこにも書かせない。読み取りは制限しない。capabilities.write_scope が True のコアにだけ渡る
     - timeout_seconds は共通層が強制するので、コアは見なくてよい
     - log_dir: ログディレクトリ（agent.jsonl の親）。コアが専用 home など自分の記録を置くときはこの下に置く
       （common.paths.core_home(request.log_dir, "<name>_home")）。None なら既定のログディレクトリ
@@ -58,6 +62,7 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     core_config: ConfigT | None = None
     provider: ProviderT | None = None
     protected_paths: tuple[Path, ...] = ()
+    writable_paths: tuple[Path, ...] | None = None
     timeout_seconds: float | None = None
     on_event: Callable[[AgentEvent], None] | None = None
     log_dir: Path | None = None
@@ -76,6 +81,10 @@ class AgentResult:
       含める（コアの間で使用量を比べ、`max_total_tokens` を同じ意味にするため）。SDK・CLI の合計が含まないなら
       コアが足す
     - violations: 共通層が事後検査で見つけて元に戻した保護ファイル（コアは設定しない）
+    - error_kind: status="failed" の理由がサービス側にあると分かったときだけ入れる。usage_limit は利用上限
+      （待てば直る。request.limits の超過は status="limit_exceeded" で、これとは別）、overloaded は過負荷
+      （間隔を空けてやり直す）、auth は認証（待っても直らない）。見分けられないコアは None のまま
+    - retry_at: usage_limit が解ける時刻（Unix 秒）。分からなければ None
     """
 
     status: Status
@@ -88,6 +97,8 @@ class AgentResult:
     text: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
     violations: tuple[str, ...] = ()
+    error_kind: ErrorKind | None = None
+    retry_at: int | None = None
 
     def __post_init__(self) -> None:
         if self.status not in STATUSES:
@@ -101,6 +112,7 @@ class CoreCapabilities:
     - can_disable_shell: シェル系ツールを確実に外せるか
     - protection: "pre-deny" はフック等で保護ファイルへのアクセスを事前に拒否できる。"post-check" は共通層の事後検査だけ
     - system_prompt: "native" は SDK にシステムプロンプトを渡せる。"prepend" は共通層がプロンプトの先頭に入れる
+    - write_scope: request.writable_paths の外への書き込みを事前に拒否できるか。False のコアに指定すると共通層がエラーにする
     - tool_guidance: ワークフローがプロンプトに足してよい、そのコア向けのツールの使い方（1〜2 行。空でもよい）
     """
 
@@ -108,6 +120,7 @@ class CoreCapabilities:
     protection: Literal["pre-deny", "post-check"]
     system_prompt: Literal["native", "prepend"]
     tool_guidance: str = ""
+    write_scope: bool = False
 
 
 # 契約のメソッド。サブクラスが上書きするとき、引数の名前・種類はここと同じでなければならない。
@@ -145,6 +158,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - 1 回の呼び出しは常に新しいセッション・スレッドで実行する（resume しない）
     - request.access を守る（read-only なら書き込みツールを渡さない・拒否する）。シェルを外せないなら capabilities に出す
     - capabilities.protection == "pre-deny" なら request.protected_paths へのアクセスを事前に拒否する
+    - capabilities.write_scope なら request.writable_paths の外への書き込みを事前に拒否する（読み取りは許す）
     - capabilities.system_prompt == "native" なら request.system_prompt を SDK に渡す（"prepend" なら常に None が来る）
     - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
     - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う

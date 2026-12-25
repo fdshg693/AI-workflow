@@ -309,6 +309,8 @@ class RunRecorder:
             "usage": dict(result.usage),
             "cost_usd": result.cost_usd,
             "violations": list(result.violations),
+            "error_kind": result.error_kind,
+            "retry_at": result.retry_at,
         }
         _write_json(self.iteration_dir(self._iteration) / RESULT_FILE, summary)
 

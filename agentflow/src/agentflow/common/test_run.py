@@ -127,6 +127,25 @@ def test_prepend_system_prompt(tmp_path):
     ) and req.prompt.endswith("user")
 
 
+def test_writable_paths_are_resolved_and_passed(tmp_path):
+    caps = CoreCapabilities(
+        can_disable_shell=True, protection="pre-deny", system_prompt="native", write_scope=True
+    )
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(), FakeStep()], capabilities=caps)
+    go(resolved, workdir, log, writable_paths=("src/../src", workdir / "a.py"))
+    root = workdir.resolve()
+    assert core.requests[0].writable_paths == (root / "src", root / "a.py")
+    go(resolved, workdir, log)
+    assert core.requests[1].writable_paths is None
+
+
+def test_writable_paths_need_a_supporting_core(tmp_path):
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep()])
+    with pytest.raises(ValueError, match="writable_paths"):
+        go(resolved, workdir, log, writable_paths=(workdir,))
+    assert core.requests == []
+
+
 def test_timeout(tmp_path):
     core, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=5)], timeout=0.05)
     got = go(resolved, workdir, log)

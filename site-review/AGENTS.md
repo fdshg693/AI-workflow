@@ -40,9 +40,10 @@
 | `ai.py`・`../prompts/`             | AI の呼び出し（上限、待ち、聞き直し、記録）と、役割ごとの指示                                   |
 | `goals.py`・`design.py`・`walk.py` | 役割ごとの `task.md` の組み立てと、答えの検証                                                   |
 | `findings.py`・`report.py`         | 指摘を 1 つの一覧にまとめて番号を振り、`report.html` に埋め込む                                 |
+| `feedback.py`                      | 指摘へのユーザーの判断を残す                                                                    |
 | `store.py`                         | 記録の置き場所と保存。溜めるもの（`site.json`）と 1 回の実行の証跡（`runs/`）を分ける           |
 
-評価 1 回の記録は `data/<名前>/reviews/<ID>/`。`review.json`（結果）、`work/<番号>-<役割>/`（その 1 回に見せたもの）、`logs/`（プロンプト・答え・費用。`agentflow runs list --log-dir <そのパス>` で読める）。
+評価 1 回の記録は `data/<名前>/reviews/<ID>/`。`review.json`（結果）、`feedback.json`（ユーザーの判断。番号は評価ごとに振り直すので、必ず評価 ID と組で扱う）、`work/<番号>-<役割>/`（その 1 回に見せたもの）、`logs/`（プロンプト・答え・費用。`agentflow runs list --log-dir <そのパス>` で読める）。
 
 `js/` で使えるのは Playwright の API だけ。`playwright-cli` 0.1.19 の `run-code` には `setTimeout` が無いので、`page.waitForTimeout` を使う（`page.evaluate` の中では使える）。`alert` が出ると結果が返らないので、`init.js` で出ないようにしている。
 

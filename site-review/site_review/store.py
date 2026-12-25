@@ -6,6 +6,7 @@
 - ``map.html`` — 最後の実行の地図
 - ``runs/<実行 ID>/run.json`` — 巡回の状態。1 ページごとに保存し、途中から続けられる
 - ``runs/<実行 ID>/pages/<番号>/`` — 画像
+- ``reviews/<評価 ID>/`` — 評価 1 回の結果（``review.json``）と、それへのユーザーの判断（``feedback.json``）
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ def write_json(path: Path, data: Any) -> None:
     write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
-def _read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -100,7 +101,7 @@ class Site:
 
     def record(self) -> dict:
         path = self.home / "site.json"
-        return _read_json(path) if path.is_file() else {"name": self.name, "pages": {}}
+        return read_json(path) if path.is_file() else {"name": self.name, "pages": {}}
 
     def update(self, **values: Any) -> None:
         write_json(self.home / "site.json", self.record() | values)
@@ -120,7 +121,7 @@ class Site:
         if not files:
             return None
         try:
-            return Run(**_read_json(files[-1]))
+            return Run(**read_json(files[-1]))
         except TypeError as exc:
             raise StoreError(f"記録の形式が違います: {files[-1]}: {exc}") from exc
 

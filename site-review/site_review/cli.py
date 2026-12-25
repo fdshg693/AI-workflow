@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from site_review import profiles, urls
+from site_review import feedback, profiles, urls
 from site_review.browser import Browser, BrowserError
 from site_review.crawl import Crawler, default_settings
 from site_review.mapview import write_map
@@ -213,12 +213,30 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_delete(args: argparse.Namespace) -> int:
+def _known(args: argparse.Namespace) -> Site:
+    """名前で指した、記録のあるサイト。"""
     if not urls.valid_name(args.site):
         raise UsageError(f"サイト名が違います: {args.site}")
     site = Site(args.site, args.data)
     if not (site.home / "site.json").is_file():
         raise UsageError(f"記録がありません: {site.home}")
+    return site
+
+
+def cmd_feedback(args: argparse.Namespace) -> int:
+    site = _known(args)
+    with site.lock():
+        home = feedback.find(site, args.review)
+        if args.verdicts or args.note:
+            feedback.add(home, args.verdicts, args.note)
+        print(f"評価: {home.name}")
+        for line in feedback.lines(home):
+            print(line)
+    return 0
+
+
+def cmd_delete(args: argparse.Namespace) -> int:
+    site = _known(args)
     size = sum(p.stat().st_size for p in site.home.rglob("*") if p.is_file())
     runs = len(list((site.home / "runs").glob("*")))
     print(f"{site.home}（実行 {runs} 回、{size / 1e6:.1f} MB）")
@@ -271,6 +289,19 @@ def parser() -> argparse.ArgumentParser:
     login.set_defaults(run=cmd_login)
 
     commands.add_parser("list", parents=[shared], help="記録の一覧").set_defaults(run=cmd_list)
+    judge = commands.add_parser(
+        "feedback", parents=[shared], help="レポートの指摘に、当たり・外れなどの判断を残す"
+    )
+    judge.add_argument("site", help="記録の名前")
+    judge.add_argument(
+        "verdicts",
+        nargs="*",
+        metavar="番号=判断",
+        help='「3=当たり」「"5=外れ: 理由"」。判断は 当たり・外れ・好みの問題。無ければ一覧を出す',
+    )
+    judge.add_argument("--note", action="append", default=[], help="全体への感想（何度でも書ける）")
+    judge.add_argument("--review", help="評価の ID（既定は最後のレポート）")
+    judge.set_defaults(run=cmd_feedback)
     delete = commands.add_parser("delete", parents=[shared], help="サイトの記録を消す")
     delete.add_argument("site")
     delete.add_argument("--yes", action="store_true")
@@ -284,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return args.run(args)
-    except (UsageError, StoreError, BrowserError, ConfigError) as exc:
+    except (UsageError, StoreError, BrowserError, ConfigError, feedback.FeedbackError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

@@ -6,7 +6,7 @@
 - ``goals`` — 歩いた目的
 
 ユーザーの判断の正本は、評価ごとの ``feedback.json``。台帳を読むたびに写し直す。
-同じ指摘かどうかは ``checker`` が決め、番号の実在と、画面の型が重なることをここで確かめる。
+同じ指摘かどうかは ``checker`` が決め、番号の実在は ``check.py`` が確かめる。
 """
 
 from __future__ import annotations
@@ -112,7 +112,18 @@ def _build(site: Site, log: Callable[[str], None]) -> dict:
 # --- 記録する ---
 
 
-def _merge(data: dict, entries: list[dict]) -> dict:
+def _elsewhere(entries: list[dict], path: str, also: list[str], types: dict[str, str]) -> list[str]:
+    """``path`` のほかに同じ問題がある画面。型ごとに 1 つ。
+
+    種類をまたいでまとめた指摘で、前に見つかった画面を忘れると、そこに残っていても「直った」になる。
+    """
+    found = {types.get(path, path): path}
+    for other in [*also, *(p for e in entries for p in (e["path"], *e["also"]))]:
+        found.setdefault(types.get(other, other), other)
+    return [other for other in found.values() if other != path]
+
+
+def _merge(data: dict, entries: list[dict], types: dict[str, str]) -> dict:
     """同じ指摘と分かったものを、いちばん小さい番号にまとめる。文面は、最後に挙がったもの。"""
     entry = min(entries, key=lambda e: int(e["id"][1:]))
     newest = max(entries, key=lambda e: max(e["history"]))
@@ -122,6 +133,7 @@ def _merge(data: dict, entries: list[dict]) -> dict:
             kept["history"] += other["history"]
             kept["merged"] += [other["id"], *other["merged"]]
             data["findings"].remove(other)
+    kept["also"] = _elsewhere(entries, newest["path"], newest["also"], types)
     entry |= newest | kept
     if any(e["status"] == "open" for e in entries):
         entry |= {"status": "open", "fixed": None}
@@ -137,10 +149,10 @@ def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: lis
         old = [by_id[id_] for id_ in dict.fromkeys(finding["same_as"])]
         if old:
             change = "back" if all(e["status"] == "fixed" for e in old) else "again"
-            entry = _merge(data, old)
+            entry = _merge(data, old, types)
         else:
             entry, change = {"id": f"K{data['next']}", "history": [], "merged": []}, "new"
-            entry["verdict"] = None
+            entry |= {"verdict": None, "path": paths[finding["page"]], "also": []}
             data["next"] += 1
             data["findings"].append(entry)
         path = paths[finding["page"]]
@@ -149,7 +161,7 @@ def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: lis
         entry |= {
             "path": path,
             "type": types.get(path, path),
-            "also": [paths[id_] for id_ in finding["also"]],
+            "also": _elsewhere([entry], path, [paths[i] for i in finding["also"]], types),
             "status": "open",
             "last": review,
             "checked": review,
@@ -294,19 +306,18 @@ class Ledger:
         return [id_ for *_, id_ in sorted(ranked)[:MAX_ASK]]
 
     def known(self, findings: list[dict]) -> list[dict]:
-        """``checker`` に渡す、前からの指摘。今回の指摘と同じ型のものと、残っているかを確かめるもの。"""
-        paths = {path_of(self.mat.urls[f["page"]]) for f in findings}
-        types = {self.type_of(path) for path in paths}
+        """``checker`` に渡す、前からの指摘。どの画面にもある部品の問題も突き合わせるので、全部渡す。"""
         asked = self._to_ask()
+        if not findings and not asked:
+            return []
         result = []
         for entry in self._entries():
-            ask = entry["id"] in asked
-            if entry["kind"] == FACT or not (ask or self._types(entry) & types):
+            if entry["kind"] == FACT:
                 continue
             pages = [self.ids[p] for p in (entry["path"], *entry["also"]) if p in self.ids]
             result.append(
                 {key: entry[key] for key in ("id", "kind", "severity", "problem", "image")}
-                | {"types": sorted(self._types(entry)), "pages": pages, "ask": ask}
+                | {"types": sorted(self._types(entry)), "pages": pages, "ask": entry["id"] in asked}
             )
         return result
 
@@ -323,7 +334,7 @@ class Ledger:
                 same = [by_id[id_] for id_ in group if _missed(by_id[id_]) is judged]
                 if len(same) < 2:
                     continue
-                entry = _merge(data, same)
+                entry = _merge(data, same, self.types)
                 given = [answers[e["id"]] for e in same if e["id"] in answers]
                 by_id |= {e["id"]: entry for e in same}
                 if given:
@@ -352,6 +363,11 @@ class Ledger:
             if entry["id"] in touched or entry["status"] != "open" or _missed(entry):
                 continue
             answer = answers.get(entry["id"], {"state": "unasked", "reason": ""})
+            # まだあるのに今回は開いていない画面があれば、そこで直ったかは分からない
+            closed = [p for p in entry["also"] if p in self.types and p not in self.ids]
+            if answer["state"] == "gone" and entry["kind"] != FACT and closed:
+                reason = f"今回は開いていない画面がある（{'、'.join(closed)}）。{answer['reason']}"
+                answer = {"state": "unsure", "reason": reason}
             if answer["state"] in ("gone", "there"):
                 entry |= {"checked": review, "run": run.id}
             if answer["state"] == "gone":

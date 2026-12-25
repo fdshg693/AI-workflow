@@ -50,4 +50,4 @@ limits.claude = { max_turns = 30, max_budget_usd = 0.8 }
 [workflows.site_review.components.checker]
 model = "opus"
 limits.timeout_seconds = 600
-limits.claude = { max_turns = 40, max_budget_usd = 1.0 }
+limits.claude = { max_turns = 40, max_budget_usd = 1.3 }

@@ -128,7 +128,6 @@ def test_old_findings_are_checked_even_when_nothing_new_is_found(play):
     [
         lambda d: d["findings"][0].update(same_as=["K9"]),  # 無い番号
         lambda d: d["findings"][0].update(same_as="K1"),
-        lambda d: d["findings"][0].update(same_as=["K2"]),  # 別の種類の画面
         lambda d: [f.update(same_as=["K1"]) for f in d["findings"]],  # 2 つに同じ番号
         lambda d: d.update(known=[]),  # 答えの抜け
         lambda d: d["known"][0].update(state="maybe"),
@@ -148,6 +147,48 @@ def test_unusable_matching_is_refused_and_not_recorded(play, change):
     assert second.state["check"]["note"] and second.state["diff"] is None
     assert book(play) == before
     assert [f["problem"] for f in second.state["findings"]] == ["乙", "丙"]
+
+
+def test_a_shared_part_is_one_finding_until_fixed_everywhere(play):
+    play(quiet(finding(problem="?が小さい")))
+    # 別の種類の画面で挙がった、同じ部品の同じ問題
+    steps = [goals("004"), looked(finding("002", problem="?が小さい")), *quiet()[2:]]
+    second = play([*steps[:-1], same((1, ["K1"]))])
+    assert [(f["ledger"], f["change"]) for f in second.state["findings"]] == [("K1", "again")]
+    [entry] = book(play)["findings"]
+    assert (entry["path"], entry["also"]) == ("/list", ["/"])
+    # 残っているかは、両方の画面を見て決める
+    third = play(quiet(check=same(known={"K1": "gone"})))
+    asked = text(third, "checker")
+    assert "`002-desktop-1.jpg`" in asked and "`001-desktop-1.jpg`" in asked
+    assert [e["id"] for e in third.state["diff"]["fixed"]] == ["K1"]
+
+
+def test_not_fixed_while_a_known_screen_was_not_opened(play):
+    first = play([goals("004"), looked(finding(problem="甲"), finding("002")), *quiet()[2:]])
+    data = book(play)
+    data["findings"] = data["findings"][:1]
+    data["findings"][0]["also"] = ["/about"]
+    run = play.crawl()
+    view = ledger.Ledger(play.site, data, first.mat)
+    view.ids.pop("/about")
+    view.mat.run = run
+    state = first.state | {"id": "20990101-000000", "design": {"pages": {}}, "walks": []}
+    answers = {"K1": {"state": "gone", "reason": "無い"}}
+    checked_ = {"findings": [], "known": answers, "duplicates": []}
+    result = view.settle(state, checked_, lambda found: found)
+    assert result["findings"][0]["status"] == "open" and state["diff"]["fixed"] == []
+    assert state["diff"]["left"][0]["how"] == "unsure"
+
+
+def test_merged_entries_remember_every_screen(play):
+    def pair(data):
+        return data | {"duplicates": [["K1", "K2"]]}
+
+    play([goals("004"), looked(finding(problem="甲"), finding("002", problem="甲")), *quiet()[2:]])
+    play(quiet(check=checked(pair)))
+    [entry] = book(play)["findings"]
+    assert {entry["path"], *entry["also"]} == {"/", "/list"}
 
 
 def test_checker_is_told_which_screens_can_match(play):

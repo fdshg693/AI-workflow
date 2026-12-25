@@ -116,18 +116,13 @@ def task(
     return "\n".join(lines) + "\n"
 
 
-def _same_as(item: dict, pages: list[str], known: list[dict], type_of: Callable) -> list[str]:
-    """台帳の番号。実在することと、画面の型が重なることを確かめる。"""
+def _same_as(item: dict, known: list[dict]) -> list[str]:
+    """台帳の番号。実在することを確かめる。"""
     ids = item.get("same_as", [])
     if not isinstance(ids, list) or any(not isinstance(id_, str) for id_ in ids):
         raise OutputError('same_as は、前の指摘の番号の配列にしてください（例: ["K3"]）')
-    types = {type_of(page) for page in pages}
-    for id_ in ids:
-        old = next((k for k in known if k["id"] == id_), None)
-        if old is None:
-            raise OutputError(f"same_as の {id_} は、前の評価までの指摘にありません")
-        if not types & set(old["types"]):
-            raise OutputError(f"same_as の {id_} は、別の種類の画面の指摘です")
+    if unknown := [id_ for id_ in ids if id_ not in {k["id"] for k in known}]:
+        raise OutputError(f"same_as に、前の評価までの指摘に無い番号があります: {unknown}")
     return list(dict.fromkeys(ids))
 
 
@@ -136,7 +131,6 @@ def _merge(
     findings: list[dict],
     images: dict[str, Path],
     known: list[dict],
-    type_of: Callable[[str], str],
 ) -> tuple[list[int], dict]:
     numbers = item.get("from") if isinstance(item, dict) else None
     if not isinstance(numbers, list) or not numbers or any(type(n) is not int for n in numbers):
@@ -166,24 +160,21 @@ def _merge(
         "also": [p for p in dict.fromkeys(f["page"] for f in sources) if p != page],
         "before": [f["problem"] for f in sources],
         "fact": any(f["kind"] == "事実" for f in sources),
-        "same_as": _same_as(item, [f["page"] for f in sources], known, type_of),
+        "same_as": _same_as(item, known),
     }
 
 
 def _duplicates(data: Any, known: list[dict]) -> list[list[str]]:
     """台帳の中で、同じ問題を指しているものの組。"""
     raw = data.get("duplicates", [])
-    types = {item["id"]: set(item["types"]) for item in known}
+    exist = {item["id"] for item in known}
     if not isinstance(raw, list) or any(not isinstance(group, list) for group in raw):
         raise OutputError('duplicates は、番号の配列の配列にしてください（例: [["K3", "K8"]]）')
     ids = [id_ for group in raw for id_ in group]
-    if unknown := [id_ for id_ in ids if not isinstance(id_, str) or id_ not in types]:
+    if unknown := [id_ for id_ in ids if not isinstance(id_, str) or id_ not in exist]:
         raise OutputError(f"duplicates に、前の評価までの指摘に無い番号があります: {unknown}")
     if len(ids) != len(set(ids)):
         raise OutputError("duplicates に、同じ番号が 2 回あります")
-    for group in raw:
-        if any(not types[group[0]] & types[id_] for id_ in group):
-            raise OutputError(f"duplicates の {', '.join(group)} は、別の種類の画面の指摘です")
     return [sorted(group, key=lambda id_: int(id_[1:])) for group in raw if len(group) > 1]
 
 
@@ -213,7 +204,6 @@ def parse(
     findings: list[dict],
     images: dict[str, Path],
     known: list[dict],
-    type_of: Callable[[str], str],
 ) -> dict:
     results = data.get("findings") if isinstance(data, dict) else None
     dropped = data.get("dropped") if isinstance(data, dict) else None
@@ -221,7 +211,7 @@ def parse(
         raise OutputError("findings と dropped は配列にしてください")
     kept, removed, used = [], [], []
     for item in results:
-        numbers, finding = _merge(item, findings, images, known, type_of)
+        numbers, finding = _merge(item, findings, images, known)
         used += numbers
         kept.append(finding)
     for item in dropped:
@@ -281,7 +271,7 @@ def check(ai: Ai, mat: Material, findings: list[dict], book: Ledger) -> dict:
             "checker",
             task(mat, findings, images, known, olds, book.judged("taste"), type_of),
             images,
-            lambda data: parse(data, findings, images, known, type_of),
+            lambda data: parse(data, findings, images, known),
         )
     except CallFailed as exc:
         return {

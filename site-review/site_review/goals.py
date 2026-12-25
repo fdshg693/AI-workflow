@@ -10,7 +10,7 @@ from site_review.material import Material
 MAX_LISTED = 80  # 一覧に載せる画面の数
 
 
-def task(mat: Material, wanted: tuple[str, ...], limit: int) -> str:
+def task(mat: Material, wanted: tuple[str, ...], limit: int, past: list[str]) -> str:
     lines = [
         "# 画面の一覧",
         "",
@@ -32,6 +32,16 @@ def task(mat: Material, wanted: tuple[str, ...], limit: int) -> str:
                 lines.append(f"- {'、'.join(shown)} と同じ形: 全部で {len(group['urls'])} 件")
     lines += ["", "入口の画面は `screen-1.jpg`。", "", "# 決める数", ""]
     lines.append(f"目的は、全部で {limit} 件まで。似た目的しか残らなければ、少なくてよい。")
+    if past:
+        lines += [
+            "",
+            "# 前の評価で確かめた目的",
+            "",
+            "自分で決める目的は、これと言い換えただけのものにしない。まだ確かめていない画面や、"
+            "別の訪問者の目的を選ぶ。",
+            "",
+            *(f"- {goal}" for goal in past),
+        ]
     if wanted:
         lines += [
             "",
@@ -65,14 +75,19 @@ def parse(data: Any, mat: Material, wanted: tuple[str, ...], limit: int) -> list
     return goals
 
 
-def decide(ai: Ai, mat: Material, wanted: tuple[str, ...], limit: int) -> tuple[list, list]:
+def decide(
+    ai: Ai, mat: Material, wanted: tuple[str, ...], limit: int, past: list[str]
+) -> tuple[list, list]:
     """歩ける目的と、外した目的（理由つき）。"""
     wanted = tuple(dict.fromkeys(goal.strip() for goal in wanted))
     limit = max(limit, len(wanted))
     first = mat.ids[mat.start]
     images = {"screen-1.jpg": mat.shots(first, "desktop", 1)[0]}
     answer = ai.ask(
-        "goals", task(mat, wanted, limit), images, lambda data: parse(data, mat, wanted, limit)
+        "goals",
+        task(mat, wanted, limit, past),
+        images,
+        lambda data: parse(data, mat, wanted, limit),
     )
     goals, dropped = [], []
     for goal in answer:

@@ -1,13 +1,20 @@
 """AI を呼ばずに、巡回の記録からレポートまでを通す。"""
 
-import json
-import re
-
 import pytest
-from agentflow.common.fake_core import FakeCore, FakeStep
-from agentflow.common.interface import AgentResult, CoreCapabilities
-from agentflow.common.registry import Registry
 from PIL import Image
+from review_scripts import (
+    BASE,
+    SITE,
+    answer,
+    checked,
+    fake_settings,
+    finding,
+    goals,
+    ids,
+    link,
+    looked,
+    step,
+)
 from site_review import cli, settings
 from site_review.material import Material, slices
 from site_review.review import Review
@@ -18,124 +25,13 @@ from site_review.settings import (
     load_site_settings,
 )
 
-BASE = "http://localhost:1"
-CONFIG = """
-[models]
-default = "m"
-[models.m]
-core = "fake"
-id = "fake-model"
-note = "テスト"
-[workflows.site_review]
-max_cost_usd = {cost}
-max_minutes = 10
-max_goals = 3
-max_steps = 4
-max_design_pages = 4
-"""
-ROLE = """
-[workflows.site_review.components.{role}]
-limits.timeout_seconds = 5
-limits.fake = {{ max_budget_usd = 0.5 }}
-"""
-
-
-def answer(data, cost=0.1, **result):
-    text = f"考えた。\n\n```json\n{json.dumps(data, ensure_ascii=False)}\n```\n"
-    kwargs = {"status": "success", "text": text, "cost_usd": cost, "model": "real"} | result
-    return FakeStep(result=AgentResult(**kwargs))
-
-
-def goals(*success, goal="商品の値段を知りたい"):
-    item = {"visitor": "初めて来た人", "goal": goal, "success": list(success), "why": "ある"}
-    return answer({"goals": [item]})
-
-
-def step(action, link=None, confusion=None):
-    return answer(
-        {"action": action, "link": link, "reason": "理由", "expected": "", "confusion": confusion}
-    )
-
-
-def looked(*findings, good=()):
-    return answer({"findings": list(findings), "good": list(good)})
-
-
-def finding(page="001", **values):
-    return {
-        "page": page,
-        "image": f"{page}-desktop-1.jpg",
-        "top": 10,
-        "bottom": 20,
-        "quote": "",
-        "problem": "見出しが無い",
-        "who": "初めて来た人が、開いた直後に",
-        "fix": "見出しを足す",
-        "severity": "low",
-    } | values
-
-
-def checked(change=lambda data: data):
-    """確かめる役の台本。既定では、task.md の指摘を全部そのまま残す。"""
-    step = FakeStep()
-
-    def act(request):
-        text = (request.workdir / "task.md").read_text(encoding="utf-8")
-        found = re.findall(
-            r"^## 指摘 (\d+)（(.+?)、(\w+)）\n\n- 画面: .+?根拠: `(.+?)`", text, re.M
-        )
-        items = [
-            {"from": [int(no)], "image": image, "top": None, "bottom": None, "severity": severity}
-            | {"problem": f"確かめた {no}", "who": "人", "fix": "直す"}
-            for no, _, severity, image in found
-        ]
-        step.result = answer(change({"findings": items, "dropped": []})).result
-
-    step.action = act
-    return step
-
-
-def fake_settings(tmp_path, steps, cost=3, read_scope=True):
-    core = FakeCore(
-        steps,
-        limit_keys={"max_budget_usd": "float"},
-        capabilities=CoreCapabilities(
-            can_disable_shell=True,
-            protection="pre-deny",
-            system_prompt="native",
-            read_scope=read_scope,
-        ),
-    )
-    path = tmp_path / "config.toml"
-    text = CONFIG.format(cost=cost) + "".join(ROLE.format(role=r) for r in settings.ROLES)
-    path.write_text(text, encoding="utf-8")
-    return core, load_settings(path, Registry(modules={}, cores={"fake": core}))
-
-
-def link(path, text, **values):
-    return {"url": f"{BASE}{path}", "text": text, "box": [0, 10, 50, 20]} | values
-
-
-# 入口 → 一覧 → 商品。案内は入口からだけ行ける
-SITE = {
-    f"{BASE}/": [
-        link("/list", "いちらん"),
-        link("/about", "案内"),
-        link("/gone", "無いページ"),
-        link("/list", "隠れたリンク", visible=False),
-        {"url": "https://other.example/", "text": "よそ"},
-    ],
-    f"{BASE}/list": [link("/item", "商品 A"), link("/", "トップ")],
-    f"{BASE}/item": {"links": [link("/", "トップ")], "text": "値段は 100 円"},
-    f"{BASE}/about": [link("/", "トップ")],
-}
-
 
 @pytest.fixture
 def review(crawl, tmp_path):
     def start(steps, cost=3, site=SITE, only=None, check=None, browser=None, **options):
         run = crawl((browser or crawl.fake)(site))
         core, loaded = fake_settings(tmp_path, [*steps, *(check or [checked()])], cost)
+        options.setdefault("sleep", lambda _: None)
         result = Review(
             crawl.site, run, loaded, only or SiteSettings(), log=lambda _: None, **options
         )
@@ -145,12 +41,6 @@ def review(crawl, tmp_path):
 
     start.fake = crawl.fake
     return start
-
-
-def ids(state_or_page):
-    text = state_or_page.read_text(encoding="utf-8")
-    data = json.loads(re.search(r'application/json">(.*?)</script>', text, re.S)[1])
-    return data, {url.removeprefix(BASE): id_ for id_, url in data["urls"].items()}
 
 
 def test_whole_path(review):
@@ -238,19 +128,19 @@ def test_design_failure_does_not_stop_the_walk(review):
 
 def test_quote_is_checked_against_the_page(review):
     marks = [finding("005", quote="値段は100円"), finding("005", quote="無い文字")]
-    state, *_ = review([goals("005"), looked(*marks), looked(), step("done")])
+    state, *_ = review([goals("005"), looked(), looked(*marks), step("done")])
     design = [f["quoted"] for f in state["findings"] if f["kind"] == "デザイン"]
     assert design == [True, False]
 
 
 def test_cost_limit_still_writes_the_report(review):
-    # 上限 $1、1 回の上限 $0.5。3 回で $0.6 使うと、次の 1 回は始めない
-    steps = [goals("005"), looked(), looked()]
-    for one in steps:
-        object.__setattr__(one.result, "cost_usd", 0.2)
-    state, core, page = review(steps, cost=1)
-    assert (state["status"], state["cost_usd"]) == ("limit", pytest.approx(0.6))
+    # 上限 $1、1 回の上限 $0.5。確かめる 1 回の分を残すので、目的を決めたあとは、デザインも歩くのも始めない
+    state, core, page = review([goals("005")], cost=1)
+    assert (state["status"], state["cost_usd"]) == ("limit", pytest.approx(0.2))
     assert ids(page)[0]["walks"][0]["outcome"] == ""
+    # 上限で止めても、確かめ終わっているので台帳に入る
+    assert state["check"]["done"] and state["findings"][0]["ledger"] == "K1"
+    assert core.steps == []
 
 
 def test_unknown_cost_counts_as_the_cap(review):
@@ -364,9 +254,11 @@ def test_checker_merges_drops_and_ranks(review):
         merged = items[4] | {"from": [4, 2], "severity": "high", "top": 5, "bottom": 9}
         return {"findings": [items[1], merged], "dropped": [{"no": 3, "reason": "写っている"}]}
 
-    found = [finding(problem="甲"), finding(problem="乙"), finding("005", problem="丙")]
+    found = [finding(problem="甲"), finding(problem="乙")]
+    below = finding("005", problem="丙")
     state, core, page = review(
-        [goals("005"), looked(*found), looked(), step("link", 1), step("link", 1), step("done")],
+        [goals("005"), looked(*found), looked(below)]
+        + [step("link", 1), step("link", 1), step("done")],
         check=[checked(change)],
     )
     first, second = ids(page)[0]["findings"]

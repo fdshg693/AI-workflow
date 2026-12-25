@@ -16,29 +16,9 @@ MAX_FINDINGS = 6
 SEVERITIES = ("high", "medium", "low")
 
 
-def representatives(mat: Material, goals: list[dict], limit: int) -> tuple[list[str], list[str]]:
-    """見る画面と、上限で見なかった画面。入口、目的の画面、そのほか、埋め込みの順に選ぶ。"""
-    success = {id_ for goal in goals for id_ in goal["success"]}
-    ranked = []
-    for order, group in enumerate(mat.summary["groups"]):
-        shown = [mat.ids[url] for url in group["urls"] if url in mat.ids]
-        if not shown:
-            continue
-        wanted = [id_ for id_ in shown if id_ in success]
-        if mat.start in group["urls"]:
-            rank, id_ = 0, mat.ids.get(mat.start, shown[0])
-        elif wanted:
-            rank, id_ = 1, wanted[0]
-        else:
-            rank, id_ = 2, shown[0]
-        if mat.summary["pages"][mat.urls[id_]]["embedded"]:
-            rank = 3
-        ranked.append((rank, order, id_))
-    ids = [id_ for _, _, id_ in sorted(ranked)]
-    return ids[:limit], ids[limit:]
-
-
-def task(mat: Material, batch: dict[str, dict[str, int]], seen: list[dict]) -> str:
+def task(
+    mat: Material, batch: dict[str, dict[str, int]], seen: list[str], tastes: list[str]
+) -> str:
     """``batch`` は画面の番号 → 幅 → 見せる画像の数。"""
     lines = []
     for id_, views in batch.items():
@@ -55,8 +35,16 @@ def task(mat: Material, batch: dict[str, dict[str, int]], seen: list[dict]) -> s
             measured += facts.lines(mat, id_, view, count)
         lines += ["", "測った事実:", "", *facts.bullets(measured or ["特に無い"]), ""]
     lines += ["# すでに挙がった指摘", ""]
-    lines += [f"- {finding['problem']}" for finding in seen] or ["無い。"]
+    lines += [f"- {text}" for text in seen] or ["無い。"]
+    lines += taste_lines(tastes)
     return "\n".join(lines) + "\n"
+
+
+def taste_lines(tastes: list[str]) -> list[str]:
+    if not tastes:
+        return []
+    head = "持ち主が「好みの問題」と判断した指摘。今の形を、わざと選んでいる。"
+    return ["", "# このサイトの好み", "", head, "", *[f"- {text}" for text in tastes]]
 
 
 def _squash(text: str) -> str:
@@ -117,7 +105,16 @@ def parse(data: Any, mat: Material, batch: dict[str, dict[str, int]]) -> dict:
     return result
 
 
-def look(ai: Ai, mat: Material, ids: list[str], record: dict, save: Callable[[], None]) -> None:
+def look(
+    ai: Ai,
+    mat: Material,
+    ids: list[str],
+    record: dict,
+    save: Callable[[], None],
+    misses: list[str],
+    tastes: list[str],
+) -> None:
+    """``misses`` は、持ち主が前に「外れ」と判断した指摘。もう挙げさせない。"""
     for begin in range(0, len(ids), BATCH):
         images, batch = {}, {}
         for id_ in ids[begin : begin + BATCH]:
@@ -129,7 +126,7 @@ def look(ai: Ai, mat: Material, ids: list[str], record: dict, save: Callable[[],
         try:
             answer = ai.ask(
                 "design",
-                task(mat, batch, record["findings"]),
+                task(mat, batch, [*misses, *(f["problem"] for f in record["findings"])], tastes),
                 images,
                 lambda data, batch=batch: parse(data, mat, batch),
             )

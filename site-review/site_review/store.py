@@ -4,6 +4,7 @@
 
 - ``site.json`` — サイトの記録。ページごとの指紋・初めて見た実行・最後に見た実行
 - ``map.html`` — 最後の実行の地図
+- ``ledger.json`` — 評価をまたぐ台帳。形は ``ledger.py``
 - ``runs/<実行 ID>/run.json`` — 巡回の状態。1 ページごとに保存し、途中から続けられる
 - ``runs/<実行 ID>/pages/<番号>/`` — 画像
 - ``reviews/<評価 ID>/`` — 評価 1 回の結果（``review.json``）と、それへのユーザーの判断（``feedback.json``）
@@ -118,12 +119,14 @@ class Site:
 
     def latest(self) -> Run | None:
         files = sorted((self.home / "runs").glob("*/run.json"))
-        if not files:
-            return None
+        return self.load_run(files[-1].parent.name) if files else None
+
+    def load_run(self, run_id: str) -> Run:
+        path = self.run_dir(run_id) / "run.json"
         try:
-            return Run(**read_json(files[-1]))
+            return Run(**read_json(path))
         except TypeError as exc:
-            raise StoreError(f"記録の形式が違います: {files[-1]}: {exc}") from exc
+            raise StoreError(f"記録の形式が違います: {path}: {exc}") from exc
 
     def merge(self, run: Run) -> None:
         """実行の結果を、サイトの記録に足す。"""

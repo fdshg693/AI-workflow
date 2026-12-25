@@ -47,6 +47,8 @@ def report_data(mat: Material, state: dict) -> dict:
         "findings": state["findings"],
         "good": design["good"],
         "check": state["check"],
+        "diff": state["diff"],
+        "round": state["round"],
         "walks": walks,
         "dropped": state["dropped"],
         "unseen": {

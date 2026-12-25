@@ -118,7 +118,7 @@ def number(findings: list[dict]) -> list[dict]:
 
 
 def headline(mat: Material, state: dict) -> list[str]:
-    """3 行の要約。"""
+    """数行の要約。"""
     summary, walks = mat.summary, [w for w in state["walks"] if w["outcome"] not in UNSURE]
     lines = [
         f"{summary['found']} ページ、{len(summary['groups'])} 種類の画面を見つけ、"
@@ -135,7 +135,12 @@ def headline(mat: Material, state: dict) -> list[str]:
         )
     else:
         lines.append("移動: 確かめられた目的はありません。")
-    findings = state["findings"]
+    findings, diff = state["findings"], state["diff"]
+    if diff:
+        lines.append(
+            f"デザインをまだ一度も見ていない画面の種類は、{diff['types']} 種類のうち"
+            f" {diff['unseen']} 種類です（この評価の前は {diff['unseen_before']} 種類）。"
+        )
     if findings:
         heavy = sum(f["severity"] == "high" for f in findings)
         lines.append(f"指摘は {len(findings)} 件で、重いものは {heavy} 件です。")

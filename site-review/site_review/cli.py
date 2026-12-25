@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from site_review import feedback, profiles, urls
+from site_review import feedback, ledger, profiles, urls
 from site_review.browser import Browser, BrowserError
 from site_review.crawl import Crawler, default_settings
 from site_review.mapview import write_map
@@ -22,7 +22,7 @@ from site_review.settings import (
     load_settings,
     load_site_settings,
 )
-from site_review.store import DATA, DONE, Run, Site, StoreError, sites
+from site_review.store import DATA, DONE, Run, Site, StoreError, read_json, sites
 
 
 class UsageError(RuntimeError):
@@ -145,6 +145,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)  # 設定の誤りは、巡回の前に知らせる
     site = _site(args, _url(args.url))
     site_settings = load_site_settings(site.home)
+    if args.rounds < 1:
+        raise UsageError("--rounds は 1 以上にしてください")
+    if args.resume:
+        if args.reuse or args.fresh or args.goal or args.rounds > 1:
+            raise UsageError(
+                "--resume は、止まった評価を始めたときの条件で続けます。"
+                "--reuse・--fresh・--goal・--rounds と一緒には使えません"
+            )
+        return _resume(site, settings, site_settings)
     if args.goal:
         site_settings = SiteSettings((*args.goal, *site_settings.goals), site_settings.hide)
     if args.reuse:
@@ -156,21 +165,57 @@ def cmd_run(args: argparse.Namespace) -> int:
             print("巡回が終わっていないので、評価は始めません（課金はありません）", file=sys.stderr)
             return code
     with site.lock():
-        return _review(site, run, settings, site_settings)
+        return _review(site, run, settings, site_settings, rounds=args.rounds)
 
 
-def _review(site: Site, run: Run, settings: Settings, site_settings: SiteSettings) -> int:
-    from site_review.review import Review
+def _resume(site: Site, settings: Settings, site_settings: SiteSettings) -> int:
+    from site_review.review import unfinished
+
+    with site.lock():
+        home = unfinished(site)
+        run = site.load_run(read_json(home / "review.json")["run"])
+        print(f"途中で止まった評価を続けます（{home.name}）")
+        return _review(site, run, settings, site_settings, home=home)
+
+
+def _review(
+    site: Site,
+    run: Run,
+    settings: Settings,
+    site_settings: SiteSettings,
+    rounds: int = 1,
+    home: Path | None = None,
+) -> int:
+    from site_review.review import Review, next_round, one_round
 
     print(f"\n評価を始めます。費用の上限は ${settings.max_cost_usd} です", flush=True)
-    review = Review(site, run, settings, site_settings)
-    page = review.go()
-    state = review.state
-    print(f"\n指摘: {len(state['findings'])} 件  費用: ${state['cost_usd']:.2f}\nレポート: {page}")
+    now: dict | None = one_round() | {"of": rounds}
+    while now:
+        review = Review(site, run, settings, site_settings, home=home, round_=now)
+        now, home = review.state["round"], None
+        if now["of"] > 1:
+            print(f"\n--- {now['no']} 回目（最大 {now['of']} 回） ---", flush=True)
+        page = review.go()
+        state = review.state
+        _summary(state, page)
+        now, why = next_round(state, settings)
+        if why:
+            print(why)
     if state["status"] == "done":
         return 0
     print(f"途中で止まりました: {state['reason']}", file=sys.stderr)
     return 0 if state["status"] == "limit" else 130 if state["status"] == "interrupted" else 1
+
+
+def _summary(state: dict, page: Path) -> None:
+    print(f"\n指摘: {len(state['findings'])} 件  費用: ${state['cost_usd']:.2f}")
+    if (diff := state["diff"]) and not diff["first"]:
+        new = sum(f["change"] == "new" for f in state["findings"])
+        going = len(state["findings"]) - new + len(diff["left"])
+        print(f"新しい {new} 件  続いている {going} 件  直った {len(diff['fixed'])} 件")
+    if diff:
+        print(f"デザインを見ていない画面の種類: {diff['unseen_before']} → {diff['unseen']}")
+    print(f"レポート: {page}")
 
 
 def cmd_login(args: argparse.Namespace) -> int:
@@ -223,12 +268,33 @@ def _known(args: argparse.Namespace) -> Site:
     return site
 
 
+def _place(site: Site, home: Path, verdicts: list[str]) -> dict[Path, list[str]]:
+    """評価のフォルダ → 判断。``K3=外れ`` は、その指摘が最後に挙がったレポートへの判断にする。"""
+    placed: dict[Path, list[str]] = {home: []}
+    data = None
+    for text in verdicts:
+        if not (match := re.match(r"\s*(K\d+)(\s*[=＝].*)", text, re.S | re.I)):
+            placed[home].append(text)
+            continue
+        data = data or ledger.load(site)
+        if not (found := ledger.locate(data, match[1].upper())):
+            raise UsageError(f"台帳に無い番号です: {match[1]}")
+        placed.setdefault(site.home / "reviews" / found[0], []).append(f"{found[1]}{match[2]}")
+    return placed
+
+
 def cmd_feedback(args: argparse.Namespace) -> int:
     site = _known(args)
     with site.lock():
         home = feedback.find(site, args.review)
         if args.verdicts or args.note:
-            feedback.add(home, args.verdicts, args.note)
+            placed = _place(site, home, args.verdicts)
+            for target, verdicts in placed.items():  # 全部を確かめてから書く
+                feedback.check(target, verdicts, args.note)
+            for target, verdicts in placed.items():
+                feedback.add(target, verdicts, args.note if target == home else [])
+            if ledger.file(site).is_file():
+                ledger.save(site, ledger.load(site))
         print(f"評価: {home.name}")
         for line in feedback.lines(home):
             print(line)
@@ -281,6 +347,15 @@ def parser() -> argparse.ArgumentParser:
     )
     review.add_argument("--goal", action="append", help="確かめたい訪問者の目的（何度でも書ける）")
     review.add_argument("--reuse", action="store_true", help="巡回せず、前回の記録を評価する")
+    review.add_argument(
+        "--rounds",
+        type=int,
+        default=1,
+        help="1 回の巡回を、この回数まで続けて評価する。費用と時間の上限は全体で 1 つ（既定 1）",
+    )
+    review.add_argument(
+        "--resume", action="store_true", help="途中で止まった評価を続ける（済んだ分は課金しない）"
+    )
     review.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="設定ファイル")
     review.set_defaults(run=cmd_run)
 
@@ -297,7 +372,7 @@ def parser() -> argparse.ArgumentParser:
         "verdicts",
         nargs="*",
         metavar="番号=判断",
-        help='「3=当たり」「"5=外れ: 理由"」。判断は 当たり・外れ・好みの問題。無ければ一覧を出す',
+        help='「3=当たり」「"5=外れ: 理由"」「K12=外れ」（K は台帳の番号）。判断は 当たり・外れ・好みの問題。無ければ一覧を出す',
     )
     judge.add_argument("--note", action="append", default=[], help="全体への感想（何度でも書ける）")
     judge.add_argument("--review", help="評価の ID（既定は最後のレポート）")

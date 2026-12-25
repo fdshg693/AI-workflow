@@ -32,5 +32,6 @@ site_review = ["js/*.js", "map.html", "report.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]  # tests/review_scripts.py を、テストから読めるようにする
 addopts = "--import-mode=importlib -m 'not browser'"
 markers = ["browser: playwright-cli で実際のブラウザを動かす（既定では実行しない）"]

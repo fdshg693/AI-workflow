@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -20,6 +22,7 @@ from agentflow.common.run import run_agent
 from agentflow.common.run_record import RunRecorder
 
 from site_review.settings import PROJECT, WORKFLOW, Settings, call_cap
+from site_review.store import read_json, write_json
 
 PROMPTS = PROJECT / "prompts"
 PROMPT = "作業フォルダの task.md を読み、役割のとおりに答えてください。"
@@ -28,6 +31,7 @@ OVERLOAD_WAITS = (30, 60, 120, 300)
 FAILURE_WAITS = (30,)  # 理由の分からない失敗は 1 回だけやり直す
 UNKNOWN_RESET_WAIT = 900  # 利用上限が解ける時刻が分からないとき
 RESET_MARGIN = 60
+CHECKER = "checker"  # 最後の役割。上限の中に、この 1 回の分を残しておく
 T = TypeVar("T")
 
 
@@ -77,21 +81,25 @@ class Ai:
     ):
         self.settings, self.home, self.state, self.save = settings, home, state, save
         self.log, self.sleep, self.clock = log, sleep, clock
-        self.began = clock()
+        self.began = clock() - state["seconds"]  # 途中から続けるときは、前に使った時間も数える
+        # 続けて回すときは、前の回までに使った分も、同じ上限に入れる
+        self.spent = state["round"]["spent_usd"], state["round"]["spent_seconds"]
         self.recorder: RunRecorder | None = None
         self.count = 0
 
     # --- 上限 ---
 
-    def check_limits(self, cap: float = 0.0, wait: float = 0.0) -> None:
+    def check_limits(self, cap: float = 0.0, wait: float = 0.0, reserve: float = 0.0) -> None:
         self.state["seconds"] = self.clock() - self.began
-        if (self.state["seconds"] + wait) / 60 >= self.settings.max_minutes:
+        if (self.spent[1] + self.state["seconds"] + wait) / 60 >= self.settings.max_minutes:
             raise Stop("limit", f"時間の上限（{self.settings.max_minutes} 分）に達しました")
-        if self.state["cost_usd"] + cap > self.settings.max_cost_usd:
+        used = self.spent[0] + self.state["cost_usd"]
+        if used + cap + reserve > self.settings.max_cost_usd:
             raise Stop(
                 "limit",
                 f"費用の上限（${self.settings.max_cost_usd}）に近づきました。使った額は"
-                f" ${self.state['cost_usd']:.2f} で、次の 1 回は最大 ${cap:.2f} です",
+                f" ${used:.2f} で、次の 1 回は最大 ${cap:.2f} です"
+                + (f"（指摘を確かめる ${reserve:.2f} も残します）" if reserve else ""),
             )
 
     # --- 呼び出し ---
@@ -103,22 +111,61 @@ class Ai:
         images: Mapping[str, Path],
         parse: Callable[[Any], T],
     ) -> T:
-        """``images`` は見せる名前 → 元のファイル。形が違えば、理由を添えて 1 回だけ聞き直す。"""
+        """``images`` は見せる名前 → 元のファイル。形が違えば、理由を添えて 1 回だけ聞き直す。
+
+        答えは残しておき、途中から続けるときは、同じことを聞くなら前の答えを使う。
+        """
         self.count += 1
         work = self.home / "work" / f"{self.count:03d}-{role}"
+        saved = work.with_name(work.name + ".json")  # 作業フォルダに置くと、AI に見えてしまう
+        asked = {
+            "role": role,
+            "task": hashlib.sha256(task.encode()).hexdigest(),
+            "images": sorted(images),
+        }
+        if saved.is_file() and (old := read_json(saved)) and old["asked"] == asked:
+            if old["failed"] is None:
+                with contextlib.suppress(OutputError):
+                    return parse(old["answer"])
+            elif role != CHECKER:  # 確かめる役だけは、もう一度試す
+                raise CallFailed(old["failed"])
+
+        def keep(answer: Any, failed: str | None = None) -> None:
+            write_json(saved, {"asked": asked, "answer": answer, "failed": failed})
+
+        try:
+            answer, result = self._ask(role, work, task, images, parse)
+        except CallFailed as exc:
+            keep(None, str(exc))
+            raise
+        keep(answer)
+        return result
+
+    def _ask(
+        self,
+        role: str,
+        work: Path,
+        task: str,
+        images: Mapping[str, Path],
+        parse: Callable[[Any], T],
+    ) -> tuple[Any, T]:
+        if work.exists():  # 答えが出る前に止まった回の残り
+            shutil.rmtree(work)
         work.mkdir(parents=True)
         (work / "task.md").write_text(task, encoding="utf-8")
         for name, source in images.items():
             shutil.copyfile(source, work / name)
         text = self._call(role, work, PROMPT)
         try:
-            return parse(last_json(text))
+            answer = last_json(text)
+            return answer, parse(answer)
         except OutputError as exc:
             self.log(f"  {role}: 答えの形が違うので聞き直します（{exc}）")
             previous = f"# 使えなかった理由\n\n{exc}\n\n# 前回の答え\n\n{text[-6000:]}\n"
             (work / "previous.md").write_text(previous, encoding="utf-8")
         try:
-            return parse(last_json(self._call(role, work, RETRY)))
+            answer = last_json(self._call(role, work, RETRY))
+            return answer, parse(answer)
         except OutputError as exc:
             raise CallFailed(f"{role} の答えが 2 回とも使えませんでした: {exc}") from exc
 
@@ -149,7 +196,8 @@ class Ai:
     def _run_once(self, role: str, work: Path, prompt: str) -> AgentResult:
         resolved = self.settings.resolve(role)
         cap = call_cap(resolved)
-        self.check_limits(cap)
+        last = role == CHECKER
+        self.check_limits(cap, 0.0, 0.0 if last else call_cap(self.settings.resolve(CHECKER)))
         system = "\n".join(
             (PROMPTS / f"{name}.md").read_text(encoding="utf-8") for name in ("common", role)
         )
@@ -183,6 +231,7 @@ class Ai:
         call["estimated"] = True  # 費用が分からないものは、上限まで使ったものとして数える
         self.state["calls"].append(call)
         self.state["cost_usd"] += cap
+        self.save()  # ここで落ちても、使ったかもしれない額が残る
         try:
             result = anyio.run(go)
         except Exception as exc:  # SDK の異常。理由の分からない失敗として扱う

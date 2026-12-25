@@ -50,8 +50,7 @@ def load(home: Path) -> dict:
     return data
 
 
-def add(home: Path, verdicts: list[str], notes: list[str]) -> None:
-    """全部を確かめてから書く。同じ番号は、あとの判断で置き換える。"""
+def check(home: Path, verdicts: list[str], notes: list[str]) -> list[tuple[int, str, str]]:
     known = {f["no"] for f in read_json(home / "review.json")["findings"]}
     parsed = [parse(text) for text in verdicts]
     numbers = [no for no, _, _ in parsed]
@@ -61,6 +60,12 @@ def add(home: Path, verdicts: list[str], notes: list[str]) -> None:
         raise FeedbackError("同じ番号が 2 回あります")
     if any(not note.strip() for note in notes):
         raise FeedbackError("--note が空です")
+    return parsed
+
+
+def add(home: Path, verdicts: list[str], notes: list[str]) -> None:
+    """全部を確かめてから書く。同じ番号は、あとの判断で置き換える。"""
+    parsed = check(home, verdicts, notes)
     data, now = load(home), datetime.now().isoformat(timespec="seconds")
     for no, verdict, reason in parsed:
         data["verdicts"][str(no)] = {"verdict": verdict, "reason": reason, "at": now}

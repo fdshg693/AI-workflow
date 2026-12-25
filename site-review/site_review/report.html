@@ -22,6 +22,7 @@ dl{margin:0;display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:2px 8px}d
 .crop{display:block;position:relative;overflow:hidden;border:1px solid var(--line);max-height:420px}
 .crop img{display:block;width:100%}.crop.narrow{width:240px}
 .crop i{position:absolute;left:0;right:0;border:3px solid #d9480f;pointer-events:none}
+.counts{display:flex;flex-wrap:wrap;gap:4px 32px}.counts b{font-size:26px;margin-right:6px;font-variant-numeric:tabular-nums}#diff h2{margin-top:0}
 details>summary{cursor:pointer;margin:6px 0}
 a{color:var(--accent)}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 iframe{width:100%;height:720px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
@@ -29,7 +30,7 @@ iframe{width:100%;height:720px;border:1px solid var(--line);border-radius:6px;ba
 </style>
 </head>
 <body>
-<header><h1 id="title"></h1><p class="sub" id="sub"></p><div id="notices"></div><div class="lead" id="lead"></div></header>
+<header><h1 id="title"></h1><p class="sub" id="sub"></p><div id="notices"></div><div id="diff"></div><div class="lead" id="lead"></div></header>
 <main id="main"></main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -45,11 +46,29 @@ const SEVERITY = { high: '重い', medium: '中くらい', low: '軽い' };
 const OUTCOME = { reached: '達成した', wrong_end: '違う画面で達成したと思った', gave_up: '諦めた', too_long: '着けなかった', failed: '確かめられなかった', hidden: '確かめられなかった（見せない設定の画面に当たった）', '': '途中で止まった' };
 
 $('title').textContent = document.title = `${new URL(D.site).host} の評価`;
-$('sub').textContent = `評価 ${D.id}（巡回 ${D.run}）。感想は、番号と一言で返せます。例: 3 は当たり、5 は外れ、7 は好みの問題`;
+$('sub').textContent = `評価 ${D.id}（巡回 ${D.run}）${D.round.of > 1 ? `、続けて回した ${D.round.no} 回目` : ''}。感想は、番号と一言で返せます。例: 3 は当たり、5 は外れ、K7 は好みの問題（K は、評価をまたいで変わらない番号）`;
 const warn = text => $('notices').append(p(text, 'notice'));
 if (D.status !== 'done') warn(`途中で止まったので、そこまでの結果です。${D.reason}`);
 if (D.goals_note) warn(`訪問者の目的を決められなかったので、移動は確かめていません。${D.goals_note}`);
 if (D.findings.length && !D.check.done) warn(`指摘は、確かめる前のものです。${D.check.note}`);
+const CHANGE = { new: '新しい', again: '続いている', back: '直ったあと、また出た' };
+const VERDICT = { hit: '前の判断: 当たり', miss: '前の判断: 外れ', taste: '前の判断: 好みの問題' };
+const HOW = { there: '画像で確かめて、残っていた', unsure: '画像を見たが、決められなかった', unasked: '今回は確かめていない', absent: '今回の巡回に、この画面が無い' };
+const old = e => el('li', {}, el('span', { className: 'no', textContent: e.id }), e.page ? page(e.page) : e.name, `: ${e.problem} `,
+  el('a', { href: `../${e.review}/report.html#f${e.no}`, target: '_blank', textContent: '前のレポートで見る' }),
+  e.how === 'gone' ? p(`直ったと判断した理由: ${e.reason}`, 'sub') : p(`${SEVERITY[e.severity]}。${HOW[e.how]}${e.reason ? `: ${e.reason}` : ''}${e.verdict ? `。${VERDICT[e.verdict.verdict]}` : ''}`, 'sub'));
+const fold = (title, items, open) => items.length ? el('details', { open }, el('summary', { textContent: `${title}（${items.length} 件）` }), el('ul', {}, ...items)) : null;
+function diff(d) {
+  const by = change => D.findings.filter(f => f.change === change), short = f => el('li', {}, ref(f.no), `. ${f.problem}`);
+  const going = by('again').length + d.left.length, checked = d.left.filter(e => e.how === 'there').length;
+  const count = (n, text) => el('div', {}, el('b', { textContent: n }), text);
+  $('diff').append(el('section', { className: 'card' }, el('h2', { textContent: '前の評価との差' }),
+    el('div', { className: 'counts' }, count(by('new').length, '新しい'), count(going, '続いている'), count(d.fixed.length, '直った'), by('back').length ? count(by('back').length, 'また出た') : null),
+    d.left.length ? p(`続いている ${going} 件のうち、今回も挙がったのは ${by('again').length} 件、画像で残っていると確かめたのは ${checked} 件、確かめていないのは ${going - by('again').length - checked} 件。`, 'sub') : null,
+    fold('新しい指摘', by('new').map(short)), fold('直ったあと、また出た指摘', by('back').map(short), true), fold('直った指摘', d.fixed.map(old), true), fold('続いている指摘のうち、今回は挙がらなかったもの', d.left.map(old))));
+}
+if (D.diff && !D.diff.first) diff(D.diff);
+else if (!D.diff) warn('指摘を確かめ終わっていないので、前の評価との差は出していません。site-review run --resume で続けられます。');
 D.headline.forEach(line => $('lead').append(p(line)));
 
 // The picture of the place: the marked range with some room around it, or the top of the page.
@@ -72,6 +91,8 @@ const finding = f => el('article', { className: 'card finding', id: `f${f.no}` }
   el('div', {},
     el('h3', {}, el('span', { className: 'no', textContent: `${f.no}.` }), f.problem),
     tag(f.kind), tag(SEVERITY[f.severity], f.severity === 'high'),
+    D.diff && !D.diff.first ? tag(CHANGE[f.change] + (f.times > 1 ? `（${f.times} 回目）` : '')) : null,
+    f.verdict ? tag(VERDICT[f.verdict.verdict]) : null, f.ledger ? tag(f.ledger) : null,
     f.quoted === false ? tag('場所の文字を記録で確かめられない', true) : null,
     el('dl', {}, el('dt', { textContent: '画面' }), el('dd', {}, page(f.page), f.quote ? ` の「${f.quote}」` : ''),
       el('dt', { textContent: '困る人' }), el('dd', { textContent: f.who }),
@@ -109,6 +130,7 @@ section('目的ごとの動線', '地図を知らない AI に、目的と今の
 const byPage = Object.groupBy ? Object.groupBy(others, f => f.page) : others.reduce((all, f) => { (all[f.page] ??= []).push(f); return all; }, {});
 section('画面ごとの、そのほかの指摘', '', ...(others.length ? Object.entries(byPage).flatMap(([id, list]) => [el('h3', { textContent: D.names[id] }), ...list.map(finding)]) : [p('ありません。')]));
 if (D.check.dropped.length) section('外した指摘', '確かめて、画面や測った事実と食い違ったものです。', el('ul', {}, ...D.check.dropped.map(f => el('li', {}, page(f.page), `: ${f.problem}`, p(`理由: ${f.reason}`, 'sub')))));
+if (D.diff?.muted.length) section('前に「外れ」と判断されたので、出さなかった指摘', '', el('ul', {}, ...D.diff.muted.map(f => el('li', {}, `${f.ledger} `, page(f.page), `: ${f.problem}`))));
 if (D.good.length) section('残したい良いところ', '', el('ul', {}, ...D.good.map(g => el('li', {}, page(g.page), `: ${g.text}`))));
 section('地図', '', el('p', {}, el('a', { href: 'map.html', target: '_blank', textContent: '地図だけを開く' })), el('iframe', { src: 'map.html', title: 'サイトの地図', loading: 'lazy' }));
 

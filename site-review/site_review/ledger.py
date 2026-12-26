@@ -199,8 +199,9 @@ def times(entry: dict) -> int:
 class Ledger:
     """今回の巡回から見た台帳。``data`` は評価を始めたときの写しで、終わるまで変えない。"""
 
-    def __init__(self, site: Site, data: dict, mat: Material):
+    def __init__(self, site: Site, data: dict, mat: Material, first: list[str] | None = None):
         self.site, self.data, self.mat = site, data, mat
+        self.first = first or []  # 持ち主が、先に確かめたいと言った指摘
         self.types = types_in(mat.summary)
         self.ids = {path_of(url): id_ for url, id_ in mat.ids.items()}  # 見せてよい画面だけ
         self.runs: dict[str, Run | None] = {}
@@ -293,7 +294,7 @@ class Ledger:
     def _to_ask(self) -> list[str]:
         """残っているかを確かめる指摘。撮り直した画面のものだけ。
 
-        画面が変わったもの、長く確かめていないもの、重いものの順。
+        持ち主が指定したもの、画面が変わったもの、長く確かめていないもの、重いものの順。
         """
         ranked = []
         for entry in self._entries():
@@ -302,7 +303,10 @@ class Ledger:
             if entry["run"] == self.mat.run.id or not (id_ := self.ids.get(entry["path"])):
                 continue
             same = self._same(entry["run"], entry["path"], id_)
-            ranked.append((same, entry["checked"], SEVERITY[entry["severity"]], entry["id"]))
+            wanted = entry["id"] in self.first
+            ranked.append(
+                (not wanted, same, entry["checked"], SEVERITY[entry["severity"]], entry["id"])
+            )
         return [id_ for *_, id_ in sorted(ranked)[:MAX_ASK]]
 
     def known(self, findings: list[dict]) -> list[dict]:

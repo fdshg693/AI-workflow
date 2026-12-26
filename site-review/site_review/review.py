@@ -62,6 +62,7 @@ class Review:
         log: Callable[[str], None] = print,
         home: Path | None = None,
         round_: dict | None = None,
+        first: list[str] | None = None,
         **ai_options: object,
     ):
         self.site, self.run_record, self.settings, self.log = site, run, settings, log
@@ -70,7 +71,11 @@ class Review:
         start = (
             read_json(home / "start.json")
             if home
-            else {"goals": list(site_settings.goals), "ledger": ledger.load(site, log)}
+            else {
+                "goals": list(site_settings.goals),
+                "ledger": ledger.load(site, log),
+                "check": first or [],
+            }
         )
         self.home = home or new_home(site)
         self.start, self.wanted = start, tuple(start["goals"])
@@ -95,7 +100,7 @@ class Review:
             "findings": [],
             "diff": None,  # 前の評価との差。確かめ終わったときだけ
         }
-        self.book = Ledger(site, start["ledger"], self.mat)
+        self.book = Ledger(site, start["ledger"], self.mat, start.get("check"))
         self.ai = Ai(settings, self.home, self.state, self.save, log, **ai_options)  # type: ignore[arg-type]
 
     def save(self) -> None:

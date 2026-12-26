@@ -148,12 +148,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.rounds < 1:
         raise UsageError("--rounds は 1 以上にしてください")
     if args.resume:
-        if args.reuse or args.fresh or args.goal or args.rounds > 1:
+        if args.reuse or args.fresh or args.goal or args.check or args.rounds > 1:
             raise UsageError(
                 "--resume は、止まった評価を始めたときの条件で続けます。"
-                "--reuse・--fresh・--goal・--rounds と一緒には使えません"
+                "--reuse・--fresh・--goal・--check・--rounds と一緒には使えません"
             )
         return _resume(site, settings, site_settings)
+    first = _to_check(site, args.check)  # 番号の誤りは、巡回の前に知らせる
     if args.goal:
         site_settings = SiteSettings((*args.goal, *site_settings.goals), site_settings.hide)
     if args.reuse:
@@ -165,7 +166,19 @@ def cmd_run(args: argparse.Namespace) -> int:
             print("巡回が終わっていないので、評価は始めません（課金はありません）", file=sys.stderr)
             return code
     with site.lock():
-        return _review(site, run, settings, site_settings, rounds=args.rounds)
+        return _review(site, run, settings, site_settings, rounds=args.rounds, first=first)
+
+
+def _to_check(site: Site, ids: list[str]) -> list[str]:
+    """先に確かめる指摘の番号。まとめた番号は、まとめた先の番号にする。"""
+    if not ids:
+        return []
+    entries = export.pick(ledger.load(site), ids)
+    if closed := [e["id"] for e in entries if e["status"] != "open" or ledger.missed(e)]:
+        raise UsageError(f"直ったか「外れ」とした指摘なので、確かめません: {', '.join(closed)}")
+    if len(entries) > ledger.MAX_ASK:
+        raise UsageError(f"--check は {ledger.MAX_ASK} 件までにしてください")
+    return [e["id"] for e in entries]
 
 
 def _resume(site: Site, settings: Settings, site_settings: SiteSettings) -> int:
@@ -185,13 +198,14 @@ def _review(
     site_settings: SiteSettings,
     rounds: int = 1,
     home: Path | None = None,
+    first: list[str] | None = None,
 ) -> int:
     from site_review.review import Review, next_round, one_round
 
     print(f"\n評価を始めます。費用の上限は ${settings.max_cost_usd} です", flush=True)
     now: dict | None = one_round() | {"of": rounds}
     while now:
-        review = Review(site, run, settings, site_settings, home=home, round_=now)
+        review = Review(site, run, settings, site_settings, home=home, round_=now, first=first)
         now, home = review.state["round"], None
         if now["of"] > 1:
             print(f"\n--- {now['no']} 回目（最大 {now['of']} 回） ---", flush=True)
@@ -354,6 +368,13 @@ def parser() -> argparse.ArgumentParser:
         "run", parents=[crawl], help="巡回し、移動とデザインを評価してレポートを作る（課金あり）"
     )
     review.add_argument("--goal", action="append", help="確かめたい訪問者の目的（何度でも書ける）")
+    review.add_argument(
+        "--check",
+        nargs="+",
+        default=[],
+        metavar="K番号",
+        help="直ったかを先に確かめたい指摘。書かなければ、画面が変わったものから選ぶ",
+    )
     review.add_argument("--reuse", action="store_true", help="巡回せず、前回の記録を評価する")
     review.add_argument(
         "--rounds",

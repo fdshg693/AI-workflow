@@ -291,6 +291,22 @@ def test_past_goals_are_shown_to_the_goal_maker(play):
     assert "前の評価で確かめた目的" in text(play(quiet()), "goals")
 
 
+def test_the_owner_chooses_what_to_check_first(play, monkeypatch, capsys):
+    monkeypatch.setattr(ledger, "MAX_ASK", 1)
+    old = play(quiet(finding(problem="甲"), finding(problem="乙"), finding(problem="丙")))
+    assert ledger.Ledger(play.site, book(play), old.mat)._to_ask() == []  # 撮り直していない
+    second = play(quiet(check=same(known={"K3": "gone"})), first=["K3"])
+    assert [e["id"] for e in second.state["diff"]["fixed"]] == ["K3"]
+    assert read_json(second.home / "start.json")["check"] == ["K3"]
+
+    _, loaded = fake_settings(play.site.data, [])
+    monkeypatch.setattr(cli, "load_settings", lambda _: loaded)
+    args = ["run", f"{BASE}/", "--data", str(play.site.data), "--name", play.site.name, "--reuse"]
+    for given, why in [(["K9"], "無い番号"), (["K3"], "直ったか"), (["K1", "K2"], "1 件まで")]:
+        assert cli.main([*args, "--check", *given]) == 2
+        assert why in capsys.readouterr().err
+
+
 def test_export_for_the_one_who_fixes(play, capsys):
     def placed(data):
         for item in data["findings"]:

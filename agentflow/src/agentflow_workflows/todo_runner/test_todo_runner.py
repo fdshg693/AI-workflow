@@ -8,7 +8,7 @@ from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
 from agentflow_workflows.entries import TODO_RUNNER
-from agentflow.workflows.todo_runner.todo_runner import build_prompt, build_system_prompt, run
+from agentflow_workflows.todo_runner.todo_runner import build_prompt, build_system_prompt, run
 
 CONFIG = """
 [models]

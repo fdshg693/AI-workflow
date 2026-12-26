@@ -17,7 +17,7 @@ todo_detail_runner と違い、todo.json はエージェントが直接編集す
 
 使い方:
     agentflow todo_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
-    python -m agentflow.workflows.todo_runner.todo_runner ...（CLI を入れずに起動するとき）
+    python -m agentflow_workflows.todo_runner.todo_runner ...（CLI を入れずに起動するとき）
 """
 
 from __future__ import annotations

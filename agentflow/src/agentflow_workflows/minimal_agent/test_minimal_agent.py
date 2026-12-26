@@ -6,7 +6,7 @@ from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
 from agentflow_workflows.entries import MINIMAL_AGENT
-from agentflow.workflows.minimal_agent.minimal_agent import DEFAULT_PROMPT, run
+from agentflow_workflows.minimal_agent.minimal_agent import DEFAULT_PROMPT, run
 
 CONFIG = """
 [models]

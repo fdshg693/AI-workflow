@@ -2,7 +2,7 @@
 
 使い方:
     agentflow minimal_agent ["プロンプト"] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
-    python -m agentflow.workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
+    python -m agentflow_workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
 """
 
 from __future__ import annotations

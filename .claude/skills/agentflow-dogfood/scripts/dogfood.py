@@ -39,7 +39,7 @@ SCRIPT = Path(__file__).resolve()
 WORKFLOW = SCRIPT.parents[4]
 UMBRELLA = WORKFLOW.parent
 AGENTFLOW = WORKFLOW / "agentflow"
-TODO_RUNNER_MODULE = "agentflow.workflows.todo_runner.todo_runner"
+TODO_RUNNER_MODULE = "agentflow_workflows.todo_runner.todo_runner"
 # worktree の中の相対パス（src レイアウトのソース）
 SRC_IN_WORKTREE = Path("agentflow") / "src"
 # 設定と .env はメインのチェックアウトのもの（gitignore されていて worktree には無い）
@@ -311,6 +311,19 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
+def check_worktree_base(repo: Path, base: str) -> None:
+    """--runner worktree で、base に agentflow_workflows が無ければ止める。
+
+    無いまま起動すると、ワークフローだけメインのチェックアウト（venv の editable）のコードになり、コアと食い違う。
+    """
+    path = (SRC_IN_WORKTREE / TODO_RUNNER_MODULE.split(".")[0]).as_posix()
+    if not git("ls-tree", "--name-only", base, "--", path, cwd=repo):
+        raise DogfoodError(
+            f"base {base} に {path} がありません（ワークフローを分離する前のコミットです）。"
+            "新しい --base にするか --runner main を使ってください"
+        )
+
+
 def child_env(worktree: Path, runner: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in NESTED_ENV}
     env.pop("VIRTUAL_ENV", None)  # uv run --project のアンブレラの venv を使わせる
@@ -347,6 +360,9 @@ def cmd_start(args: argparse.Namespace) -> int:
             f"注意: {repo} に未コミットの変更があります。worktree は {args.base} から作るので入りません",
             file=sys.stderr,
         )
+
+    if args.runner == "worktree":
+        check_worktree_base(repo, args.base)
 
     passthrough = list(args.passthrough or [])
     if passthrough and passthrough[0] == "--":

@@ -4,11 +4,11 @@
 
 ## どこに何があるか
 
-コードは `src/agentflow/`（src レイアウト）。依存の向きは `workflows/ → common/ ← cores/` で、common は両者を import しない。
+コードは src レイアウトの 2 パッケージ。`src/agentflow/` がコア（CLI・`common/`・`cores/`）、`src/agentflow_workflows/` がそれを使うワークフロー。依存の向きは `agentflow_workflows → agentflow` と `common/ ← cores/` で、コアは個々のワークフローを知らず、entry points（`pyproject.toml`）から見つける。向きは [`test_layering.py`](src/agentflow/test_layering.py) で検査する。todo 駆動の反復（`common/loop.py`・`todo.py` など）はコアの機能として置いている。
 
 | 知りたいこと・触るもの                                                         | 読むもの                                                                             |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| ワークフローの一覧・使い方・書き方・足し方                                     | [`workflows/`](src/agentflow/workflows/AGENTS.md)                                    |
+| ワークフローの一覧・使い方・書き方・足し方                                     | [`agentflow_workflows/`](src/agentflow_workflows/AGENTS.md)                          |
 | コアの一覧・確認の状態・契約・足し方。権限・保護・上限・認証は各コアのフォルダ | [`cores/`](src/agentflow/cores/AGENTS.md)                                            |
 | 共通層のファイル、設定・`.env`・ログの解決順                                   | [`common/`](src/agentflow/common/AGENTS.md)                                          |
 | 実行記録のファイルと `agentflow runs` の読み方                                 | [`common/docs/run-records.md`](src/agentflow/common/docs/run-records.md)             |

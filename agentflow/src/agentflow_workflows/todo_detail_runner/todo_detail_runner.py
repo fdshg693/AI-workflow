@@ -16,7 +16,7 @@ detail モード:
 
 使い方:
     agentflow todo_detail_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
-    python -m agentflow.workflows.todo_detail_runner.todo_detail_runner ...（CLI を入れずに起動するとき）
+    python -m agentflow_workflows.todo_detail_runner.todo_detail_runner ...（CLI を入れずに起動するとき）
 
 各タスクの model は allowed_models（省略時はカタログ全体）のエイリアス。
 モデルの優先順: タスクの model → --model → components.<c>.model → models.default。

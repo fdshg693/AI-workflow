@@ -1,6 +1,6 @@
 # todo_detail_runner — detail モード付き TODO 駆動ループ
 
-[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは [`agentflow/AGENTS.md`](../../../../AGENTS.md#セットアップ)。
+[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは [`agentflow/AGENTS.md`](../../../AGENTS.md#セットアップ)。
 
 `todo.json` はアプリが所有する。エージェントには今回の 1 アイテムだけを JSON で渡し、結果は `RESULT.json`（`complete` / `split` / 初回のみ `plan`）で受け取る。分割時もアプリが当該アイテムだけを差し替え、id / status はアプリが振る。
 
@@ -67,6 +67,6 @@
 agentflow todo_detail_runner "達成したい目標" [--model <エイリアス>]
 ```
 
-`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
+`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
-`--commit`（反復ごとに差分をコミット。許可した接頭辞のブランチだけ。`todo.json` / `NEXT.md` / `RESULT.json` は含めない）と、`--verify "<コマンド>"`（反復ごとにコマンドを実行し、失敗を次の反復に渡す。`--require-verify` / `--fix-final-verify` / `--verify-timeout`）の仕様と注意は [反復ごとのコミットと検証](../../common/docs/commit-and-verify.md)。`--fix-final-verify` の修正反復のモデルは最後の反復と同じで、`RESULT.json` は書かせず適用もしない。プロンプトは `prompts.py` の `build_fix_prompt`。
+`--commit`（反復ごとに差分をコミット。許可した接頭辞のブランチだけ。`todo.json` / `NEXT.md` / `RESULT.json` は含めない）と、`--verify "<コマンド>"`（反復ごとにコマンドを実行し、失敗を次の反復に渡す。`--require-verify` / `--fix-final-verify` / `--verify-timeout`）の仕様と注意は [反復ごとのコミットと検証](../../agentflow/common/docs/commit-and-verify.md)。`--fix-final-verify` の修正反復のモデルは最後の反復と同じで、`RESULT.json` は書かせず適用もしない。プロンプトは `prompts.py` の `build_fix_prompt`。

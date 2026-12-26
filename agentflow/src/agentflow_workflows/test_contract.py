@@ -7,9 +7,9 @@ from functools import partial
 
 import pytest
 
-from agentflow.workflows.minimal_agent import minimal_agent
-from agentflow.workflows.todo_detail_runner import todo_detail_runner
-from agentflow.workflows.todo_runner import todo_runner
+from agentflow_workflows.minimal_agent import minimal_agent
+from agentflow_workflows.todo_detail_runner import todo_detail_runner
+from agentflow_workflows.todo_runner import todo_runner
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.test_git_step import git, make_repo

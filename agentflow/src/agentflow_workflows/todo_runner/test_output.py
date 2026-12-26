@@ -2,7 +2,7 @@
 
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
-from agentflow.workflows.todo_runner.todo_runner import run
+from agentflow_workflows.todo_runner.todo_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
 モデル: standard（コア claude）

@@ -15,13 +15,13 @@ from agentflow.common.interface import AgentResult, CoreCapabilities
 from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
 from agentflow_workflows.entries import TODO_DETAIL_RUNNER
-from agentflow.workflows.todo_detail_runner.prompts import (
+from agentflow_workflows.todo_detail_runner.prompts import (
     build_prompt,
     build_system_prompt,
     public_task,
 )
-from agentflow.workflows.todo_detail_runner.result import apply_result_to_todo
-from agentflow.workflows.todo_detail_runner.todo_detail_runner import (
+from agentflow_workflows.todo_detail_runner.result import apply_result_to_todo
+from agentflow_workflows.todo_detail_runner.todo_detail_runner import (
     apply_complete,
     apply_plan,
     apply_split,
@@ -32,7 +32,7 @@ from agentflow.workflows.todo_detail_runner.todo_detail_runner import (
     parse_result,
     run,
 )
-from agentflow.workflows.todo_detail_runner.todo_state import load_todo_state, save_todo
+from agentflow_workflows.todo_detail_runner.todo_state import load_todo_state, save_todo
 
 EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
 

@@ -1,6 +1,6 @@
 # common/ — SDK に依存しない共通層
 
-workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`agentflow/AGENTS.md`](../../../AGENTS.md)。
+ワークフロー（`agentflow_workflows` など）と cores の両方から import される。common からどちらも import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`agentflow/AGENTS.md`](../../../AGENTS.md)。
 
 詳しい仕様: [実行記録と `agentflow runs`](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)
 

@@ -14,7 +14,7 @@ from agentflow.common.workflow_registry import GROUP, discover, load_entry, load
 EXAMPLE_CONFIG = AGENTFLOW_ROOT / "config.example.toml"
 PYPROJECT = tomllib.loads((AGENTFLOW_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 DECLARED = PYPROJECT["project"]["entry-points"][GROUP]
-WORKFLOWS_DIR = Path(__file__).parents[1] / "agentflow" / "workflows"
+WORKFLOWS_DIR = Path(__file__).parent
 
 
 # --- 登録 ---
@@ -85,7 +85,7 @@ def test_missing_config_exits_with_its_path(tmp_path):
 
 
 def test_workflow_main_passes_log_dir_and_recorded_argv(tmp_path, monkeypatch):
-    from agentflow.workflows.todo_runner import todo_runner
+    from agentflow_workflows.todo_runner import todo_runner
 
     seen = {}
 
@@ -253,7 +253,7 @@ def _fake_installed(monkeypatch, installed: set[str]) -> None:
 
 def test_missing_extra_stops_before_running_with_reinstall_command(tmp_path, monkeypatch):
     """allowed_models だけで使う codex の extra が無ければ、エージェントを呼ぶ前に入っている extra と合わせて案内する。"""
-    from agentflow.workflows.minimal_agent import minimal_agent
+    from agentflow_workflows.minimal_agent import minimal_agent
 
     async def must_not_run(*args, **kwargs):
         raise AssertionError("検査の前にエージェントを呼んだ")
@@ -270,7 +270,7 @@ def test_missing_extra_stops_before_running_with_reinstall_command(tmp_path, mon
 
 
 def test_cli_model_outside_allowed_models_is_checked(tmp_path, monkeypatch):
-    from agentflow.workflows.minimal_agent import minimal_agent
+    from agentflow_workflows.minimal_agent import minimal_agent
 
     async def fake_run(*args, **kwargs):
         return 0

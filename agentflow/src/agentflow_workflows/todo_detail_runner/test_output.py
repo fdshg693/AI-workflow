@@ -2,7 +2,7 @@
 
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
-from agentflow.workflows.todo_detail_runner.todo_detail_runner import run
+from agentflow_workflows.todo_detail_runner.todo_detail_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
 タスクに使えるモデル: standard, override（--model: 指定なし）

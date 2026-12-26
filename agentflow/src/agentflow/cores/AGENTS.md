@@ -2,17 +2,27 @@
 
 各フォルダが 1 つの SDK を包み、`common.interface.Core` を継承したクラスのインスタンスを `CORE` として公開する。SDK は `run()` の中で遅延 import する（SDK 未導入でも設定の読み込みとテストが通るように）。
 
-| コア                                 | SDK                                                                     |
-| ------------------------------------ | ----------------------------------------------------------------------- |
-| [claude](claude/AGENTS.md)           | Claude Agent SDK                                                        |
-| [codex](codex/AGENTS.md)             | Codex SDK                                                               |
-| [cursor](cursor/AGENTS.md)           | Cursor SDK                                                              |
-| [copilot](copilot/AGENTS.md)         | GitHub Copilot SDK                                                      |
-| [copilot_cli](copilot_cli/AGENTS.md) | GitHub Copilot CLI（SDK ではなく `copilot` コマンドを子プロセスで起動） |
-| [cline](cline/AGENTS.md)             | Cline SDK（Node。ブリッジ経由）                                         |
-| [agy](agy/AGENTS.md)                 | Antigravity CLI（`agy` コマンドを子プロセスで起動）                     |
+## コア一覧
 
-各コアの挙動（権限・保護・上限・認証）と確認状況は [`../AGENTS.md` のコア一覧](../../../AGENTS.md#コア一覧)、コアを足す手順は [同・コアを足す手順](../../../AGENTS.md#コアを足す手順)。
+| コア                                 | 包むもの                         | 依存            | 確認の状態                                 |
+| ------------------------------------ | -------------------------------- | --------------- | ------------------------------------------ |
+| [claude](claude/AGENTS.md)           | Claude Agent SDK                 | extra `claude`  | 実 API（2026-11-25）                       |
+| [codex](codex/AGENTS.md)             | Codex SDK                        | extra `codex`   | 実 API（2026-11-25、openai-codex 0.172.0） |
+| [cursor](cursor/AGENTS.md)           | Cursor SDK                       | extra `cursor`  | SDK スタブのみ。実 API は未確認            |
+| [copilot](copilot/AGENTS.md)         | GitHub Copilot SDK               | extra `copilot` | SDK スタブのみ。実 API は未確認            |
+| [copilot_cli](copilot_cli/AGENTS.md) | `copilot` コマンド（子プロセス） | CLI             | 実 API（2026-12-04、CLI 1.0.119）          |
+| [cline](cline/AGENTS.md)             | Cline SDK（Node のブリッジ経由） | pnpm            | 実 API（2026-11-26）                       |
+| [agy](agy/AGENTS.md)                 | `agy` コマンド（子プロセス）     | CLI             | 実 CLI（2026-12-04、Windows）              |
+
+「実 API」「実 CLI」は、3 ワークフローと `todo.json` の保護を確かめたもの。claude 以外は Claude との混在も含む。各コアの挙動（権限・保護・上限・認証）と確認の詳細は各フォルダの AGENTS.md。日付付きの確認記録は当時のモデル ID のまま残す（書き換えると事実と食い違う）。
+
+実 API での確かめ方（課金あり）。最後の混在では、`allowed_models` に両方のエイリアスを入れる:
+
+```sh
+agentflow minimal_agent --model <エイリアス>
+agentflow todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model <エイリアス>
+agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は <エイリアス>" --workdir "$(mktemp -d)"
+```
 
 ## 契約
 
@@ -26,11 +36,17 @@
 | インスタンス化・登録時    | 抽象メソッドの実装漏れ、`Core` の継承、`name`（登録名と一致）、`capabilities` の型                                                                                                                    | ABC、`check_core()`（`Registry` が呼ぶ）         |
 | テスト                    | 未知キーの拒否、上限の必須、limits の型、SDK 無しでの import と extra 名（Node コアは `pnpm install`、CLI コアはインストール方法）入りのエラー、`missing_dependency()` の結果、登録表とフォルダの一致 | [`test_core_contract.py`](test_core_contract.py) |
 
-例外: SDK が Node 専用のコア（cline）は、SDK を遅延 import する代わりに `run()` の中で Node のブリッジを子プロセスとして起動する。依存は extra ではなく pnpm のパッケージ（`cores/<name>/bridge/`）で、契約テストは `NODE_BRIDGES` に載せて「依存が無いときのエラーに `pnpm install` が入る」ことを確かめる。
+依存の種類ごとの決まり（契約テストの区分のどれか 1 つに入れる）:
 
-例外: 手元の CLI を包むコア（copilot_cli、agy）は、`run()` の中で CLI のバイナリ（`[cores.<name>] command` で場所を変えられる）を `shutil.which` で解決して子プロセスとして起動する。依存は extra でも pnpm でもなく、契約テストは `CLI_BINARIES` に載せて「バイナリが無いときのエラーにインストール方法が入る」ことを、PATH を空にして本物の CLI を起動せずに確かめる。単体テストは SDK のスタブの代わりに偽の CLI のスクリプトを使う。
+| 依存                    | コア                           | コアに書くこと                                                                                                                                           | 契約テスト                                  |
+| ----------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Python の SDK（extra）  | claude・codex・cursor・copilot | クラス属性 `sdk_module`（`run()` で import するトップレベル名。`find_spec` に渡すので import 文と同じ名前）と `sdk_extra`（extra 名）                    | `SDK_MODULES`（属性から作る）               |
+| Node のブリッジ（pnpm） | cline                          | `cores/<name>/bridge/` をアンブレラの `pnpm-workspace.yaml` に登録し、`run()` で子プロセスとして起動。依存が無いときのエラーに `pnpm install` を入れる   | `NODE_BRIDGES`                              |
+| 手元の CLI              | copilot_cli・agy               | 場所を `[cores.<name>] command` で変えられるようにする。`shutil.which` は `run()` の中だけで呼び、無ければインストール方法を添えた `RuntimeError` にする | `CLI_BINARIES`（コア名 → 既定のバイナリ名） |
 
-Python の SDK を extra で入れるコア（claude・codex・cursor・copilot）は、クラス属性 `sdk_module`（`run()` で import する SDK のトップレベル名。`find_spec` に渡すので、`copilot` のような一般的な名前でも import 文と同じ名前にする）と `sdk_extra`（extra 名）を書く。`Core.missing_dependency()` がそれで SDK の有無を確かめ、ワークフローの起動時に共通層（`common/cli.py` の `check_core_dependencies`）が、使いうるコアの欠けた extra をまとめて再インストールのコマンド付きで知らせる。契約テストの `SDK_MODULES` はこの属性から作る。Node のブリッジ・CLI のバイナリを使うコアは両方 `None` のまま（依存は `run()` の中で確かめる）。
+- extra のコアは、`Core.missing_dependency()` を使ってワークフローの起動時に共通層（`common/cli.py` の `check_core_dependencies`）が欠けた extra を再インストールのコマンド付きで知らせる。ほかの 2 種類は `sdk_module` / `sdk_extra` を `None` のままにし、`run()` の中で確かめる
+- CLI のコアのテストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
+- `provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
 
 型引数（`Core[Config, Provider, Limits, Options]`）は parse_* の戻り値の型で、同じ値が `AgentRequest[...]` の同名フィールドで run() に届く。プロバイダに対応しないコアは Provider を `NoReturn` にし、parse_provider で `checker.fail` する。
 
@@ -39,6 +55,14 @@ Python の SDK を extra で入れるコア（claude・codex・cursor・copilot�
 - `__init__.py` — `CORE` を再公開する
 - `core.py` — 本体。`Core` を継承し、`parse_config` / `parse_provider` / `parse_limits` / `parse_options` と `run()` を実装する
 - `test_<name>_core.py` — SDK をスタブして実 API を呼ばない単体テスト（コア固有の挙動。共通の契約は `test_core_contract.py`）
+
+## コアを足す手順
+
+1. `cores/<name>/core.py` に `Core[Config, Provider, Limits, Options]` を継承したクラスを書き、`__init__.py` で `CORE` を公開する。`capabilities` は SDK の能力に合わせる
+2. `common/registry.py` の `CORE_MODULES` と、`test_core_contract.py` の依存の区分（上の表）に足す
+3. SDK を `pyproject.toml` の extra に足す（Node・CLI のコアは上の表のとおり）
+4. `core_views.py` に、セッションの全文の開き方（`TRANSCRIPT_CORES`）と、`CORE_VIEWS`（使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキー）を足す（漏れは `test_runs.py` が検出する）
+5. `config.example.toml` のコメント（`limits.<core>` のキーなど）、上のコア一覧、[`agentflow/AGENTS.md` のコアごとの準備](../../../AGENTS.md#コアごとの準備)を更新し、フォルダに `AGENTS.md`（挙動・確認記録）と `CLAUDE.md` を置く
 
 ## テスト
 

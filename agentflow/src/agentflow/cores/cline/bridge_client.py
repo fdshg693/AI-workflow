@@ -1,7 +1,7 @@
 """Node ブリッジ（bridge/bridge.mjs）の子プロセスを起動し、JSON Lines でやり取りする。
 
 プロトコルは cores/cline/AGENTS.md を参照。今は単発起動（run() ごとに起動・終了）だけ。
-起動の上乗せは約 0.3 秒と小さいので常駐モードは作っていない（agentflow/AGENTS.md の cores/cline）。
+起動の上乗せは約 0.3 秒と小さいので常駐モードは作っていない（cores/cline/AGENTS.md の「挙動」）。
 プロトコルは id 付きなので、常駐に切り替えるときもこのクラスをそのまま使える。
 """
 

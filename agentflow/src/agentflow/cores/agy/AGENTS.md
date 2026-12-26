@@ -1,6 +1,6 @@
 # cores/agy — Antigravity CLI（`agy`）のコア
 
-Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE` を公開する。挙動（権限・保護・上限・認証・起動方式）は [`agentflow/AGENTS.md` の cores/agy](../../../../AGENTS.md#coresagy)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
+Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE` を公開する。コア共通の約束・確認の状態・実 API での確かめ方は [`cores/`](../AGENTS.md)。
 
 ## ファイル
 
@@ -8,9 +8,27 @@ Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE
 - `test_agy_core.py` — Python の偽プロセスを起動して検証する単体テスト（実 `agy` CLI は呼ばない）
 - `__init__.py` — `CORE` の再公開
 
+## 挙動
+
+- Antigravity CLI バイナリ（`agy`、`[cores.agy] command` で差し替え可、既定 `agy`）を子プロセス実行する（追加の Python extra・pnpm 依存は不要）。`--input-format stream-json --output-format stream-json --disable-slash-commands --model <model_id> [--effort <effort>] --settings <一時 JSON>` で起動し、プロンプトは `stdin` に 1 行の JSON（`{"event":"user","message":{"content": ...}}`）として渡してすぐ閉じる（Windows のコマンドライン長・改行・先頭 `-` の問題を回避）。一時 JSON は終了時に削除する
+- `--system-prompt` フラグが無いため `system_prompt = "prepend"` とし、共通層がプロンプト先頭へ付与する
+- 権限・保護は一時 `--settings` JSON の `permissions.deny`（常に `Deny > Ask > Allow`）で事前に拒否する（`can_disable_shell = true`、`protection = "pre-deny"`）。常時 `command(*)`・`mcp(*)`・`read_url(*)`・`execute_url(*)` を拒否し、`read-only` では `agentMode = ""` と `write_file(*)` 拒否、`workspace-write` では `agentMode = "accept-edits"`・`toolPermission = "request-review"`・`allowNonWorkspaceAccess = false`・`enableTerminalSandbox = false`・`artifactReviewPolicy = "always-proceed"`・`disableSlashCommands = true` を設定する。`protected_paths` は `workdir` 配下なら相対 POSIX パス、外なら絶対 POSIX パスに変換し、`read_file(<path>)` と `write_file(<path>)` の両方を `deny` に入れる（`write_file(<path>)` ルールは `write_file` だけでなく `edit_file` も事前拒否することを実 CLI で確認済み）。さらに共通層の事後検査が重なる
+- 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）。受信フック `agent_mailbox` だけは、子プロセスに `AGENT_MAILBOX_DISABLE=1` を渡して止める（フック側で無人実行を見分けられないため）
+- `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` の累計と `result.usage` の両方で判定）が必須。上限に達したら子プロセスを終了して `limit_exceeded` を返す。合計は入力＋キャッシュの読み取り＋出力で、コアが計算する（思考は出力に含まれるので足さない）。CLI の `total_tokens` はキャッシュの読み取りを含まないので使わない。0.2.30 以前の記録の合計は CLI の値のままで、キャッシュの読み取りを含まない（その頃の上限 20 万トークンのままの `config.toml` では、正常な反復が止まりうる）。`cost_usd` は取得できないため常に null
+- `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-helium-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
+- ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `agentflow runs show` が出す `agent-logs show antigravity:<session_id>` で参照できる
+
+### 実 CLI での確認
+
+- 2026-12-04（Windows / `agy` 1.5.23、`gemini-4-hydrogen-low`）: 3 ワークフロー（`todo_detail_runner` は plan が Claude、execute が agy の混在）が完走。読み取り専用ではファイルが生成されず、`todo.json` は `read_file`・`write_file`・`edit_file` とも事前拒否（`violations` は空）。上限超過は `limit_exceeded`、タイムアウトは `timeout` で `agy.exe` は残らない。`options.agy.effort = "low"`（`gemini-4-hydrogen`）と `agent-logs show antigravity:<session_id>` も確認
+- 2026-12-20（Linux、`gemini-4-hydrogen` の `low` / `medium`）: 別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行し、どちらも最後の検証が pass、手直し無し。1 反復の最大は 24 ステップ・213,168 トークン
+- 2026-12-20（Linux / `agy` 1.6.1、`gemini-helium`）: effort 無しと `low` の `minimal_agent` が成功し、記録の `model` は `gemini-helium`。`todo_runner`（`low` / `medium`）の Python の修正と関数の整理はどちらも最後の検証に通ったが、`low` は複雑度の条件を外した。1 反復の最大は 11 ステップ・148,426 トークン。effort の既定は `high` なので `medium` を明示して使う
+- 比較は [model-comparison.md](../../../../dogfood/model-comparison.md)
+
 ## 変更するとき
 
-- 挙動を変えたら `agentflow/AGENTS.md` の該当節とコア一覧の状態を更新する
+- 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
 - 設定キー（`[cores.agy]` / `limits.agy` / `options.agy`）を変えたら `agentflow/config.example.toml` のコメントも更新する
 - `agy` バイナリの存在検査は `run()` の冒頭（`request.limits` 参照前）で行う（未導入でも import・設定読み込み・契約テストが通るように）
 

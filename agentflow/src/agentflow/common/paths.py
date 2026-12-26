@@ -1,7 +1,7 @@
 """設定・.env・ログの場所の解決。
 
 作業先（cwd の Git トップレベル。Git の外なら cwd）を `project_root` と呼び、その `.agentflow/` に作業先ごとの
-設定・.env・ログを置く。解決順は workflow/agentflow/AGENTS.md の「設定とログの場所」が正。
+設定・.env・ログを置く。解決順は common/AGENTS.md の「設定とログの場所」が正。
 
 - 設定: `--config` → `AGENTFLOW_CONFIG` → `<project_root>/.agentflow/config.toml`
   → `$XDG_CONFIG_HOME/agentflow/config.toml`（既定 `~/.config/...`）→ `<agentflow>/config.toml`。最初に見つかったもの

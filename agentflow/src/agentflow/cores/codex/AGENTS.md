@@ -1,6 +1,6 @@
 # cores/codex — Codex SDK のコア
 
-Codex SDK を包み、`CORE` を公開する。挙動（権限・保護・上限・認証）は [`../../AGENTS.md` の cores/codex](../../../../AGENTS.md#corescodex)、コア共通の約束は [`../AGENTS.md`](../AGENTS.md)。
+Codex SDK を包み、`CORE` を公開する。コア共通の約束・確認の状態・実 API での確かめ方は [`cores/`](../AGENTS.md)。
 
 ## ファイル
 
@@ -8,10 +8,22 @@ Codex SDK を包み、`CORE` を公開する。挙動（権限・保護・上限
 - `test_codex_core.py` — SDK をスタブした単体テスト
 - `__init__.py` — `CORE` の再公開
 
+## 挙動
+
+- `thread_start(cwd=workdir, sandbox=read_only|workspace_write, approval_mode=deny_all, developer_instructions=system_prompt, ephemeral=False, config=...)`。`config` で `/tmp`・`$TMPDIR` への書き込みとネットワークを外し、専用 home の `config.toml` から入るフック・アプリ（MCP コネクタ）・プラグイン・画像生成・goal・ブラウザ・Web 検索を切る（Claude の `setting_sources = []` に当たる）。`multi_agent_v1__*`（サブエージェント）は切れずに残るが、同じサンドボックスの中で動く
+- `approval_mode = deny_all` は必須。既定の `auto_review` はサンドボックス外への昇格（`/tmp` への書き込みなど）を自動で承認してしまう
+- シェルは外せない（`can_disable_shell = false`）。`features.shell_tool = false` で `exec_command` は消えるが、読み取りツールが無くなりファイルを読めなくなる。`tool_guidance` で「読み取り専用のコマンドに限り可、作成・編集は apply_patch」と補う。書き込みはサンドボックスで作業ディレクトリに限られる
+- 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
+- `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
+- タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
+- `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
+- 専用の `<ログディレクトリ>/codex_home` に rollout を保存し、`CODEX_HOME` と `CODEX_SQLITE_HOME` を子プロセスに指定する。`extra.codex_home` に場所を記録する。プロンプトやツール結果を含むため取り扱いに注意する
+- 認証は専用 home で独立して `codex login` を行う。`provider` を付けたエイリアスは起動時にエラー
+
 ## 変更するとき
 
-- 挙動を変えたら `../../AGENTS.md` の該当節とコア一覧の状態を更新する
-- 設定キー（`limits.codex` / `options.codex` など）を変えたら `../../config.example.toml` のコメントも更新する
+- 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
+- 設定キー（`limits.codex` / `options.codex` など）を変えたら `agentflow/config.example.toml` のコメントも更新する
 - SDK は extra `codex` で入る（アンブレラのルートで `uv sync --package agentflow --extra codex`）
 
 ## テスト

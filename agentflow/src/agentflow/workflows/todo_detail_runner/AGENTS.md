@@ -1,6 +1,6 @@
 # todo_detail_runner — detail モード付き TODO 駆動ループ
 
-[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは親の [`../../AGENTS.md`](../../../../AGENTS.md)。
+[`../todo_runner/AGENTS.md`](../todo_runner/AGENTS.md) と同じ「1 呼び出し = 1 タスク、終了ごとに新規セッション」だが、各タスクに `detail` と `model` を持ち、エージェントが必要なら TODO を詳細化できる。セットアップは [`agentflow/AGENTS.md`](../../../../AGENTS.md#セットアップ)。
 
 `todo.json` はアプリが所有する。エージェントには今回の 1 アイテムだけを JSON で渡し、結果は `RESULT.json`（`complete` / `split` / 初回のみ `plan`）で受け取る。分割時もアプリが当該アイテムだけを差し替え、id / status はアプリが振る。
 
@@ -67,8 +67,6 @@
 agentflow todo_detail_runner "達成したい目標" [--model <エイリアス>]
 ```
 
-`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
+`--workdir` は CWD 基準（既定 `./todo_detail_workspace`）。ほかのオプションは `todo_runner` と同じ（`--max-turns` は `limits.claude.max_turns` だけを全コンポーネントで上書きする）。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に、`component` 付きで 1 呼び出し 1 行記録する。
 
-`--commit` を付けると各反復の差分を `git commit --no-verify` する（許可した接頭辞のブランチ。既定は `dogfood/` で始まるもので、`config.toml` の `[git] commit_branch_prefixes` で変えられる。開始時に state ファイル以外の差分が無いときだけ。`todo.json` / `NEXT.md` / `RESULT.json` はコミットしない）。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとのコミット--commit)。
-
-`--verify "<コマンド>"`（複数回指定可）を付けると、各反復の後でアプリが workdir でコマンドを順に実行し（シェルなし、コマンドごとの上限は `--verify-timeout` 秒・既定 600）、失敗したら出力の末尾を次の反復のプロンプトに足す。実行は止めない。最後の検証が失敗したまま全完了したら警告を出し、`--require-verify` ならそのとき終了コードを 1 にする。`--fix-final-verify` を付けると、反復の中で全完了した時点で検証が失敗していれば、`--max-iterations` の残りから「検証の失敗を直すことだけ」をする反復を 1 回足す（`todo.json` は書き込み禁止、モデルは最後の反復と同じ・`RESULT.json` は書かせず適用もしない。プロンプトは `prompts.py` の `build_fix_prompt`）。コマンドの一覧と「テストの実行・確認だけのタスクは作らない」はシステムプロンプトの末尾でも伝える（`--verify` が無ければ足さない）。検証コマンドはエージェントが書き換えたコードを実行しうるので、使い捨ての worktree で使う。詳細は [`../../AGENTS.md`](../../../../AGENTS.md#反復ごとの検証--verify)。
+`--commit`（反復ごとに差分をコミット。許可した接頭辞のブランチだけ。`todo.json` / `NEXT.md` / `RESULT.json` は含めない）と、`--verify "<コマンド>"`（反復ごとにコマンドを実行し、失敗を次の反復に渡す。`--require-verify` / `--fix-final-verify` / `--verify-timeout`）の仕様と注意は [反復ごとのコミットと検証](../../common/docs/commit-and-verify.md)。`--fix-final-verify` の修正反復のモデルは最後の反復と同じで、`RESULT.json` は書かせず適用もしない。プロンプトは `prompts.py` の `build_fix_prompt`。

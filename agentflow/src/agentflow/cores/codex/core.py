@@ -8,7 +8,7 @@
 - タイムアウトは共通層が thread_start からターン完了までをまとめて強制する。
   キャンセルされたら、遮蔽したスコープでターンの interrupt と app-server の終了をする
 
-実 API での確認範囲（2026-11-25、openai-codex 0.172.0）は agentflow/AGENTS.md を参照。
+実 API での確認範囲（2026-11-25、openai-codex 0.172.0）は cores/AGENTS.md を参照。
 """
 
 from __future__ import annotations

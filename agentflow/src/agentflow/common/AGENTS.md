@@ -1,6 +1,8 @@
 # common/ — SDK に依存しない共通層
 
-workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`../AGENTS.md`](../../../AGENTS.md)。
+workflows と cores の両方から import される。common から workflows・cores を import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`agentflow/AGENTS.md`](../../../AGENTS.md)。
+
+詳しい仕様: [実行記録と `agentflow runs`](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)
 
 ## ファイル
 
@@ -16,16 +18,36 @@ workflows と cores の両方から import される。common から workflows�
 - `handoff.py` — `NEXT.md` の読み取りと消去
 - `cli.py` — エントリスクリプト共通の設定読み込みとオプション。`preparse_path_args()`（argparse より前に `--config` / `--log-dir` だけを読み、未指定は `paths.py` の解決順で決める。`PathArgs.describe()` が起動時の 1 行）、`workflow_parser()`（`prog` が `agentflow <workflow>` のパーサ）、`recorded_argv()`（meta.json の argv を `agentflow <workflow> ...` にそろえる）
 - `env.py` — `.env` の最小ローダ（`paths.env_files()` を順に全部読む。既存の環境変数・先に読んだ値を優先）
-- `paths.py` — 設定・`.env`・ログの場所の解決（`project_root()`・`resolve_config_path()`・`env_files()`・`resolve_log_dir()`・`.agentflow/.gitignore` の作成・`core_home()`・`state_protected_paths()`）。解決順は [`../../../AGENTS.md` の設定とログの場所](../../../AGENTS.md#設定とログの場所)
+- `paths.py` — 設定・`.env`・ログの場所の解決（`project_root()`・`resolve_config_path()`・`env_files()`・`resolve_log_dir()`・`.agentflow/.gitignore` の作成・`core_home()`・`state_protected_paths()`）。解決順は[設定とログの場所](#設定とログの場所)
 - `protect.py` / `run_log.py` / `validate.py` — 保護ファイル、`agent.jsonl`、検証の小道具
 - `fake_core.py` — テスト用のコア
 - `test_*.py` — 単体テスト
 
+## 設定とログの場所
+
+設定・`.env`・ログは作業先（cwd の Git トップレベル。Git の外なら cwd。以下 `<project_root>`）単位で持てる。解決は [`paths.py`](paths.py)。workdir ではなく cwd を基準にするので、`--workdir ./todo` でも `.agentflow/` は 1 か所にまとまる。
+
+解決順（最初に見つかったもの。`.env` だけは全部読む）:
+
+- `config.toml` — `--config` → `AGENTFLOW_CONFIG` → `<project_root>/.agentflow/config.toml` → `$XDG_CONFIG_HOME/agentflow/config.toml`（既定 `~/.config/agentflow/`）→ `workflow/agentflow/config.toml`。どれも無ければ探した場所を並べて止まる
+- `.env` — `<project_root>/.agentflow/.env` → `$XDG_CONFIG_HOME/agentflow/.env` → `workflow/agentflow/.env` のうち、あるものを全部。先に読んだ値が優先（設定済みの環境変数は上書きしない）
+- ログ — `--log-dir` → `AGENTFLOW_LOG_DIR` → `<project_root>/.agentflow/logs/`。`agent.jsonl`・`runs/`・コアの専用 home（`codex_home`・`copilot_cli_home`・`cline_home`）はすべてこの下
+
+そのほかの決まり:
+
+- `config.toml` の `[workflows.<name>]` は起動するワークフローの分だけ書けばよい。無いワークフローを起動するとエラー（書いたテーブルは全キーを検証する）
+- 起動時に `設定: … ／ .env: …（読んだもの） ／ ログ: …` を 1 行出す。`meta.json` には `config.path` に加えて `log_dir` を残す
+- `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、自分で自分を ignore する。利用者が手で作った `.agentflow/`（`config.toml` だけを置いた場合など）にも、起動時（`preparse_path_args()`）に書く。作業先の `.gitignore` は触らず、`--commit` の起動時検査にも数えられない。守りはこの `.gitignore` だけ（作業先には secretlint も `registry/local-configs.yaml` の検査も効かない）
+- workdir と `<project_root>` のどちらかがもう一方を含むとき、`run_agent()` が `.agentflow/config.toml`・`.env`・`.gitignore` を `protected_paths` に足す。pre-deny のコアは読み取りも拒否するが、post-check のコア（codex・cursor）は読み取りを防げない。**API キーは作業先の `.agentflow/.env` ではなく、ユーザー共通の `.env` か環境変数に置く**
+- コアの専用 home もログディレクトリの下にある。codex・copilot_cli の専用 home へのログイン（`codex login` / `copilot login`）は、ログディレクトリごとに要る。作業先をまたいで 1 つの home を使うなら `AGENTFLOW_LOG_DIR` で共通のディレクトリを指す
+- 旧既定の `workflow/agentflow/logs/`（ドッグフーディングは今もここを使う）の記録は `--log-dir workflow/agentflow/logs` で引ける。この `workflow/` サブモジュールの中で動かすと記録は `workflow/.agentflow/logs/`、アンブレラのルートで動かすとアンブレラの `.agentflow/logs/` になる
+
 ## 変更するとき
 
 - SDK を import しない。SDK 固有の処理は `cores/<name>/` に置く
-- 設定キーを足したら `../config.example.toml` のコメントも更新する（キーの説明はそちらが正）
+- 設定キーを足したら `agentflow/config.example.toml` のコメントも更新する（キーの説明はそちらが正）
 - `interface.py` を変えたら全コア（`../cores/*/core.py`）と `fake_core.py` を合わせる
+- 実行記録のファイル・表示、`--commit` / `--verify` の挙動を変えたら `docs/` の該当文書を更新する
 
 ## テスト
 

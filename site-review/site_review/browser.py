@@ -125,7 +125,8 @@ class Browser:
         except (KeyError, TypeError, ValueError) as exc:
             raise BrowserError(f"{name}.js の結果を読めません: {str(data)[:500]}") from exc
 
-    def silence_dialogs(self) -> None:
+    def prepare(self) -> None:
+        """巡回の前に 1 回。残っているキャッシュを消し、ダイアログが出ないようにする。"""
         self.run("init")
 
     def visit(self, url: str, settle: float) -> dict:

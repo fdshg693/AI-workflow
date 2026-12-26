@@ -107,7 +107,7 @@ def _crawl(args: argparse.Namespace) -> tuple[Site, Run, int]:
         browser = _browser(site, profile)
         browser.open()
         try:
-            browser.silence_dialogs()
+            browser.prepare()
             Crawler(site, run, browser, logged_in=bool(profile)).crawl()
         finally:
             browser.close()

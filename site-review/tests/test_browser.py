@@ -63,6 +63,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def test_a_new_deploy_is_seen_through_the_cache_of_the_profile(tmp_path):
+    version = ["古い版"]
+
+    class Cached(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "max-age=3600")
+            self.send_header("Set-Cookie", "login=yes; Max-Age=3600")
+            self.end_headers()
+            cookie = "ログイン中" if "login=yes" in self.headers.get("Cookie", "") else ""
+            self.wfile.write(f"<h1>{version[0]}</h1><p>{cookie}</p>".encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cached)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+
+    def look(prepare):
+        browser = Browser("site-review-test-cache", tmp_path / "site", tmp_path / "profile")
+        try:
+            browser.open()
+            if prepare:
+                browser.prepare()
+            return browser.visit(url, 0.1)["text"]
+        finally:
+            browser.close()
+
+    try:
+        assert "古い版" in look(prepare=True)
+        version[0] = "新しい版"
+        assert "古い版" in look(prepare=False)  # 何もしないと、キャッシュの版が出る
+        text = look(prepare=True)
+        assert "新しい版" in text and "ログイン中" in text
+    finally:
+        server.shutdown()
+
+
 def test_real_browser(tmp_path):
     Handler.seen = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -73,7 +113,7 @@ def test_real_browser(tmp_path):
     browser = Browser("site-review-test", site.home)
     try:
         browser.open()
-        browser.silence_dialogs()
+        browser.prepare()
         Crawler(site, run, browser, logged_in=False).crawl()
     finally:
         browser.close()

@@ -225,8 +225,7 @@ def _summary(state: dict, page: Path) -> None:
     print(f"\n指摘: {len(state['findings'])} 件  費用: ${state['cost_usd']:.2f}")
     if (diff := state["diff"]) and not diff["first"]:
         new = sum(f["change"] == "new" for f in state["findings"])
-        going = len(state["findings"]) - new + len(diff["left"])
-        print(f"新しい {new} 件  続いている {going} 件  直った {len(diff['fixed'])} 件")
+        print(f"新しい {new} 件  続いている {diff['going']} 件  直った {len(diff['fixed'])} 件")
     if diff:
         print(f"デザインを見ていない画面の種類: {diff['unseen_before']} → {diff['unseen']}")
     print(f"レポート: {page}")

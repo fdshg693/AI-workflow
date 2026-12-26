@@ -60,11 +60,11 @@ const old = e => el('li', {}, el('span', { className: 'no', textContent: e.id })
 const fold = (title, items, open) => items.length ? el('details', { open }, el('summary', { textContent: `${title}（${items.length} 件）` }), el('ul', {}, ...items)) : null;
 function diff(d) {
   const by = change => D.findings.filter(f => f.change === change), short = f => el('li', {}, ref(f.no), `. ${f.problem}`);
-  const going = by('again').length + d.left.length, checked = d.left.filter(e => e.how === 'there').length;
+  const going = d.going, raised = going - d.left.length, checked = d.left.filter(e => e.how === 'there').length;
   const count = (n, text) => el('div', {}, el('b', { textContent: n }), text);
   $('diff').append(el('section', { className: 'card' }, el('h2', { textContent: '前の評価との差' }),
     el('div', { className: 'counts' }, count(by('new').length, '新しい'), count(going, '続いている'), count(d.fixed.length, '直った'), by('back').length ? count(by('back').length, 'また出た') : null),
-    d.left.length ? p(`続いている ${going} 件のうち、今回も挙がったのは ${by('again').length} 件、画像で残っていると確かめたのは ${checked} 件、確かめていないのは ${going - by('again').length - checked} 件。`, 'sub') : null,
+    d.left.length ? p(`続いている ${going} 件のうち、今回も挙がったのは ${raised} 件、画像で残っていると確かめたのは ${checked} 件、確かめていないのは ${d.left.length - checked} 件。`, 'sub') : null,
     fold('新しい指摘', by('new').map(short)), fold('直ったあと、また出た指摘', by('back').map(short), true), fold('直った指摘', d.fixed.map(old), true), fold('続いている指摘のうち、今回は挙がらなかったもの', d.left.map(old))));
 }
 if (D.diff && !D.diff.first) diff(D.diff);
@@ -92,7 +92,7 @@ const finding = f => el('article', { className: 'card finding', id: `f${f.no}` }
     el('h3', {}, el('span', { className: 'no', textContent: `${f.no}.` }), f.problem),
     tag(f.kind), tag(SEVERITY[f.severity], f.severity === 'high'),
     D.diff && !D.diff.first ? tag(CHANGE[f.change] + (f.times > 1 ? `（${f.times} 回目）` : '')) : null,
-    f.verdict ? tag(VERDICT[f.verdict.verdict]) : null, f.ledger ? tag(f.ledger) : null,
+    f.verdict ? tag(VERDICT[f.verdict.verdict]) : null, f.ledger ? tag([f.ledger, ...(f.with || [])].join('・')) : null,
     f.quoted === false ? tag('場所の文字を記録で確かめられない', true) : null,
     el('dl', {}, el('dt', { textContent: '画面' }), el('dd', {}, page(f.page), f.quote ? ` の「${f.quote}」` : ''),
       el('dt', { textContent: '困る人' }), el('dd', { textContent: f.who }),

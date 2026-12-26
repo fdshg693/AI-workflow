@@ -200,13 +200,21 @@ def test_checker_is_told_which_screens_can_match(play):
     assert kinds == {"指摘 1": "1", "K1": "1", "K2": "2"}
 
 
-def test_two_old_entries_become_one(play):
-    play(quiet(finding(problem="甲"), finding(problem="甲と同じ")))
-    second = play(quiet(finding(problem="甲"), check=same((1, ["K2", "K1"]))))
-    [entry] = book(play)["findings"]
-    assert (entry["id"], entry["merged"], len(entry["history"])) == ("K1", ["K2"], 3)
-    assert second.state["findings"][0]["times"] == 2  # 見つかった評価の数
-    assert ledger.locate(book(play), "K2") == (second.state["id"], 1)
+def test_one_finding_can_match_two_old_ones_without_joining_them(play):
+    play(quiet(finding(problem="甲"), finding(problem="乙")))
+    second = play(quiet(finding(problem="甲と乙"), check=same((1, ["K2", "K1"]))))
+    assert [(e["id"], e["problem"], e["merged"]) for e in book(play)["findings"]] == [
+        ("K1", "甲", []),
+        ("K2", "乙", []),
+    ]
+    [found] = second.state["findings"]
+    assert (found["ledger"], found["with"], found["change"]) == ("K1", ["K2"], "again")
+    diff = second.state["diff"]
+    assert (diff["going"], diff["left"]) == (2, [])
+    # 片方だけ直せば、そちらだけが「直った」になる
+    third = play(quiet(check=same(known={"K1": "gone"})))
+    assert [e["id"] for e in third.state["diff"]["fixed"]] == ["K1"]
+    assert third.state["diff"]["going"] == 1
 
 
 def test_old_entries_that_say_the_same_are_merged(play):

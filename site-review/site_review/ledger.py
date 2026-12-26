@@ -149,28 +149,30 @@ def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: lis
         old = [by_id[id_] for id_ in dict.fromkeys(finding["same_as"])]
         if old:
             change = "back" if all(e["status"] == "fixed" for e in old) else "again"
-            entry = _merge(data, old, types)
+            entry = min(old, key=lambda e: int(e["id"][1:]))
         else:
             entry, change = {"id": f"K{data['next']}", "history": [], "merged": []}, "new"
             entry |= {"verdict": None, "path": paths[finding["page"]], "also": []}
             data["next"] += 1
             data["findings"].append(entry)
-        path = paths[finding["page"]]
-        entry |= {k: finding[k] for k in ("kind", "problem", "who", "fix", "severity")}
-        entry |= {k: finding[k] for k in ("image", "top", "bottom")}
-        entry |= {
-            "path": path,
-            "type": types.get(path, path),
-            "also": _elsewhere([entry], path, [paths[i] for i in finding["also"]], types),
-            "status": "open",
-            "last": review,
-            "checked": review,
-            "run": run.id,
-            "fixed": None,
-        }
-        entry["history"].append([review, finding["no"]])
-        touched.add(entry["id"])
+        # 1 つの指摘が前の 2 件以上に当てはまっても、その 2 件が同じ問題とは限らない。まとめず、文面も変えない。
+        # 変えると、片方の番号に両方の問題が入り、片方を直しても「直った」にならない
+        if len(old) < 2:
+            path = paths[finding["page"]]
+            entry |= {k: finding[k] for k in ("kind", "problem", "who", "fix", "severity")}
+            entry |= {k: finding[k] for k in ("image", "top", "bottom")}
+            entry |= {
+                "path": path,
+                "type": types.get(path, path),
+                "also": _elsewhere([entry], path, [paths[i] for i in finding["also"]], types),
+                "last": review,
+            }
+        for same in old or [entry]:
+            same |= {"status": "open", "checked": review, "run": run.id, "fixed": None}
+            same["history"].append([review, finding["no"]])
+            touched.add(same["id"])
         finding |= {"ledger": entry["id"], "change": change, "verdict": entry["verdict"]}
+        finding["with"] = [e["id"] for e in old if e is not entry]
         finding["times"] = times(entry)
     fresh = [f for f in shown if f["change"] == "new"]
     for id_ in state["design"]["pages"]:
@@ -332,7 +334,8 @@ class Ledger:
         data = sync(self.site, copy.deepcopy(self.data))
         by_id = {entry["id"]: entry for entry in data["findings"]}
         answers = dict(checked["known"])
-        for group in checked["duplicates"]:
+        facts = [e["id"] for e in data["findings"] if e["kind"] == FACT]
+        for group in [*checked["duplicates"], facts]:  # 壊れたリンクは、いつも 1 件にまとめて挙がる
             # 持ち主が「外れ」としたものと、そうでないものは、まとめない
             for judged in (True, False):
                 same = [by_id[id_] for id_ in group if missed(by_id[id_]) is judged]
@@ -387,6 +390,8 @@ class Ledger:
             "fixed": fixed,
             "left": sorted(left, key=lambda e: SEVERITY[e["severity"]]),
             "muted": muted,
+            "going": sum(e["status"] == "open" and not missed(e) for e in data["findings"])
+            - sum(f["change"] != "again" for f in shown),
             "types": len({self.types[path] for path in self.ids}),
             "unseen_before": before,
             "unseen": self.unseen(data),

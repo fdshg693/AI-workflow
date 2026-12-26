@@ -206,7 +206,7 @@ class Runner:
                     ),
                 ]
             )
-            self.agents.call("test", prompt, cycle.calls, writable=plan.test_files)
+            answer = self.agents.call("test", prompt, cycle.calls, writable=plan.test_files)
             checks.format_changed(self.ws, cycle.repo)
             uses = direct_uses(self.ws, list(plan.test_files), plan.removed)
             if uses := [use for use in uses if use not in known]:
@@ -226,6 +226,7 @@ class Runner:
                 write_atomic(self.store.cycle_dir(cycle.number) / "tests.patch", diff)
                 cycle.commits.append(self._commit(cycle, plan, "test"))
                 return diff, Protection(functions, result.check("guard"))
+            self._failed(cycle, "足したテスト", attempt, _problems(result), answer)
             problems = _describe(result.checks)
         raise CycleFailed(f"足したテストがゲートを通らない: {result.stopped_by}: {_first(result)}")
 
@@ -237,9 +238,10 @@ class Runner:
         spec, retries, feedback, attempt = plan.spec(cycle.candidate), {"gate", "review"}, "", 0
         while True:
             attempt += 1
-            self._edit(cycle, plan, spec, feedback)
+            answer = self._edit(cycle, plan, spec, feedback)
             result = self._judge(cycle, spec, attempt, protection)
             if not result.passed:
+                self._failed(cycle, "変更", attempt, _problems(result), answer)
                 if "gate" not in retries:
                     raise CycleFailed(f"ゲートが不合格: {result.stopped_by}: {_first(result)}")
                 retries.discard("gate")
@@ -253,12 +255,14 @@ class Runner:
             self._write(cycle, f"review-{attempt}.json", asdict(review))
             if review.accepted:
                 return diff, result, review
+            self._failed(cycle, "レビュー", attempt, review.problems(_notes(result)))
             if "review" not in retries:
                 raise CycleFailed(f"レビューが不採用: {review.feedback()}")
             retries.discard("review")
             feedback = section("レビューの指摘", review.feedback())
 
-    def _edit(self, cycle: Cycle, plan: Plan, spec: Spec, feedback: str) -> None:
+    def _edit(self, cycle: Cycle, plan: Plan, spec: Spec, feedback: str) -> str:
+        """直す役の最後の答えを返す。レビューには渡さない。"""
         parts = [
             section("仕様", as_json(plan.to_prompt())),
             section("書いてよいファイル", "\n".join(f"- {f}" for f in spec.files)),
@@ -270,7 +274,16 @@ class Runner:
             self.ws.stage(cycle.repo)
             diff = material("diff", self.ws.diff(cycle.repo)[:MAX_DIFF])
             parts += [section("いまの差分（前回の変更。作業フォルダに入っている）", diff), feedback]
-        self.agents.call("refactor", "\n".join(parts), cycle.calls, writable=spec.files)
+        return self.agents.call("refactor", "\n".join(parts), cycle.calls, writable=spec.files)
+
+    def _failed(
+        self, cycle: Cycle, step: str, attempt: int, problems: list[str], answer: str = ""
+    ) -> None:
+        """途中の不合格を残す。何も変えなかったときは、なぜかが分かるように答えも残す。"""
+        kept = "" if self.ws.dirty(cycle.repo) else answer
+        cycle.failures.append(
+            {"step": step, "attempt": attempt, "problems": problems, "answer": kept}
+        )
 
     def _judge(
         self, cycle: Cycle, spec: Spec, attempt: int, protection: Protection | None
@@ -374,6 +387,10 @@ def _bullets(items: tuple[str, ...] | list[str]) -> str:
 
 def _notes(gate: GateResult) -> list[str]:
     return [note for check in gate.checks for note in check.review]
+
+
+def _problems(gate: GateResult) -> list[str]:
+    return [f"{check.name}: {problem}" for check in gate.checks for problem in check.problems]
 
 
 def _first(gate: GateResult) -> str:

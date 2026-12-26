@@ -45,6 +45,7 @@ EVIDENCE = {
     "left_similar": "残した似た箇所",
     "docs": "確認した文書",
 }
+MAX_PROBLEMS = 10  # 途中の不合格 1 回に載せる理由の数。全部は cycles/NN/ にある
 METRICS = {
     "findings": "指摘の件数",
     "excess": "しきい値を超えた分の複雑度",
@@ -64,13 +65,16 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     return [f"| {' | '.join(line)} |" for line in lines] + [""]
 
 
+def _title(cycle: Cycle) -> str:
+    return cycle.title or cycle.candidate["title"]
+
+
 def _row(cycle: Cycle) -> list[str]:
     before, after = (cycle.metrics.get(key, {}).get("excess") for key in ("before", "after"))
     change = f"{before} → {after}" if before is not None else "—"
     commits = ", ".join(f"`{sha[:9]}`" for sha in cycle.commits) or "—"
     kind = {"metric": "指標", "design": "設計"}[cycle.candidate["kind"]]
-    title = cycle.title or cycle.candidate["title"]
-    cells = [str(cycle.number), kind, LABELS[cycle.outcome], cycle.repo, _cell(title)]
+    cells = [str(cycle.number), kind, LABELS[cycle.outcome], cycle.repo, _cell(_title(cycle))]
     return [*cells, change, commits, f"${cycle.cost:.2f}", f"{cycle.seconds / 60:.1f} 分"]
 
 
@@ -90,6 +94,24 @@ def _unit_cost(state: State) -> str:
     if not adopted:
         return "採用なし"
     return f"${state.cost / adopted:.2f}（候補探し・見送り・破棄を含む総費用 ÷ 採用 {adopted} 件）"
+
+
+def _failures(state: State) -> list[str]:
+    """途中の不合格。採用したものにも載せる（先の回の指摘が直ったかを、監査で確かめるため）。"""
+    lines = []
+    for cycle in state.cycles:
+        if not cycle.failures:
+            continue
+        lines.append(f"- {cycle.number}（{LABELS[cycle.outcome]}）{_cell(_title(cycle))}")
+        for failure in cycle.failures:
+            problems = failure["problems"]
+            lines.append(f"  - {failure['step']} {failure['attempt']} 回目")
+            lines += [f"    - {_cell(problem, 500)}" for problem in problems[:MAX_PROBLEMS]]
+            if (rest := len(problems) - MAX_PROBLEMS) > 0:
+                lines.append(f"    - ほか {rest} 件")
+            if failure["answer"]:
+                lines.append(f"    - 何も変えなかった役の答え: {_cell(failure['answer'], 1000)}")
+    return ["## 途中の不合格", "", *lines, ""] if lines else []
 
 
 def _dropped(state: State) -> list[str]:
@@ -157,6 +179,7 @@ def render(ws: Workspace, store: Store, state: State) -> str:
             f"- {c.number}（{LABELS[c.outcome]}）{_cell(c.candidate['title'])}: {_cell(c.reason, 500)}"
             for c in rejected
         ] + [""]
+    lines += _failures(state)
     lines += _dropped(state)
     notes = [f"- {c.number}: {note}" for c in state.cycles for note in c.notes]
     if notes:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import textwrap
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -205,17 +206,24 @@ class Review:
     summary: str
     evidence: dict[str, list[str]] = field(default_factory=dict)
 
-    def feedback(self) -> str:
+    def problems(self, notes: Sequence[str] = ()) -> list[str]:
+        """不採用の理由。notes（確認事項の文）を渡すと、番号だけでなく文も入れる。"""
         lines = [
-            f"- [{i['severity']}] {i['path']}:{i['line']} {i['what']}（{i['why']}）"
+            f"[{i['severity']}] {i['path']}:{i['line']} {i['what']}（{i['why']}）"
             for i in self.issues
         ]
         lines += [
-            f"- 確認事項 {c['item']} が満たされない: {c['why']}" for c in self.checks if not c["ok"]
+            f"確認事項 {c['item']} が満たされない: {c['why']}"
+            + (f"（確認事項: {notes[c['item'] - 1]}）" if notes else "")
+            for c in self.checks
+            if not c["ok"]
         ]
         if not self.claim_holds:
-            lines.append("- 仕様が主張した改善が起きていない")
-        return "\n".join(lines) or f"- {self.summary}"
+            lines.append("仕様が主張した改善が起きていない")
+        return lines or [self.summary]
+
+    def feedback(self) -> str:
+        return "\n".join(f"- {problem}" for problem in self.problems())
 
 
 def parse_evidence(ws: Workspace, raw: Any) -> dict[str, list[str]]:

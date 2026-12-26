@@ -89,8 +89,10 @@ class Campaign:
                 }
             )
             state.inflight = None
-        if state.current is not None:
-            state.current.commits = []
+        if (current := state.current) is not None:
+            # 残すのは費用だけ。中断した回の注意や不合格は、やり直した回のものと見分けられない。
+            fresh = Cycle(current.number, current.candidate, calls=current.calls)
+            state.cycles[state.cycles.index(current)] = fresh
         self.store.save(state)
 
     # --- 全体 ---

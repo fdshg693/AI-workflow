@@ -360,7 +360,7 @@ def test_problem_already_decided_is_explained(start, tmp_path):
     assert "過去に扱った（t1 の 1）: 平らな分岐" in state.dropped[0]["reason"]
 
 
-def test_gate_failure_is_fixed_once(ws, start):
+def test_gate_failure_is_fixed_once(ws, start, tmp_path):
     broken = GOOD_CLASSIFY.replace("item > limit * 10", "item > limit * 11")
     core = accepting(
         spec=[answer(plan())],
@@ -373,6 +373,73 @@ def test_gate_failure_is_fixed_once(ws, start):
     assert outcomes(state) == [("metric", ADOPTED)]
     second = core.asked("refactor")[1]
     assert "test_classify" in second and "limit * 11" in second  # 落ちたテストと、いまの差分
+    # 採用したサイクルでも、途中の不合格は残る。変更があるので、直す役の答えは載せない。
+    (failed,) = state.cycles[0].failures
+    assert (failed["step"], failed["attempt"], failed["answer"]) == ("変更", 1, "")
+    text = (tmp_path / "evidence/report.md").read_text()
+    part = text.split("## 途中の不合格")[1].split("\n## ")[0]
+    assert "- 1（採用）untangle classify\n  - 変更 1 回目\n    - behavior: " in part
+    assert "test_classify" in part
+
+
+REFUSAL = "指摘は誤りなので元に戻した"
+
+
+def test_every_failure_of_a_discarded_cycle_is_reported(start, tmp_path):
+    """レビューの指摘のあと、直す役が何も変えずに終えても、両方の経緯が report.md で分かる。"""
+    undo = edits(CORE_PATH, GOOD_CLASSIFY, CLASSIFY)
+    undo = FakeStep(action=undo.action, result=AgentResult("success", text=REFUSAL, cost_usd=0.1))
+    core = Script(
+        spec=[answer(plan())],
+        refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY), undo, answer("やはり変えない")],
+    )
+    core.script["review"] = _Rejecting(_Reviews(core), fail_first_check=True)
+    state = start(core, max_cycles=1).run()
+    (cycle,) = state.cycles
+    assert cycle.outcome == DISCARDED and "変更がありません" in cycle.reason
+    steps = [(f["step"], f["attempt"]) for f in cycle.failures]
+    assert steps == [("レビュー", 1), ("変更", 2), ("変更", 3)]
+    text = (tmp_path / "evidence/report.md").read_text()
+    part = text.split("## 途中の不合格")[1].split("\n## ")[0]
+    assert "[blocker] a:1 順序が違う" in part
+    # 番号だけでは何のことか分からないので、確認事項の文も載せる。
+    assert "確認事項 1 が満たされない: 要らない（確認事項: " in part and "_large_value" in part
+    assert "scope: 変更がありません" in part
+    assert f"何も変えなかった役の答え: {REFUSAL}" in part
+    assert "やはり変えない" in part
+    result = json.loads((tmp_path / "evidence/cycles/01/result.json").read_text())
+    assert result["failures"] == cycle.failures
+
+
+def test_a_restarted_cycle_forgets_the_interrupted_attempt(start, tmp_path):
+    """中断した回の注意と不合格は、止まっている間だけ見せ、やり直しには持ち越さない。"""
+    broken = GOOD_CLASSIFY.replace("item > limit * 10", "item > limit * 11")
+    core = Script(
+        spec=[answer(plan())],
+        refactor=[edits(CORE_PATH, CLASSIFY, broken), failure(error_kind="auth")],
+    )
+    state = start(core).run()
+    report = tmp_path / "evidence/report.md"
+    assert state.stop_reason == "auth" and len(state.current.failures) == 1
+    assert "途中で止めた（auth）" in report.read_text() and "## 途中の不合格" in report.read_text()
+    spent = state.current.cost
+    state = start(Script(spec=[answer(SKIP)]), max_cycles=1).run()
+    (cycle,) = state.cycles
+    assert cycle.outcome == SKIPPED and cycle.notes == cycle.failures == []
+    assert "途中で止めた" not in report.read_text() and "## 途中の不合格" not in report.read_text()
+    assert cycle.cost == pytest.approx(spent + 0.1)
+
+
+def test_state_without_failures_can_be_loaded(start):
+    """途中の不合格を残す前の版の状態も、再開で読める。"""
+    campaign = start(Script(spec=[answer(SKIP)]), max_cycles=1)
+    campaign.run()
+    path = campaign.store.home / "state.json"
+    data = json.loads(path.read_text())
+    for cycle in data["cycles"]:
+        del cycle["failures"]
+    path.write_text(json.dumps(data))
+    assert campaign.store.load().cycles[0].failures == []
 
 
 def test_rejections_are_discarded_and_not_retried(ws, start, tmp_path):
@@ -404,13 +471,15 @@ def test_rejections_are_discarded_and_not_retried(ws, start, tmp_path):
 
 
 class _Rejecting(list):
-    def __init__(self, inner: _Reviews):
+    def __init__(self, inner: _Reviews, fail_first_check: bool = False):
         super().__init__([None])
-        self.inner = inner
+        self.inner, self.fail_first_check = inner, fail_first_check
 
     def pop(self, index=0):
         step = self.inner.pop()
         data = json.loads(step.result.text.split("```json\n")[1].split("\n```")[0])
+        if self.fail_first_check:
+            data["checks"][0] |= {"ok": False, "why": "要らない"}
         return answer({**review(False), "checks": data["checks"]})
 
 

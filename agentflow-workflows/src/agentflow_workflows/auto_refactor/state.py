@@ -48,6 +48,8 @@ class Cycle:
     attention: list[str] = field(default_factory=list)  # 人にとくに見てほしいこと
     evidence: dict[str, list[str]] = field(default_factory=dict)  # 採用してよいと言える根拠
     notes: list[str] = field(default_factory=list)
+    # 途中の不合格を起きた順に。step・attempt・problems・answer（何も変えなかったときの、その役の答え）
+    failures: list[dict] = field(default_factory=list)
     seconds: float = 0.0
 
     @property

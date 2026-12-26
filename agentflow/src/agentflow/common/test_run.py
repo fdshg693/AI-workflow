@@ -3,7 +3,7 @@ import json
 import anyio
 import pytest
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult, CoreCapabilities
 from agentflow.common.protect import restore_changes, snapshot
@@ -31,7 +31,7 @@ def setup(tmp_path, steps, timeout=5, capabilities=None):
     config = load_config(
         path,
         registry=Registry(modules={}, cores={"fake": core}),
-        workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]},
+        workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))},
     )
     workdir = tmp_path / "work"
     workdir.mkdir()

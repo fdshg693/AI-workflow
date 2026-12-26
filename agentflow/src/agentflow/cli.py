@@ -6,7 +6,7 @@
     agentflow help [<workflow>]      この説明、またはワークフローの --help
     agentflow --version              `agentflow <pyproject.toml の version>` を 1 行出す
 
-サブコマンドは argparse のサブパーサにせず、第 1 引数で登録表（workflows/registry.py）を引いて残りを渡す。
+サブコマンドは argparse のサブパーサにせず、第 1 引数でインストール済みのワークフロー（common/workflow_registry.py）を引いて残りを渡す。
 各ワークフローの引数定義と --help をワークフローの中に閉じておくため。
 """
 
@@ -16,9 +16,14 @@ import sys
 import tomllib
 from collections.abc import Sequence
 
-from agentflow.common.cli import PROG
+from agentflow.common.cli import PROG, stale_install_hint
 from agentflow.common.paths import AGENTFLOW_ROOT
-from agentflow.workflows.registry import WORKFLOWS, load_main
+from agentflow.common.workflow_registry import (
+    WorkflowLoadError,
+    discover,
+    load_entry,
+    load_main,
+)
 
 USAGE = f"""usage: {PROG} <workflow> [args...]
        {PROG} list
@@ -35,17 +40,40 @@ def tool_version() -> str:
     return str(data["project"]["version"]).strip()
 
 
-def format_list() -> str:
-    width = max(map(len, WORKFLOWS))
-    return "\n".join(
-        f"{name.ljust(width)}  {entry.description}" for name, entry in sorted(WORKFLOWS.items())
-    )
+def _print_list() -> int:
+    """一覧を出す。宣言を読めないものも行を出し、終了コードを 1 にする。"""
+    points = discover()
+    width = max(map(len, points), default=0)
+    broken = not points
+    for name, point in points.items():
+        try:
+            description = load_entry(point).description
+        except WorkflowLoadError as exc:
+            broken = True
+            description = f"（使えません）{exc}"
+        print(f"{name.ljust(width)}  {description}")
+    if broken:
+        if not points:
+            print(f"{PROG}: 登録されたワークフローがありません", file=sys.stderr)
+        print(stale_install_hint(), file=sys.stderr)
+    return int(broken)
 
 
-def _unknown(name: str) -> int:
-    known = ", ".join(sorted(WORKFLOWS))
-    print(f"{PROG}: 不明なワークフローです: {name!r}（登録済み: {known}）", file=sys.stderr)
-    return 2
+def _run_workflow(name: str, argv: list[str]) -> int:
+    points = discover()
+    if name not in points:
+        known = ", ".join(points) or "なし"
+        print(
+            f"{PROG}: 不明なワークフローです: {name!r}（登録済み: {known}）\n{stale_install_hint()}",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        entry = load_entry(points[name])
+    except WorkflowLoadError as exc:
+        print(f"{PROG}: {exc}\n{stale_install_hint()}", file=sys.stderr)
+        return 1
+    return load_main(entry)(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -57,26 +85,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{PROG} {tool_version()}")
         return 0
     name, rest = args[0], args[1:]
-    if name in ("help", "-h", "--help"):
-        if not rest:
-            print(USAGE)
-            return 0
-        if rest[0] not in WORKFLOWS:
-            return _unknown(rest[0])
-        return load_main(rest[0])(["--help"])
-    if name == "list":
-        if rest:
-            print(f"{PROG} list: 引数は取りません: {' '.join(rest)}", file=sys.stderr)
-            return 2
-        print(format_list())
+    if name in ("help", "-h", "--help") and not rest:
+        print(USAGE)
         return 0
     if name == "runs":
         from agentflow import runs
 
         return runs.main(rest)
-    if name not in WORKFLOWS:
-        return _unknown(name)
-    return load_main(name)(rest)
+    if name == "list" and rest:
+        print(f"{PROG} list: 引数は取りません: {' '.join(rest)}", file=sys.stderr)
+        return 2
+    try:
+        if name == "list":
+            return _print_list()
+        if name in ("help", "-h", "--help"):
+            return _run_workflow(rest[0], ["--help"])
+        return _run_workflow(name, rest)
+    except WorkflowLoadError as exc:  # 予約語・二重の登録（discover）
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

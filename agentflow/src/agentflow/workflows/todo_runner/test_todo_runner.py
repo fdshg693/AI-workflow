@@ -3,10 +3,11 @@
 import json
 
 import anyio
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
+from agentflow_workflows.entries import TODO_RUNNER
 from agentflow.workflows.todo_runner.todo_runner import build_prompt, build_system_prompt, run
 
 CONFIG = """
@@ -45,7 +46,7 @@ def setup(tmp_path, steps, other_steps=(), max_iterations=10):
     config = load_config(
         path,
         registry=Registry(modules={}, cores=cores),
-        workflows={"todo_runner": WORKFLOW_SPECS["todo_runner"]},
+        workflows={"todo_runner": TODO_RUNNER.spec},
     )
     return config, cores, tmp_path / "work"
 

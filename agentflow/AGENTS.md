@@ -67,7 +67,7 @@ cd <別のリポジトリ> && agentflow minimal_agent --model <エイリアス>
 - claude 以外のコアも使うなら、使う extra をすべて並べて入れ直す: `uv tool install --reinstall --editable "<AI>/workflow/agentflow[claude,codex,cursor,copilot]"`。もう一度 `skill-tools tools install`（引数なしも含む）を実行すると extra は `[claude]` だけに戻る
 - 使いうるコアの SDK が足りなければ、起動時に入れ直しのコマンドを出して終了コード 1 で止まる
 - 作業先だけ設定を変えるなら `<作業先>/.agentflow/config.toml` に置く。API キーは作業先に置かず、`~/.config/agentflow/.env` か環境変数に置く（[設定とログの場所](src/agentflow/common/AGENTS.md#設定とログの場所)）
-- editable インストールだけを対象にする（データファイルと cline のブリッジの `node_modules` はソースツリーのものを使う）。ワークフローを足しても入れ直しは要らない
+- editable インストールだけを対象にする（データファイルと cline のブリッジの `node_modules` はソースツリーのものを使う）。ワークフローの登録（`pyproject.toml` の entry points）はインストール時に読まれるので、足したり名前を変えたりしたら上のコマンドで入れ直す。コードの変更だけなら要らない
 - 使い方スキルは `skill-tools skills install agentflow-cli` で入れる
 
 ## テスト

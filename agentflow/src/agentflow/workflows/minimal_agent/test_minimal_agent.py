@@ -1,10 +1,11 @@
 """minimal_agent を FakeCore で確かめる。実 API は呼ばない。"""
 
 import anyio
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
+from agentflow_workflows.entries import MINIMAL_AGENT
 from agentflow.workflows.minimal_agent.minimal_agent import DEFAULT_PROMPT, run
 
 CONFIG = """
@@ -27,7 +28,7 @@ def setup(tmp_path, steps):
     config = load_config(
         path,
         registry=Registry(modules={}, cores={"fake": core}),
-        workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]},
+        workflows={"minimal_agent": MINIMAL_AGENT.spec},
     )
     return config, core
 

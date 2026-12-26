@@ -5,9 +5,10 @@ import re
 import anyio
 import pytest
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore
 from agentflow.common.registry import Registry
+from agentflow_workflows import entries
 
 _MODELS = """
 [models]
@@ -58,7 +59,7 @@ def capture_stdout(capsys, workdir, log_file):
 def run_workflow(tmp_path, workdir, log_file):
     def invoke(workflow, run, steps, *, config_extra="", **options):
         """config_extra は config.toml の先頭に足す TOML（[git] など）。"""
-        spec = WORKFLOW_SPECS[workflow]
+        spec = getattr(entries, workflow.upper()).spec
         config_lines = [config_extra, _MODELS, f"[workflows.{workflow}]"]
         config_lines.extend(f"{key} = {_LOOP_SETTINGS[key]}" for key in sorted(spec.settings))
         for component in sorted(spec.components):

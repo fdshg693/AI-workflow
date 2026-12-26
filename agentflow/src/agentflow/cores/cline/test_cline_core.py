@@ -11,7 +11,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from agentflow.common.config import load_config
+from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.interface import AgentRequest
 from agentflow.common.registry import Registry
 from agentflow.common.validate import Checker
@@ -162,37 +162,20 @@ def test_alias_without_provider_rejected_at_load(tmp_path):
             [workflows.minimal_agent.components.agent]
             limits.timeout_seconds = 60
             limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_runner]
-            max_iterations = 1
-            max_stagnant = 1
-            [workflows.todo_runner.components.worker]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner]
-            max_iterations = 1
-            max_stagnant = 1
-            [workflows.todo_detail_runner.components.plan]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner.components.execute]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner.components.split]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
             """
         ),
         encoding="utf-8",
     )
     registry = Registry(modules={"cline": "agentflow.cores.cline"})
+    specs = {"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     with pytest.raises(ValueError, match=r"models\.pass\.provider: .*provider が必要"):
-        load_config(path, registry=registry)
+        load_config(path, registry=registry, workflows=specs)
     text = path.read_text(encoding="utf-8").replace(
         'note = "Cline"',
         'note = "Cline"\nprovider = "pass"\n[providers.pass]\nprovider_id = "cline-pass"\napi_key_env = "CLINE_API_KEY"',
     )
     path.write_text(text, encoding="utf-8")
-    config = load_config(path, registry=registry)
+    config = load_config(path, registry=registry, workflows=specs)
     resolved = config.resolve_component("minimal_agent", "agent")
     assert resolved.provider == ClineProvider("cline-pass", "CLINE_API_KEY")
 

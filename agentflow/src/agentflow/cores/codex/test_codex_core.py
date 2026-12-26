@@ -15,7 +15,7 @@ from types import SimpleNamespace as NS
 import anyio
 import pytest
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.interface import AgentRequest
 from agentflow.common.registry import Registry
 from agentflow.common.run import run_agent
@@ -133,7 +133,7 @@ def test_parse_limits_options_and_config(tmp_path):
 def test_registered_in_default_registry(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
-    config = load_config(path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]})
+    config = load_config(path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))})
     resolved = config.resolve_component("minimal_agent", "agent")
     assert resolved.core is CORE and resolved.limits == CodexLimits(10, 1000)
     assert Registry().get("codex") is CORE
@@ -320,7 +320,7 @@ def test_timeout_interrupts_and_closes(tmp_path, monkeypatch):
         CONFIG.replace("timeout_seconds = 5", "timeout_seconds = 0.05"), encoding="utf-8"
     )
     resolved = load_config(
-        path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]}
+        path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     ).resolve_component("minimal_agent", "agent")
     log = tmp_path / "agent.jsonl"
     r = asyncio.run(
@@ -357,7 +357,7 @@ def test_post_check_restores_protected_file(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
     resolved = load_config(
-        path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]}
+        path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     ).resolve_component("minimal_agent", "agent")
     r = asyncio.run(
         run_agent(

@@ -19,6 +19,8 @@ from agentflow.common.interface import Core
 from agentflow.common.paths import resolve_config_path
 from agentflow.common.registry import Registry, default_registry
 from agentflow.common.validate import Checker
+from agentflow.common.workflow_registry import WorkflowSpec as WorkflowSpec
+from agentflow.common.workflow_registry import discover, load_entry
 
 
 @dataclass(frozen=True)
@@ -62,26 +64,6 @@ class ModelCatalog:
             role = f" role={m.role}" if m.role else ""
             lines.append(f"- `{m.alias}`{mark}{role} — {m.note}")
         return "\n".join(lines)
-
-
-@dataclass(frozen=True)
-class WorkflowSpec:
-    """ワークフローごとの設定の形。settings は `[workflows.<name>]` 直下の正の整数キー。"""
-
-    components: frozenset[str]
-    settings: frozenset[str] = frozenset()
-
-
-# 3 ワークフローの設定の形。ワークフローを足すときはここと config.example.toml に足す。
-WORKFLOW_SPECS: dict[str, WorkflowSpec] = {
-    "minimal_agent": WorkflowSpec(frozenset({"agent"})),
-    "todo_runner": WorkflowSpec(
-        frozenset({"worker"}), frozenset({"max_iterations", "max_stagnant"})
-    ),
-    "todo_detail_runner": WorkflowSpec(
-        frozenset({"plan", "execute", "split"}), frozenset({"max_iterations", "max_stagnant"})
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -209,7 +191,10 @@ def load_config(
     registry: Registry | None = None,
     workflows: dict[str, WorkflowSpec] | None = None,
 ) -> Config:
-    """path を省くと common/paths.py の resolve_config_path() で探す。"""
+    """path を省くと common/paths.py の resolve_config_path() で探す。
+
+    workflows を省くと、インストール済みのワークフローのうち設定に書かれたものの宣言から spec を引く。
+    """
     path = Path(path).resolve() if path is not None else resolve_config_path()
     if not path.is_file():
         raise FileNotFoundError(
@@ -221,7 +206,6 @@ def load_config(
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: TOML: {exc}") from exc
     registry = registry or default_registry()
-    specs = WORKFLOW_SPECS if workflows is None else workflows
     c = Checker(path)
     c.no_secrets(data)
     c.table(data, "config", {"models", "cores", "providers", "workflows", "git"})
@@ -297,7 +281,9 @@ def load_config(
 
     # --- [workflows.<name>] ---
     # 書かれたテーブルだけ検証する。無いワークフローは起動時（Config.workflow）にエラーになる
-    raw_workflows = c.table(data.get("workflows", {}), "workflows", set(specs))
+    raw_workflows = c.table(data.get("workflows", {}), "workflows")
+    specs = _installed_specs(c, raw_workflows) if workflows is None else workflows
+    c.table(raw_workflows, "workflows", set(specs))
     result: dict[str, WorkflowConfig] = {}
     for wname, spec in specs.items():
         if wname not in raw_workflows:
@@ -338,6 +324,18 @@ def load_config(
         prefixes = c.string_list(raw_git["commit_branch_prefixes"], "git.commit_branch_prefixes")
 
     return Config(path, catalog, result, core_configs, providers, cores, prefixes)
+
+
+def _installed_specs(c: Checker, raw_workflows: dict[str, Any]) -> dict[str, WorkflowSpec]:
+    """設定に書かれたワークフローの spec。書かれていないものは、宣言が壊れていても起動を止めない。"""
+    points = discover()
+    specs: dict[str, WorkflowSpec] = {}
+    for name in raw_workflows:
+        if name not in points:
+            known = ", ".join(points) or "なし"
+            c.fail(f"workflows.{name}", f"未登録のワークフローです（登録済み: {known}）")
+        specs[name] = load_entry(points[name]).spec
+    return specs
 
 
 def _component(

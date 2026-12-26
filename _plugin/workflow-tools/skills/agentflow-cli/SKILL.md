@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.2.2
+  version: 1.2.3
 ---
 
 # agentflow CLI の使い方
@@ -34,7 +34,7 @@ meta:
 
 次の 2 つを順に確かめる。どちらも API を呼ばない。
 
-1. `agentflow list` — コマンドの有無。設定が無くても動く
+1. `agentflow list` — コマンドと、使えるワークフローの有無。設定が無くても動く。登録が無い・読めないと終了コード 1 で、入れ直しのコマンドを表示する（インストールが古い）。これもユーザーに伝え、自分では実行しない
 2. `agentflow <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。`config.toml` に `[workflows.<workflow>]` が無いときも失敗する（使わないワークフローのテーブルは無くてよい）。使えるモデルのエイリアスもここに出る
 
 起動すると（`--help` では検査しない）、選んだモデルのコアの SDK が入っているかを確かめ、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。

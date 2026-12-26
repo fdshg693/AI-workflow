@@ -8,7 +8,8 @@ workflows と cores の両方から import される。common から workflows�
 
 - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（全コアが継承する ABC。契約は docstring）、`check_core()`（登録時の検査）
 - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
-- `config.py` — `config.toml` の読み込み・検証、`Config.resolve_component()`、`allowed_catalog()`
+- `workflow_registry.py` — ワークフローの登録。entry points のグループ `agentflow.workflows` から探し（`discover()`）、宣言 `WorkflowEntry`（起動対象・説明・`WorkflowSpec`）を読む。コアに個々のワークフロー名は書かない
+- `config.py` — `config.toml` の読み込み・検証（`[workflows.<name>]` の形は、設定に書かれたワークフローの宣言から引く。`load_config(workflows=)` で直接渡すこともできる）、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
 - `todo.py` — `todo.json` の読み込み・完了数の集計・全完了の判定・残りのタスク数・新しく done になったタスク（コミットの件名用）
 - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決。`fix_final_verify`（ワークフローが渡す修正用 `IterationCall` を作るコールバック）を渡すと、全完了の時点で最後の検証が失敗していれば修正反復を 1 回足す（`--fix-final-verify`）

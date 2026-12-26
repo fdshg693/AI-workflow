@@ -13,7 +13,7 @@ import pytest
 
 sdk = pytest.importorskip("claude_agent_sdk")
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config  # noqa: E402
+from agentflow.common.config import WorkflowSpec, load_config  # noqa: E402
 from agentflow.common.interface import AgentRequest  # noqa: E402
 from agentflow.common.registry import Registry  # noqa: E402
 from agentflow.common.run import run_agent  # noqa: E402
@@ -84,7 +84,7 @@ def stub_query(messages, captured: dict | None = None, raises: Exception | None 
 
 
 def load_minimal(path: Path):
-    return load_config(path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]})
+    return load_config(path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))})
 
 
 def request(tmp_path: Path, **kw) -> AgentRequest:

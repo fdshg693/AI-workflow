@@ -27,6 +27,7 @@ from agentflow.common.paths import (
     state_dir,
 )
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
+from agentflow.common.workflow_registry import WorkflowLoadError
 
 # --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
 MAX_TURNS_CORE = "claude"
@@ -123,6 +124,8 @@ def load_config_or_exit(path: Path | None = None, *, workflow: str | None = None
         if workflow is not None:
             config.workflow(workflow)
         return config
+    except WorkflowLoadError as exc:
+        raise SystemExit(f"設定を読めません: {exc}\n{stale_install_hint()}") from exc
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         raise SystemExit(f"設定を読めません: {exc}") from exc
 
@@ -272,13 +275,21 @@ def install_hint(extras: list[str]) -> str:
         if (AGENTFLOW_ROOT / "pyproject.toml").is_file()
         else "<agentflow のパス>"
     )
-    joined = ",".join(extras)
-    flags = " ".join(f"--extra {e}" for e in extras)
+    joined = f"[{','.join(extras)}]" if extras else ""
+    flags = "".join(f" --extra {e}" for e in extras)
     return (
-        f'  uv tool で入れているなら: uv tool install --reinstall --editable "{root}[{joined}]"\n'
-        f"  アンブレラの中で使うなら: uv sync --package agentflow {flags}\n"
+        f'  uv tool で入れているなら: uv tool install --reinstall --editable "{root}{joined}"\n'
+        f"  アンブレラの中で使うなら: uv sync --package agentflow{flags}\n"
         "`skill-tools tools install agentflow` を実行し直すと extra は [claude] だけに戻るので、"
         "そのときはもう一度入れ直してください"
+    )
+
+
+def stale_install_hint() -> str:
+    """ワークフローが見つからない・宣言を読めないときの案内。登録はインストール時のメタデータから読むため。"""
+    return (
+        "ワークフローの登録はインストール時に決まります。agentflow を更新した後やワークフローを足した後なら、"
+        f"入れ直してください:\n{install_hint(installed_extras())}"
     )
 
 

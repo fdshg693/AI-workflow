@@ -9,11 +9,12 @@ from pathlib import Path
 
 import anyio
 import pytest
-from agentflow.common.config import WORKFLOW_SPECS, load_config
+from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult, CoreCapabilities
 from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
+from agentflow_workflows.entries import TODO_DETAIL_RUNNER
 from agentflow.workflows.todo_detail_runner.prompts import (
     build_prompt,
     build_system_prompt,
@@ -470,7 +471,7 @@ def make_loop(tmp_path, claude_steps, other_steps=(), *, guidance=""):
     config = load_config(
         path,
         registry=Registry(modules={}, cores=cores),
-        workflows={"todo_detail_runner": WORKFLOW_SPECS["todo_detail_runner"]},
+        workflows={"todo_detail_runner": TODO_DETAIL_RUNNER.spec},
     )
     workdir = tmp_path / "work"
     workdir.mkdir()

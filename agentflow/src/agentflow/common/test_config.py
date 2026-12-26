@@ -2,16 +2,26 @@ from pathlib import Path
 
 import pytest
 
-from agentflow.common.config import invalid_tasks_model_error, load_config, normalize_model
+from agentflow.common.config import (
+    WorkflowSpec,
+    invalid_tasks_model_error,
+    load_config,
+    normalize_model,
+)
 from agentflow.common.fake_core import FakeCore
-from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
 
-EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
+_LOOP = frozenset({"max_iterations", "max_stagnant"})
+# 実物のワークフローには依存しない。MIXED の 3 つのテーブルに合わせた形
+SPECS = {
+    "minimal_agent": WorkflowSpec(frozenset({"agent"})),
+    "todo_runner": WorkflowSpec(frozenset({"worker"}), _LOOP),
+    "todo_detail_runner": WorkflowSpec(frozenset({"plan", "execute", "split"}), _LOOP),
+}
 
 
 def fake_registry() -> Registry:
-    # 実 SDK に依存しないよう、同じ上限キーを検証する FakeCore を claude / codex として使う（見本の読み込みだけは本物の登録表で行う）。
+    # 実 SDK に依存しないよう、同じ上限キーを検証する FakeCore を claude / codex として使う。
     return Registry(
         modules={},
         cores={
@@ -28,7 +38,7 @@ def fake_registry() -> Registry:
 
 
 def load(path: Path):
-    return load_config(path, registry=fake_registry())
+    return load_config(path, registry=fake_registry(), workflows=SPECS)
 
 
 MIXED = """
@@ -81,59 +91,6 @@ def mixed(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(MIXED, encoding="utf-8")
     return path
-
-
-def test_example_loads():
-    # 見本は本物の登録表（cores.claude）で読む。SDK は run() まで import しないので extra は要らない
-    config = load_config(EXAMPLE)
-    assert config.catalog.default_id == "sonnet"
-    assert config.catalog.is_allowed("fable")
-    assert config.catalog.get("haiku").core == "claude"
-    assert "`opus`" in config.catalog.prompt_block()
-    assert config.workflow("todo_runner").settings == {"max_iterations": 20, "max_stagnant": 3}
-    resolved = config.resolve_component("minimal_agent", "agent")
-    assert resolved.alias == "sonnet"
-    assert (resolved.limits.max_turns, resolved.limits.max_budget_usd) == (1, 5.0)
-    assert resolved.timeout_seconds == 1800
-
-
-@pytest.mark.parametrize(
-    ("core", "alias", "provider", "runner_tokens"),
-    [
-        ("cursor", "cursor-composer", None, 200000),
-        ("copilot", "copilot-byok", "copilot-openai", 200000),
-        ("copilot_cli", "copilot-haiku", None, 1000000),
-        ("cline", "cline-glm", "cline-pass", 1000000),
-        ("agy", "agy-helium", None, 500000),
-    ],
-)
-def test_additional_core_example_resolves_in_all_workflows(
-    tmp_path, core, alias, provider, runner_tokens
-):
-    lines = EXAMPLE.read_text(encoding="utf-8").splitlines()
-    headers = {f"# [models.{alias}]"}
-    if provider:
-        headers.add(f"# [providers.{provider}]")
-    uncomment_table = False
-    for index, line in enumerate(lines):
-        if not line:
-            uncomment_table = False
-        if line in headers:
-            uncomment_table = True
-        if uncomment_table or line.startswith(f"# limits.{core} = "):
-            lines[index] = line.removeprefix("# ")
-
-    path = tmp_path / "config.toml"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    config = load_config(path)
-    for workflow, settings in config.workflows.items():
-        for component in settings.components:
-            resolved = config.resolve_component(workflow, component, cli_model=alias)
-            assert resolved.core.name == core
-            assert resolved.model.provider == provider
-            # minimal_agent は 1 回の問い合わせなので、どのコアも 20 万のまま
-            expected = 200000 if workflow == "minimal_agent" else runner_tokens
-            assert resolved.limits.max_total_tokens == expected
 
 
 def test_missing_file(tmp_path):

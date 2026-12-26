@@ -1,6 +1,6 @@
 # agentflow/ — AI エージェント非依存のワークフローのコア
 
-Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を同じ形で呼び、反復・記録・検証・コミットを組み立てるためのライブラリ。コマンドもワークフローも持たない。使う側は [`agentflow-workflows`](../agentflow-workflows/AGENTS.md)（`todo_runner` など 3 つ）と [`auto-refactor`](../auto-refactor/README.md)。セットアップ・コアごとの準備・使い方は `agentflow-workflows` を見る。
+Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を同じ形で呼び、反復・記録・検証・コミットを組み立てるためのライブラリ。コマンドもワークフローも持たない。使う側は [`agentflow-workflows`](../agentflow-workflows/AGENTS.md)（`todo_runner`・`auto_refactor` など）。セットアップ・コアごとの準備・使い方は `agentflow-workflows` を見る。
 
 ## 決まり
 

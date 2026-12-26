@@ -1,4 +1,4 @@
-"""`agentflow-workflows` コマンドと、そこから通した 3 ワークフローの動きのテスト。"""
+"""`agentflow-workflows` コマンドと、そこから通したワークフローの動きのテスト。"""
 
 import inspect
 import tomllib
@@ -9,7 +9,7 @@ import pytest
 from agentflow.common.interface import Core
 from agentflow_workflows import cli
 from agentflow_workflows.command import PACKAGE_ROOT
-from agentflow_workflows.entries import WORKFLOWS, WorkflowEntry, WorkflowSpec
+from agentflow_workflows.entries import WORKFLOWS, WorkflowEntry, WorkflowSpec, workflow_specs
 
 EXAMPLE_CONFIG = PACKAGE_ROOT / "config.example.toml"
 WORKFLOWS_DIR = Path(__file__).parent
@@ -71,7 +71,9 @@ def test_workflow_receives_remaining_arguments(monkeypatch, capsys):
 def test_unknown_workflow_shows_known_names(capsys, argv):
     code, _, err = run_cli(capsys, *argv)
     assert code == 2
-    assert "'nope'（使えるもの: minimal_agent, todo_detail_runner, todo_runner）" in err
+    assert (
+        "'nope'（使えるもの: auto_refactor, minimal_agent, todo_detail_runner, todo_runner）" in err
+    )
 
 
 def test_list_shows_every_workflow(capsys):
@@ -98,6 +100,15 @@ def test_workflows_import_and_take_argv(name):
     entry = WORKFLOWS[name]
     assert entry.description
     assert "argv" in inspect.signature(entry.load_main()).parameters
+
+
+def test_auto_refactor_keeps_its_own_config(capsys):
+    """費用の上限を共有の config.toml に書いても効かないので、書けないようにする。--help に設定は要らない。"""
+    assert "auto_refactor" not in workflow_specs()
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["auto_refactor", "--help"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.startswith("usage: agentflow-workflows auto_refactor")
 
 
 def test_workflow_help_uses_the_command_name(capsys):
@@ -175,8 +186,7 @@ def _accept_config() -> str:
         'note = "受け入れテスト"',
     ]
     settings = {"max_iterations": 3, "max_stagnant": 2}
-    for name in sorted(WORKFLOWS):
-        spec = WORKFLOWS[name].spec
+    for name, spec in sorted(workflow_specs().items()):
         lines.append(f"[workflows.{name}]")
         lines += [f"{key} = {settings[key]}" for key in sorted(spec.settings)]
         for component in sorted(spec.components):

@@ -20,7 +20,8 @@ class WorkflowEntry:
         str  # "パッケージ.モジュール:関数"。関数は main(argv: Sequence[str] | None = None) -> int
     )
     description: str
-    spec: WorkflowSpec = field(kw_only=True)
+    # 共有の config.toml に置く設定の形。None なら、専用の設定ファイルをワークフローが自分で読む
+    spec: WorkflowSpec | None = field(kw_only=True)
 
     def load_main(self) -> WorkflowMain:
         """ワークフロー本体を import して main を返す。"""
@@ -45,9 +46,15 @@ TODO_DETAIL_RUNNER = WorkflowEntry(
     description="detail・タスクごとの model 付きの todo.json 駆動ループ",
     spec=WorkflowSpec(frozenset({"plan", "execute", "split"}), _LOOP_SETTINGS),
 )
+AUTO_REFACTOR = WorkflowEntry(
+    target="agentflow_workflows.auto_refactor.cli:main",
+    description="アンブレラのコードの自動リファクタ（ほかのリポジトリでは使わない）",
+    spec=None,
+)
 
 # 名前（`[workflows.<name>]` とサブコマンド）→ 宣言。cli.py の RESERVED_NAMES は使えない。
 WORKFLOWS: dict[str, WorkflowEntry] = {
+    "auto_refactor": AUTO_REFACTOR,
     "minimal_agent": MINIMAL_AGENT,
     "todo_detail_runner": TODO_DETAIL_RUNNER,
     "todo_runner": TODO_RUNNER,
@@ -55,5 +62,5 @@ WORKFLOWS: dict[str, WorkflowEntry] = {
 
 
 def workflow_specs() -> dict[str, WorkflowSpec]:
-    """load_config に渡す設定の形。config.toml は全ワークフローで共有するので、常に全部を渡す。"""
-    return {name: entry.spec for name, entry in WORKFLOWS.items()}
+    """load_config に渡す設定の形。config.toml を共有するワークフローの全部を、常に渡す。"""
+    return {name: entry.spec for name, entry in WORKFLOWS.items() if entry.spec is not None}

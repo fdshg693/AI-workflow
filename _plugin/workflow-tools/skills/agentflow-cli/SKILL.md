@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.0
+  version: 1.3.1
 ---
 
 # agentflow-workflows CLI の使い方
@@ -49,7 +49,7 @@ meta:
 | 目標を分割し、同じモデルで 1 件ずつ進める                      | `todo_runner`        |
 | タスクごとにモデルを変える、大きいタスクを途中でさらに分割する | `todo_detail_runner` |
 
-反復させるなら、まず `todo_runner`。タスクごとの分割やモデル指定が要ると分かっているときだけ `todo_detail_runner` にする。
+反復させるなら、まず `todo_runner`。タスクごとの分割やモデル指定が要ると分かっているときだけ `todo_detail_runner` にする。`list` に出る `auto_refactor` は、AI リポジトリ（アンブレラ）のコード専用。ほかのリポジトリでは使わない。
 
 `todo_detail_runner` では、plan がタスクに付けた `model` が `components.<c>.model` より優先される。plan が全タスクに付けると、execute 用に設定したモデルは使われない（plan には「変える理由があるときだけ付ける」と伝えてあるが、守られるとは限らない）。`runs show` は、設定と違うモデルで動いた反復を冒頭の「注意:」で知らせる。execute のモデルを固定したいなら、目標文で「タスクに model を付けない」と指示する。
 

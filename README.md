@@ -15,8 +15,9 @@
 ### AI コーディングツールの CLI ラッパー
 
 - [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えて呼ぶコア。ライブラリだけで、コマンドは持たない
-- [agentflow-workflows](agentflow-workflows/AGENTS.md) — agentflow を使うワークフロー（1 回の問い合わせと、TODO 駆動の反復ランナー 2 つ）と、起動するコマンド。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow-workflows/dogfood/`）付き
+- [agentflow-workflows](agentflow-workflows/AGENTS.md) — agentflow を使うワークフロー（1 回の問い合わせ、TODO 駆動の反復ランナー 2 つ、自動リファクタ）と、起動するコマンド。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow-workflows/dogfood/`）付き
   - 他のリポジトリで使う: `skill-tools tools install agentflow-workflows`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow-workflows list` / `agentflow-workflows <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow-workflows/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [「他のリポジトリで使う」](agentflow-workflows/AGENTS.md#他のリポジトリで使う)
+  - `auto_refactor`（自動リファクタ）: アンブレラのコードの指定した場所を使い捨てのクローンでリファクタし、機械判定（ゲート）と独立レビューの両方を通ったものだけを採用する。アンブレラのルートで `just auto-refactor` から動かす（単体の clone では動かない）。コマンドは [README](agentflow-workflows/src/agentflow_workflows/auto_refactor/README.md)、使いどころと設計判断は [auto-refactor](../maintenance/docs/auto-refactor.md)、手順は [running-auto-refactor](../maintenance/plugin/skills/running-auto-refactor/SKILL.md) スキル
   - 使い方スキル: [`agentflow-cli`](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)（`skill-tools skills install agentflow-cli`）
 
 ### トリガーとアクション
@@ -40,10 +41,6 @@ flowchart LR
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 
 定期実行や ISSUE 処理の設定は、各パッケージのフォルダに置く（`config.toml`・`.env`・`config/*.yaml` は gitignore 済み。Git には `*.example.*` だけを置く）。新しいフォルダを足したら、そのフォルダに `AGENTS.md` と `CLAUDE.md` を置き、この一覧に追記する。
-
-### 自動リファクタ
-
-- [auto-refactor](auto-refactor/README.md) — アンブレラのコードの指定した場所を使い捨てのクローンでリファクタし、機械判定（ゲート）と独立レビューの両方を通ったものだけを採用する。エージェントの呼び出しに agentflow を使う。アンブレラのルートで `just auto-refactor` から動かす（単体の clone では動かない）。使いどころと設計判断は [auto-refactor](../maintenance/docs/auto-refactor.md)、手順は [running-auto-refactor](../maintenance/plugin/skills/running-auto-refactor/SKILL.md) スキル
 
 ### ブラウザテストの生成
 

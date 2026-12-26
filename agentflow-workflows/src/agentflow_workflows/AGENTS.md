@@ -4,13 +4,16 @@
 
 1 フォルダ 1 ワークフロー。[`todo/`](todo/AGENTS.md) だけはワークフローではなく、todo 系の 2 つが使う `todo.json` / `NEXT.md` の処理。
 
-| ワークフロー                                       | 内容                                  | コンポーネント               |
-| -------------------------------------------------- | ------------------------------------- | ---------------------------- |
-| [minimal_agent](minimal_agent/AGENTS.md)           | 1 回だけ問い合わせる動作確認          | `agent`                      |
-| [todo_runner](todo_runner/AGENTS.md)               | todo.json / NEXT.md 駆動の反復        | `worker`                     |
-| [todo_detail_runner](todo_detail_runner/AGENTS.md) | detail・タスクごとの model 付きの反復 | `plan` / `execute` / `split` |
+| ワークフロー                                       | 内容                                  | コンポーネント                                    |
+| -------------------------------------------------- | ------------------------------------- | ------------------------------------------------- |
+| [minimal_agent](minimal_agent/AGENTS.md)           | 1 回だけ問い合わせる動作確認          | `agent`                                           |
+| [todo_runner](todo_runner/AGENTS.md)               | todo.json / NEXT.md 駆動の反復        | `worker`                                          |
+| [todo_detail_runner](todo_detail_runner/AGENTS.md) | detail・タスクごとの model 付きの反復 | `plan` / `execute` / `split`                      |
+| [auto_refactor](auto_refactor/AGENTS.md)           | アンブレラのコードの自動リファクタ    | `scout` / `spec` / `test` / `refactor` / `review` |
 
 ## 書き方の約束
+
+`auto_refactor` はサブコマンドと専用の設定を持つので、`command.py`・`run_loop()`・`test_contract.py` に関わる約束は当てはまらない。決まりは [auto_refactor/AGENTS.md](auto_refactor/AGENTS.md) にある。
 
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを コアの `common.run.run_agent()` に渡す
 - `main(argv)` は [`command.py`](command.py) の `preparse_path_args(argv)` で `--config` / `--log-dir` を先に読んでから `load_config_or_exit(paths.config, workflow=WORKFLOW)` を呼ぶ（`[workflows.<name>]` が無ければ `--help` でも終了する）。パーサは `workflow_parser(WORKFLOW, 説明)` で作り、`run()` には `log_file=paths.log_file` と `argv=recorded_argv(WORKFLOW, argv)` を渡す
@@ -23,7 +26,7 @@
 ## ワークフローを足すとき
 
 - フォルダに `__init__.py`（空）を置く。ワークフロー内の兄弟モジュールは相対 import（`from .constants import ...`）、外（テストを含む）からは `agentflow_workflows.<name>.<module>` で import する。`sys.path` は操作しない
-- [`entries.py`](entries.py) に `WorkflowEntry`（`module:main`・1 行説明・設定の形 `WorkflowSpec`）の定数（名前の大文字）を足し、`WORKFLOWS` に入れる（`agentflow-workflows <name>` で起動できるようになる）。`main(argv: Sequence[str] | None = None) -> int` を公開し、`if __name__ == "__main__": raise SystemExit(main())` も残す。名前に予約語（`list` / `runs` / `help`）は使えない。[`test_cli.py`](test_cli.py) が、全エントリが import できることと、`__init__.py` のある全フォルダ（`todo/` を除く）が一覧にあることを検査する
+- [`entries.py`](entries.py) に `WorkflowEntry`（`module:main`・1 行説明・設定の形 `WorkflowSpec`。専用の設定ファイルを読むなら `None`）の定数（名前の大文字）を足し、`WORKFLOWS` に入れる（`agentflow-workflows <name>` で起動できるようになる）。`main(argv: Sequence[str] | None = None) -> int` を公開し、`if __name__ == "__main__": raise SystemExit(main())` も残す。名前に予約語（`list` / `runs` / `help`）は使えない。[`test_cli.py`](test_cli.py) が、全エントリが import できることと、`__init__.py` のある全フォルダ（`todo/` を除く）が一覧にあることを検査する
 - [`config.example.toml`](../../config.example.toml) の `[workflows.<name>]` を足す
 - `test_contract.py` の共通テストに `run()` を登録する。反復するワークフローは `_LOOPS`、単発のワークフローは `_WORKFLOWS` に登録する
 - 反復するワークフローは `run()` で `common.run_record.RunRecorder`（目標・workdir・state ファイル名・`config.path`・`argv`・`log_file`）を作り、`run_loop(recorder=)` に渡す（[実行記録](../../../agentflow/src/agentflow/common/docs/run-records.md)）
@@ -32,4 +35,4 @@
 
 ## テスト
 
-アンブレラのルートで `uv run pytest workflow/agentflow-workflows/src`。
+[`agentflow-workflows/AGENTS.md`](../../AGENTS.md#テスト) を見る。

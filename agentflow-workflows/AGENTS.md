@@ -1,6 +1,6 @@
 # agentflow-workflows/ — agentflow を使うワークフロー集
 
-コア [`agentflow`](../agentflow/AGENTS.md) を使う側のパッケージ。3 つのワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner`）と、それを起動するコマンド `agentflow-workflows`、設定の見本、ドッグフーディングを持つ。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）のモデルとコアは `config.toml` で差し替える。
+コア [`agentflow`](../agentflow/AGENTS.md) を使う側のパッケージ。4 つのワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner` / `auto_refactor`）と、それを起動するコマンド `agentflow-workflows`、設定の見本、ドッグフーディングを持つ。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）のモデルとコアは `config.toml` で差し替える。`auto_refactor` だけは、自分のフォルダの `config.toml` を使う。
 
 依存の向きは `agentflow_workflows → agentflow` だけ。コアはこのパッケージを知らない（逆向きの import は、コアの [`test_layering.py`](../agentflow/src/agentflow/test_layering.py) が止める）。
 
@@ -13,6 +13,7 @@
 | `--commit` / `--verify`                        | コアの [`commit-and-verify.md`](../agentflow/src/agentflow/common/docs/commit-and-verify.md) |
 | 設定・`.env`・ログの解決順                     | コアの [`common/`](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)             |
 | 設定キーの説明と推奨構成                       | [`config.example.toml`](config.example.toml)（コメントが正）                                 |
+| 自動リファクタ（アンブレラ専用）               | [`auto_refactor/`](src/agentflow_workflows/auto_refactor/README.md)                          |
 | ドッグフーディング、モデルの実測の比較         | [`dogfood/`](dogfood/README.md)                                                              |
 
 `src/agentflow_workflows/` 直下は、コマンドの入口 [`cli.py`](src/agentflow_workflows/cli.py)（`<workflow>` / `list` / `runs` / `help` / `--version`）、ワークフローの一覧 [`entries.py`](src/agentflow_workflows/entries.py)、共通オプションと設定の読み込み [`command.py`](src/agentflow_workflows/command.py)、記録を引く [`runs.py`](src/agentflow_workflows/runs.py)。
@@ -73,5 +74,6 @@ cd <別のリポジトリ> && agentflow-workflows minimal_agent --model <エイ�
 アンブレラのルートで（実 API は呼ばない）:
 
 ```sh
-uv run pytest workflow/agentflow-workflows/src   # logs/ の下の無関係なテストを拾わないよう src/ を指す
+uv run --directory workflow/agentflow-workflows pytest -n 4 --dist worksteal   # 2 分ほど。ほとんどは auto_refactor
+uv run --directory workflow/agentflow-workflows pytest --ignore src/agentflow_workflows/auto_refactor   # ほかのワークフローだけ
 ```

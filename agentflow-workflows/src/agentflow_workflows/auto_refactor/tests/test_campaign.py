@@ -125,7 +125,7 @@ def review(accept: bool = True, checks: int = 0, **extra) -> dict:
     return {
         "verdict": "accept" if accept else "reject",
         "claim_holds": accept,
-        "checks": [{"item": i + 1, "ok": True, "why": "読んだ"} for i in range(checks)],
+        "checks": [{"item": i + 1, "ok": True, "why": f"読んだ {i + 1}"} for i in range(checks)],
         "issues": []
         if accept
         else [{"severity": "blocker", "path": "a", "line": 1, "what": "順序が違う", "why": "x"}],
@@ -251,6 +251,13 @@ def test_both_kinds_are_adopted_and_reported(ws, start, tmp_path):
     text = (home / "report.md").read_text()
     assert "## 採用した変更の根拠" in text and "呼び出し元は整数だけを渡す" in text
     assert "test_shapes.py::test_classify" in text and "- 残した似た箇所\n  - なし" in text
+    # 機械で決められなかった点は、答えと組にして根拠に載せ、見てほしい変更には混ぜない。
+    reasons, attention = text.split("## 採用した変更の根拠")[1].split("## とくに見てほしい変更")
+    attention = attention.split("\n## ")[0]
+    assert "- 機械で決められなかった点と、レビューの答え\n  - " in reasons
+    assert "_large_value" in reasons and " — 答え: 読んだ 1\n" in reasons
+    assert "_large_value" not in attention and "読んだ" not in attention
+    assert f"テストが見逃した不具合 1 個: {CORE_PATH} の " in attention and "見逃" not in reasons
     assert "採用 2" in text and "untangle classify" in text and "サイクル数の上限" in text
     assert state.totals["after"]["excess"] < state.totals["before"]["excess"]
     assert not (tmp_path / "shared.jsonl").exists()

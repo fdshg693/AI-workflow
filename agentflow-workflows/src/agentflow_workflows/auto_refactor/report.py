@@ -212,6 +212,11 @@ def _evidence(state: State) -> list[str]:
         for key, name in EVIDENCE.items():
             items = [_cell(item, 500) for item in cycle.evidence.get(key, [])] or ["なし"]
             lines += [f"- {name}", *(f"  - {item}" for item in items)]
+        if cycle.checks:
+            lines.append("- 機械で決められなかった点と、レビューの答え")
+            lines += [
+                f"  - {_cell(c['note'], 300)} — 答え: {_cell(c['why'], 500)}" for c in cycle.checks
+            ]
         lines.append("")
     return ["## 採用した変更の根拠", "", *lines] if lines else []
 

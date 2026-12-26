@@ -47,6 +47,9 @@ class Cycle:
     metrics: dict = field(default_factory=dict)
     attention: list[str] = field(default_factory=list)  # 人にとくに見てほしいこと
     evidence: dict[str, list[str]] = field(default_factory=dict)  # 採用してよいと言える根拠
+    checks: list[dict] = field(
+        default_factory=list
+    )  # 確認事項の文（note）と、レビューの答え（why）
     notes: list[str] = field(default_factory=list)
     # 途中の不合格を起きた順に。step・attempt・problems・answer（何も変えなかったときの、その役の答え）
     failures: list[dict] = field(default_factory=list)

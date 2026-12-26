@@ -33,6 +33,7 @@ from agentflow_workflows.auto_refactor.workspace import Workspace
 
 MAX_DIFF = 120_000  # これより長い差分は、1 回のレビューで確かめられない
 MAX_RULES = 12_000
+SURVIVOR = "見逃された不具合: "  # gate.py が、残った不具合ごとに付ける
 NEAR_LIMIT = 0.85  # 行数の上限のこの割合から、仕様を書く役に知らせる
 
 
@@ -107,7 +108,15 @@ class Runner:
             for i in review.issues
             if i["severity"] == "minor"
         ]
-        cycle.attention += [n for n in _notes(gate) if not n.startswith("見逃された不具合")]
+        notes = _notes(gate)
+        if missed := [n.removeprefix(SURVIVOR) for n in notes if n.startswith(SURVIVOR)]:
+            cycle.attention.append(f"テストが見逃した不具合 {len(missed)} 個: {_places(missed)}")
+        answers = {check["item"]: check["why"] for check in review.checks}
+        cycle.checks = [
+            {"note": note, "why": answers[number]}
+            for number, note in enumerate(notes, 1)
+            if not note.startswith(SURVIVOR)
+        ]
         if tests_diff:
             cycle.attention.append("先にテストを足している")
         if len(diff.splitlines()) > 400:
@@ -387,6 +396,15 @@ def _bullets(items: tuple[str, ...] | list[str]) -> str:
 
 def _notes(gate: GateResult) -> list[str]:
     return [note for check in gate.checks for note in check.review]
+
+
+def _places(labels: list[str]) -> str:
+    """``パス:行 関数 種類`` の並びを、パスを繰り返さずに 1 行にする。"""
+    found: dict[str, list[str]] = {}
+    for label in labels:
+        path, _, rest = label.partition(":")
+        found.setdefault(path, []).append(rest)
+    return "、".join(f"{path} の {', '.join(rest)}" for path, rest in found.items())
 
 
 def _problems(gate: GateResult) -> list[str]:

@@ -264,7 +264,8 @@ def _list(home: Path) -> int:
             print(f"{path.parent.name}: {exc}", file=sys.stderr)
             continue
         dirty = sum(len(ws.dirty(repo)) for repo in ws.repos())
-        print(f"{ws.id}\t{ws.commits['.'][:9]}\t変更 {dirty} 件\t{ws.root}")
+        counts = f"未コミット {dirty} 件・コミット {ws.added_commits()} 件"
+        print(f"{ws.id}\t{ws.commits['.'][:9]}\t{counts}\t{ws.root}")
     return 0
 
 

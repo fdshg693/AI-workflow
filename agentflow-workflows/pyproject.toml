@@ -1,6 +1,6 @@
 [project]
 name = "agentflow-workflows"
-version = "0.3.3" # 0.2.x までは agentflow パッケージの中にあった
+version = "0.3.4" # 0.2.x までは agentflow パッケージの中にあった
 description = "コーディングエージェントを毎回新しいセッションで動かすワークフロー集（TODO 駆動の反復など。agentflow のコアを使う）"
 requires-python = ">=3.11"
 dependencies = [

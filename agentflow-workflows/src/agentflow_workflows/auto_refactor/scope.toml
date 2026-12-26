@@ -47,16 +47,6 @@ paths = ["skills/plugins/no-code/skills/interactive-learning/scripts/storage.py"
 reason = "static-analysis の「大きくてもそのままにするもの」"
 
 [[exclude]]
-paths = ["agent-compat/logs/agent-logs/"]
-reason = "着手前のプランが、アダプタとそのテストの置き場所を変える"
-plan = "cline-adapter-split"
-
-[[exclude]]
-paths = ["skills/plugins/cicd/skills/diagnosing-actions/"]
-reason = "着手前のプランが触る"
-plan = "classify-rollup-cleanup"
-
-[[exclude]]
 paths = [
     "skills/plugins/coding/skills/learning-codebase/",
     "skills/plugins/coding/skills/crafting-learning-prompts/",

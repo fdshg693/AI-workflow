@@ -42,8 +42,12 @@ def test_other_commands(ws, run, edit, capsys):
     assert run("test", ws.id) == 0
     assert run("test", ws.id, "nope") == 2
     edit("shapes/core.py", "value > 3", "value > 4")
-    assert run("list") == 0 and "変更 1 件" in capsys.readouterr().out
+    assert run("list") == 0 and "未コミット 1 件・コミット 0 件" in capsys.readouterr().out
     assert run("reset", ws.id) == 0 and ws.dirty("libs") == []
+    # クローンにしか無いコミットがあると、消す前に分かる。
+    edit("shapes/core.py", "value > 3", "value > 4")
+    commit(ws.repo_dir("libs"), "refactor")
+    assert run("list") == 0 and "未コミット 0 件・コミット 1 件" in capsys.readouterr().out
     assert run("remove", "missing") == 2
     assert run("remove", ws.id) == 0 and not ws.home.exists()
 

@@ -128,6 +128,13 @@ class Workspace:
         )
         return [self.outer(repo, item[3:]) for item in _split_z(out)]
 
+    def added_commits(self) -> int:
+        """クローンを作ったあとに増えたコミットの数（全リポジトリの合計）。"""
+        return sum(
+            int(git(self.repo_dir(repo), "rev-list", "--count", f"{base}..HEAD"))
+            for repo, base in self.commits.items()
+        )
+
     def changes(self, repo: str, base: str) -> list[Change]:
         """base から、いまの index までに変わったファイル（先に stage() しておく）。"""
         args = ("diff", "--cached", "--name-status", "--no-renames", "-z", "--ignore-submodules")

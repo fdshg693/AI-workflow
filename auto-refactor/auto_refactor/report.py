@@ -169,7 +169,7 @@ def render(ws: Workspace, store: Store, state: State) -> str:
         "",
         f"- 差分: `git -C {ws.root}/<リポジトリ> show <コミット>`",
         f"- 仕様・ゲート・レビュー: `{store.home}/cycles/<番号>/`",
-        f"- エージェントの記録: `agentflow runs show <run_id> --log-dir {store.log_file.parent}`"
+        f"- エージェントの記録: `agentflow-workflows runs show <run_id> --log-dir {store.log_file.parent}`"
         f"（run_id: {', '.join(state.runs) or 'なし'}。サイクルとの対応は `result.json` の `calls`）",
     ]
     return "\n".join(lines) + "\n"

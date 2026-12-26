@@ -1,0 +1,30 @@
+[project]
+name = "agentflow-workflows"
+version = "0.3.0" # 0.2.x までは agentflow パッケージの中にあった
+description = "コーディングエージェントを毎回新しいセッションで動かすワークフロー集（TODO 駆動の反復など。agentflow のコアを使う）"
+requires-python = ">=3.11"
+dependencies = [
+    "agentflow",
+    "anyio>=4.14.2,<5",
+]
+
+[tool.uv.sources]
+agentflow = { workspace = true }
+
+[project.scripts]
+agentflow-workflows = "agentflow_workflows.cli:main"
+
+# agentflow の extra をそのまま渡す。版の範囲は agentflow の pyproject.toml が持つ。
+[project.optional-dependencies]
+claude = ["agentflow[claude]"]
+codex = ["agentflow[codex]"]
+cursor = ["agentflow[cursor]"]
+copilot = ["agentflow[copilot]"]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+# editable インストールだけを対象にする（todo.json.example などのデータファイルは同梱しない）。
+[tool.setuptools.packages.find]
+where = ["src"]

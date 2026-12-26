@@ -20,8 +20,8 @@ from agentflow.common.paths import env_hint
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
-    "github-copilot-sdk がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra copilot` を実行してください"
+    "github-copilot-sdk がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra copilot`。uv tool なら `[copilot]`）"
 )
 TOKEN_ENVS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 SHELL_TOOLS = ("bash", "powershell")

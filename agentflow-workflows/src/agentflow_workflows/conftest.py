@@ -5,6 +5,7 @@ import re
 import anyio
 import pytest
 
+from agentflow.common import paths
 from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore
 from agentflow.common.registry import Registry
@@ -23,6 +24,12 @@ id = "fake-override"
 note = "CLI 指定モデル"
 """
 _LOOP_SETTINGS = {"max_iterations": 10, "max_stagnant": 2}
+
+
+@pytest.fixture(autouse=True)
+def restore_app_dir(monkeypatch):
+    """use_app_dir() の登録（プロセスに 1 つ）をテストの後に戻す。"""
+    monkeypatch.setattr(paths, "_app_dir", None)
 
 
 @pytest.fixture

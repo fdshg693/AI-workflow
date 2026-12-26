@@ -16,7 +16,7 @@
 todo_detail_runner と違い、todo.json はエージェントが直接編集する。
 
 使い方:
-    agentflow todo_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
+    agentflow-workflows todo_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
     python -m agentflow_workflows.todo_runner.todo_runner ...（CLI を入れずに起動するとき）
 """
 
@@ -26,7 +26,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
-from agentflow.common.cli import apply_max_turns, run_todo_loop
+from agentflow_workflows.command import apply_max_turns, run_todo_loop
 from agentflow.common.config import Config
 from agentflow.common.handoff import NEXT_FILE, read_and_clear_handoff
 from agentflow.common.interface import AgentEvent, AgentResult

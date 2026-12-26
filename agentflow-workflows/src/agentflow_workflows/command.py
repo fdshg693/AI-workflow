@@ -1,4 +1,4 @@
-"""ワークフローのエントリスクリプトが共有する CLI の小道具（設定の読み込み・共通オプション）。
+"""ワークフローのエントリスクリプトが共有する CLI の小道具（設定の読み込み・共通オプション・extra の検査）。
 
 オプション名は旧 claude-wrapper と互換にする（--model / --max-iterations / --max-turns / --max-stagnant / --workdir）。
 """
@@ -16,7 +16,6 @@ from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
 from agentflow.common.paths import (
-    AGENTFLOW_ROOT,
     CONFIG_ENV,
     LOG_DIR_ENV,
     ensure_state_dir,
@@ -25,16 +24,20 @@ from agentflow.common.paths import (
     resolve_config_path,
     resolve_log_dir,
     state_dir,
+    use_app_dir,
 )
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
-from agentflow.common.workflow_registry import WorkflowLoadError
+from agentflow_workflows.entries import workflow_specs
 
 # --max-turns が上書きするコアとキー。ほかのコアの上限は単位が違うので上書きしない。
 MAX_TURNS_CORE = "claude"
 MAX_TURNS_KEY = "max_turns"
 
-# 単一コマンドの名前。各ワークフローのパーサの prog と meta.json の argv の先頭に使う。
-PROG = "agentflow"
+# コマンドの名前。各ワークフローのパーサの prog と meta.json の argv の先頭に使う。
+PROG = "agentflow-workflows"
+
+# src/agentflow_workflows/command.py → parents[2] が workflow/agentflow-workflows/（pyproject.toml のある場所）
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,7 @@ def add_path_args(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help=(
             f"config.toml のパス（既定: {CONFIG_ENV}、無ければ <作業先の Git ルート>/.agentflow/config.toml"
-            " → ~/.config/agentflow/config.toml → agentflow/config.toml の最初にあるもの）"
+            " → ~/.config/agentflow/config.toml → agentflow-workflows/config.toml の最初にあるもの）"
         ),
     )
     parser.add_argument(
@@ -87,6 +90,7 @@ def preparse_path_args(argv: Sequence[str]) -> PathArgs:
     利用者が手で作った作業先の `.agentflow/`（config.toml や .env だけ）にも、ここで `.gitignore` を書く。
     ログディレクトリより先に `--commit` の起動時検査が走り、未追跡の差分として数えられるため。
     """
+    use_app_dir(PACKAGE_ROOT)
     pre = argparse.ArgumentParser(add_help=False)
     add_path_args(pre)
     args, _ = pre.parse_known_args(list(argv))
@@ -100,14 +104,14 @@ def preparse_path_args(argv: Sequence[str]) -> PathArgs:
 
 
 def workflow_parser(workflow: str, description: str) -> argparse.ArgumentParser:
-    """`agentflow <workflow>` のパーサ。--config / --log-dir を登録済み。"""
+    """`agentflow-workflows <workflow>` のパーサ。--config / --log-dir を登録済み。"""
     parser = argparse.ArgumentParser(prog=f"{PROG} {workflow}", description=description)
     add_path_args(parser)
     return parser
 
 
 def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
-    """meta.json に残す argv。起動のしかた（agentflow / python -m）によらず `agentflow <workflow> ...` にそろえる。"""
+    """meta.json に残す argv。起動のしかた（コマンド / python -m）によらず `agentflow-workflows <workflow> ...` にそろえる。"""
     return [PROG, workflow, *argv]
 
 
@@ -120,12 +124,10 @@ def load_config_or_exit(path: Path | None = None, *, workflow: str | None = None
     """
     load_dotenv()
     try:
-        config = load_config(path)
+        config = load_config(path, workflows=workflow_specs())
         if workflow is not None:
             config.workflow(workflow)
         return config
-    except WorkflowLoadError as exc:
-        raise SystemExit(f"設定を読めません: {exc}\n{stale_install_hint()}") from exc
     except (OSError, ValueError, KeyError, TypeError, ImportError) as exc:
         raise SystemExit(f"設定を読めません: {exc}") from exc
 
@@ -269,27 +271,15 @@ def installed_extras() -> list[str]:
 
 
 def install_hint(extras: list[str]) -> str:
-    """足りない extra を入れ直すコマンド。agentflow のソース（pyproject.toml）が見つからなければプレースホルダにする。"""
-    root = (
-        str(AGENTFLOW_ROOT)
-        if (AGENTFLOW_ROOT / "pyproject.toml").is_file()
-        else "<agentflow のパス>"
-    )
+    """足りない extra を入れ直すコマンド。ソース（pyproject.toml）が見つからなければプレースホルダにする。"""
+    root = str(PACKAGE_ROOT) if (PACKAGE_ROOT / "pyproject.toml").is_file() else f"<{PROG} のパス>"
     joined = f"[{','.join(extras)}]" if extras else ""
     flags = "".join(f" --extra {e}" for e in extras)
     return (
         f'  uv tool で入れているなら: uv tool install --reinstall --editable "{root}{joined}"\n'
-        f"  アンブレラの中で使うなら: uv sync --package agentflow{flags}\n"
-        "`skill-tools tools install agentflow` を実行し直すと extra は [claude] だけに戻るので、"
+        f"  アンブレラの中で使うなら: uv sync --package {PROG}{flags}\n"
+        f"`skill-tools tools install {PROG}` を実行し直すと extra は [claude] だけに戻るので、"
         "そのときはもう一度入れ直してください"
-    )
-
-
-def stale_install_hint() -> str:
-    """ワークフローが見つからない・宣言を読めないときの案内。登録はインストール時のメタデータから読むため。"""
-    return (
-        "ワークフローの登録はインストール時に決まります。agentflow を更新した後やワークフローを足した後なら、"
-        f"入れ直してください:\n{install_hint(installed_extras())}"
     )
 
 

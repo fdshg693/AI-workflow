@@ -4,9 +4,11 @@
 設定・.env・ログを置く。解決順は common/AGENTS.md の「設定とログの場所」が正。
 
 - 設定: `--config` → `AGENTFLOW_CONFIG` → `<project_root>/.agentflow/config.toml`
-  → `$XDG_CONFIG_HOME/agentflow/config.toml`（既定 `~/.config/...`）→ `<agentflow>/config.toml`。最初に見つかったもの
-- .env: `<project_root>/.agentflow/.env` → ユーザー共通 → `<agentflow>/.env` のうち、あるものを全部（先に読んだ値が優先）
+  → `$XDG_CONFIG_HOME/agentflow/config.toml`（既定 `~/.config/...`）→ `<app_dir>/config.toml`。最初に見つかったもの
+- .env: `<project_root>/.agentflow/.env` → ユーザー共通 → `<app_dir>/.env` のうち、あるものを全部（先に読んだ値が優先）
 - ログ: `--log-dir` → `AGENTFLOW_LOG_DIR` → `<project_root>/.agentflow/logs/`
+
+`app_dir` は、コアを使う側のパッケージが起動時に use_app_dir() で登録する自分のフォルダ。登録が無ければ探さない。
 
 `.agentflow/` は作るときに `.agentflow/.gitignore`（中身 `*`）を書き、作業先の `.gitignore` を触らずに自分を ignore する。
 """
@@ -29,6 +31,21 @@ GITIGNORE_TEXT = "*\n"
 
 CONFIG_ENV = "AGENTFLOW_CONFIG"
 LOG_DIR_ENV = "AGENTFLOW_LOG_DIR"
+
+_app_dir: Path | None = None
+
+
+def use_app_dir(path: Path | None) -> None:
+    """設定と .env を最後に探すフォルダを決める（None で外す）。プロセスに 1 つで、使う側が起動時に呼ぶ。
+
+    引数で渡さないのは、コアの実装が出すエラー文（env_hint）にも同じ場所を載せるため。
+    """
+    global _app_dir
+    _app_dir = path
+
+
+def _app_files(name: str) -> list[Path]:
+    return [] if _app_dir is None else [_app_dir / name]
 
 
 def project_root(cwd: Path | None = None) -> Path:
@@ -86,7 +103,7 @@ def config_candidates(root: Path | None = None) -> list[Path]:
     return [
         state_dir(root) / CONFIG_NAME,
         user_config_dir() / CONFIG_NAME,
-        AGENTFLOW_ROOT / CONFIG_NAME,
+        *_app_files(CONFIG_NAME),
     ]
 
 
@@ -105,9 +122,10 @@ def resolve_config_path(cli: Path | None = None, *, root: Path | None = None) ->
         if path.is_file():
             return path.resolve()
     listed = "、".join(str(p) for p in candidates)
+    example = next(iter(_app_files("config.example.toml")), "見本の config.example.toml")
     raise FileNotFoundError(
         f"設定がありません（探した場所: {listed}）。"
-        f"{AGENTFLOW_ROOT / 'config.example.toml'} をどれかにコピーするか、--config で指定してください"
+        f"{example} をどれかにコピーするか、--config で指定してください"
     )
 
 
@@ -116,7 +134,7 @@ def env_files(root: Path | None = None) -> list[Path]:
     return [
         state_dir(root) / ENV_NAME,
         user_config_dir() / ENV_NAME,
-        AGENTFLOW_ROOT / ENV_NAME,
+        *_app_files(ENV_NAME),
     ]
 
 

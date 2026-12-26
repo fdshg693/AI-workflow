@@ -54,7 +54,7 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 - 2026-11-26: 3 ワークフロー（`todo_detail_runner` は plan が Claude、execute が Cline の混在）・保護・上限・中断
 - 読み取り専用で作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した
 - 2026-12-16: `cline-pass/minimax-m3` は `model not found` になり、`cline-pass/minimax-m3.1-flash` で確認した
-- 2026-12-20: 別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行。`cline-pass/glm-5.3` と `cline-pass/minimax-m3.1-flash` は最後の検証が pass し、手直しは無かった。1 反復の最大は 38 回・850,592 トークン（minimax。`replace_in_file` の失敗が多かった）。比較は [model-comparison.md](../../../../dogfood/model-comparison.md)
+- 2026-12-20: 別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行。`cline-pass/glm-5.3` と `cline-pass/minimax-m3.1-flash` は最後の検証が pass し、手直しは無かった。1 反復の最大は 38 回・850,592 トークン（minimax。`replace_in_file` の失敗が多かった）。比較は [model-comparison.md](../../../../../agentflow-workflows/dogfood/model-comparison.md)
 - Windows は未確認
 
 ## 変更するとき
@@ -62,7 +62,7 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 - プロトコルを変えたら、`bridge.mjs`・`core.py`・この表・両方のテスト（`test-bridge.mjs` と `test_cline_core.py` の偽ブリッジ）を揃える
 - ツールを変えたら `test-tools.mjs` と、`core.py` の `tool_guidance` を揃える
 - SDK の版を上げるときは `test-runner.mjs` の「本物の Agent」のテスト（偽のモデルで maxIterations・abort・ツールのエラー結果を確かめる）が通ることを見る
-- 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態、設定キーを変えたら `agentflow/config.example.toml` のコメントも更新する
+- 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態、設定キーを変えたら `agentflow-workflows/config.example.toml` のコメントも更新する
 
 ## テスト
 

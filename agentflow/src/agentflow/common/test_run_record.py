@@ -9,10 +9,14 @@ import pytest
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.run_record import (
     RunContext,
+    RunNotFound,
     RunRecorder,
+    agent_records,
+    find_commits,
     git_info,
     new_run_id,
     read_iterations,
+    resolve_run_dir,
     runs_dir,
 )
 
@@ -255,3 +259,94 @@ def test_result_has_no_limits_key_without_limits(tmp_path):
     recorder.save_call(prompt="p", system_prompt=None, component="worker", alias="m", core="fake")
     recorder.save_result(AgentResult(status="success"))
     assert "limits" not in read_json(recorder.iteration_dir(1) / "result.json")
+
+
+# --- 記録を引く関数 ---
+def make_run(tmp_path, run_id, *, workflow="todo_runner", goal="goal", session_id="sess-1234-abcd"):
+    """RunRecorder で 1 反復分の実行ディレクトリと agent.jsonl の行を作る。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    workdir = tmp_path / f"work-{run_id}"
+    workdir.mkdir()
+    (workdir / "todo.json").write_text('{"tasks": [{"done": false}]}\n', encoding="utf-8")
+    recorder = RunRecorder(
+        workflow,
+        goal=goal,
+        workdir=workdir,
+        state_files=("todo.json", "NEXT.md"),
+        log_file=log_file,
+        run_id=run_id,
+    )
+    recorder.start(max_iterations=3)
+    recorder.begin_iteration(1)
+    recorder.save_call(
+        prompt="PROMPT", system_prompt="SYS", component="worker", alias="haiku", core="claude"
+    )
+    recorder.wrap_on_event(None)(type("E", (), {"kind": "text", "text": "hello"})())
+    (workdir / "todo.json").write_text('{"tasks": [{"done": true}]}\n', encoding="utf-8")
+    recorder.snapshot("agent")
+    (workdir / "NEXT.md").write_text("next\n", encoding="utf-8")
+    recorder.snapshot("after")
+    recorder.save_result(
+        AgentResult(
+            status="success",
+            terminal_reason="completed",
+            model="claude-haiku",
+            session_id=session_id,
+            num_turns=3,
+            usage={"total_tokens": 10},
+            cost_usd=0.01,
+        )
+    )
+    recorder.finish(0, "all_done")
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    with log_file.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"run_id": run_id, "iteration": 1, "session_id": session_id}) + "\n")
+    return recorder, log_file
+
+
+def test_resolve_not_found_lists_newest_five(tmp_path):
+    for day in range(1, 8):
+        _, log_file = make_run(tmp_path, f"202612{day:02d}T000000Z-todo_runner-{day:04x}")
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", log_file)
+    msg = str(exc_info.value)
+    assert "実行が見つかりません: nope" in msg
+    listed = [line.strip() for line in msg.splitlines()[2:]]
+    assert listed == [f"202612{day:02d}T000000Z-todo_runner-{day:04x}" for day in range(7, 2, -1)]
+
+
+def test_resolve_not_found_without_runs_has_no_candidates(tmp_path):
+    with pytest.raises(RunNotFound) as exc_info:
+        resolve_run_dir("nope", tmp_path / "logs" / "agent.jsonl")
+    assert "候補" not in str(exc_info.value)
+
+
+def test_agent_records_skips_old_and_broken_lines(tmp_path):
+    log_file = tmp_path / "agent.jsonl"
+    log_file.write_text(
+        '{"workflow": "todo_runner"}\n{broken\n{"run_id": "r1", "iteration": 1}\n{"run_id": "r2"}\n',
+        encoding="utf-8",
+    )
+    assert agent_records("r1", log_file) == [{"run_id": "r1", "iteration": 1}]
+
+
+def test_find_commits_by_trailer(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("commit", "-q", "--allow-empty", "-m", "dogfood: iter 1\n\nRun-Id: r1\nIteration: 1")
+    git("commit", "-q", "--allow-empty", "-m", "feat: 取り込み表示\n\nDogfood-Run: r1")
+    git("commit", "-q", "--allow-empty", "-m", "other\n\nRun-Id: r2")
+
+    found = find_commits("r1", repo / ".git")
+    assert sorted(c["kind"] for c in found) == ["iteration", "merged"]
+    # git の出力は UTF-8。ロケールの文字コード（Windows の cp932 など）で読まない
+    assert {c["subject"] for c in found} == {"dogfood: iter 1", "feat: 取り込み表示"}
+    assert find_commits("r1", tmp_path / "missing") == []
+    assert find_commits("r1", None) == []

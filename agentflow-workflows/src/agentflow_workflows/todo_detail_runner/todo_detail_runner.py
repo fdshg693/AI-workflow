@@ -15,7 +15,7 @@ detail モード:
 - auto:  complete か split の一方。両方は禁止
 
 使い方:
-    agentflow todo_detail_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
+    agentflow-workflows todo_detail_runner "達成したい目標" [--workdir DIR] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
     python -m agentflow_workflows.todo_detail_runner.todo_detail_runner ...（CLI を入れずに起動するとき）
 
 各タスクの model は allowed_models（省略時はカタログ全体）のエイリアス。
@@ -29,7 +29,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from agentflow.common.cli import apply_max_turns, run_todo_loop
+from agentflow_workflows.command import apply_max_turns, run_todo_loop
 from agentflow.common.config import (
     Config,
     invalid_tasks_model_error,

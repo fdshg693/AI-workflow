@@ -19,8 +19,8 @@ Cursor SDK を包み、`CORE` を公開する。コア共通の約束・確認�
 ## 変更するとき
 
 - 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
-- 設定キー（`limits.cursor` / `options.cursor` など）を変えたら `agentflow/config.example.toml` のコメントも更新する
-- SDK は extra `cursor` で入る（アンブレラのルートで `uv sync --package agentflow --extra cursor`）
+- 設定キー（`limits.cursor` / `options.cursor` など）を変えたら `agentflow-workflows/config.example.toml` のコメントも更新する
+- SDK は extra `cursor` で入る（アンブレラのルートで `uv sync --package <使う側のパッケージ> --extra cursor`）
 
 ## テスト
 

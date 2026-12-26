@@ -1,27 +1,27 @@
 ---
 name: agentflow-cli
-description: 任意のリポジトリで `agentflow` CLI を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
-# 前提条件: `agentflow` コマンドが PATH 上にあり、config.toml が用意済みであること（アンブレラのルートで `uv tool install --editable "workflow/agentflow[claude]"`）。このスキルはインストール・設定の作成は一切行わない
+description: 任意のリポジトリで `agentflow-workflows` CLI（旧名 `agentflow`）を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
+# 前提条件: `agentflow-workflows` コマンドが PATH 上にあり、config.toml が用意済みであること（アンブレラのルートで `uv tool install --editable "workflow/agentflow-workflows[claude]"`）。このスキルはインストール・設定の作成は一切行わない
 # API キーの要否は使うコアによって違うので requires_env は none（ログイン認証で動くコアもある）
 # このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
 meta:
   tag: []
-  requires_repo_tools: agentflow
+  requires_repo_tools: agentflow-workflows
   requires_env: none
   dependencies: none
-  requires_install: uv tool install --editable "workflow/agentflow[claude]"
+  requires_install: uv tool install --editable "workflow/agentflow-workflows[claude]"
   requires_hooks: none
   requires_skills: none
   status: experimental
-  description: agentflow CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.2.3
+  description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
+  version: 1.3.0
 ---
 
-# agentflow CLI の使い方
+# agentflow-workflows CLI の使い方
 
-`agentflow` は、目標を渡すとコーディングエージェントを**毎回新しいセッション**で呼び出し、`todo.json` の全タスクが終わるまで繰り返す CLI。エージェントは会話の文脈を引き継がず、目標と作業フォルダのファイルだけを頼りに動く。
+`agentflow-workflows` は、目標を渡すとコーディングエージェントを**毎回新しいセッション**で呼び出し、`todo.json` の全タスクが終わるまで繰り返す CLI。エージェントは会話の文脈を引き継がず、目標と作業フォルダのファイルだけを頼りに動く。
 
-オプションの正本は `agentflow <workflow> --help`。このスキルには転記しない。
+オプションの正本は `agentflow-workflows <workflow> --help`。このスキルには転記しない。
 
 ## 使うかどうか
 
@@ -34,12 +34,12 @@ meta:
 
 次の 2 つを順に確かめる。どちらも API を呼ばない。
 
-1. `agentflow list` — コマンドと、使えるワークフローの有無。設定が無くても動く。登録が無い・読めないと終了コード 1 で、入れ直しのコマンドを表示する（インストールが古い）。これもユーザーに伝え、自分では実行しない
-2. `agentflow <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。`config.toml` に `[workflows.<workflow>]` が無いときも失敗する（使わないワークフローのテーブルは無くてよい）。使えるモデルのエイリアスもここに出る
+1. `agentflow-workflows list` — コマンドと、使えるワークフロー。設定が無くても動く。コマンドが無く、古い `agentflow` だけがあるか、`agentflow` が import エラーで落ちるなら、名前が変わる前（0.2.x）のインストール。`uv tool uninstall agentflow` と入れ直しが要るとユーザーに伝え、自分では実行しない
+2. `agentflow-workflows <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。`config.toml` に `[workflows.<workflow>]` が無いときも失敗する（使わないワークフローのテーブルは無くてよい）。使えるモデルのエイリアスもここに出る
 
-起動すると（`--help` では検査しない）、選んだモデルのコアの SDK が入っているかを確かめ、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。
+起動すると（`--help` では検査しない）、選んだモデルのコアの SDK が入っているかを確かめ、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow-workflows` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。
 
-足りなければ、自分でインストールや設定の作成をせず、[agentflow/AGENTS.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow/AGENTS.md) の「セットアップ」「他のリポジトリで使う」と [config.example.toml](https://github.com/fdshg693/AI-workflow/blob/main/agentflow/config.example.toml) をユーザーに案内して止まる。必要な API キーやログインは、選んだモデルのコアによって違う。
+足りなければ、自分でインストールや設定の作成をせず、[agentflow-workflows/AGENTS.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow-workflows/AGENTS.md) の「セットアップ」「他のリポジトリで使う」と [config.example.toml](https://github.com/fdshg693/AI-workflow/blob/main/agentflow-workflows/config.example.toml) をユーザーに案内して止まる。必要な API キーやログインは、選んだモデルのコアによって違う。
 
 ## ワークフローを選ぶ
 
@@ -61,7 +61,7 @@ API の課金を伴い、ファイルを書き換える。次をユーザーと�
   - 移動・分割では、後始末も名前で挙げる。移動元から消すもの（使わなくなる import・ヘルパー）と、残る側に足すもの（要る import）の両方。書かないと、消し忘れや import の漏れが最後の検証まで残りやすい。`--verify` を使うと決めたなら `--fix-final-verify` も付けると、残った失敗を直す反復が 1 回足される（どちらも下の条件を確かめてから）
 - **作業フォルダ**（`--workdir`）: 既存のコードを直させるなら明示する。省略すると cwd の下の新しいフォルダで動く。未コミットの変更があれば、先にユーザーに伝える
 - **モデル**（`--model`）: `--help` に出るエイリアスから選ぶ。`sonnet[1m]` のような括弧付きは引用符で囲む
-  - どのコア・モデルから試すか迷ったら、実測の比較 [model-comparison.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow/dogfood/model-comparison.md) と、モデルの役割・ID の正本 [models.yaml](https://github.com/fdshg693/AI/blob/main/registry/models.yaml) を見る
+  - どのコア・モデルから試すか迷ったら、実測の比較 [model-comparison.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow-workflows/dogfood/model-comparison.md) と、モデルの役割・ID の正本 [models.yaml](https://github.com/fdshg693/AI/blob/main/registry/models.yaml) を見る
   - Copilot CLI のコア（`copilot_cli`）のエージェントには検索ツールが無く（読めるのはファイル・フォルダの一覧と中身だけ）、Claude 系のモデルは新しいフォルダを作れない（GPT 系は作れる）。Claude 系で新しいフォルダが要る目標なら、別のコアのエイリアスを選ぶか、既存のフォルダに置くよう目標文に書く
 - **上限**: 反復回数は `--max-iterations`、1 回あたりの上限は `config.toml`。初めての目標は反復を少なくして試す
   - 最悪の費用を「反復回数 × 1 回の金額の上限」で示せるのは、金額で止められる claude と、単価のあるプロバイダを使う cline（`max_cost_usd` を設定したとき）だけ。ほかのコアと ClinePass は金額では止まらないので、「反復回数 × `max_total_tokens`」を使用量の上限として示し、金額は見積もれないと伝える
@@ -72,7 +72,7 @@ API の課金を伴い、ファイルを書き換える。次をユーザーと�
 ## 起動する
 
 ```sh
-agentflow todo_runner "<目標>" --workdir <作業フォルダ> --model <エイリアス> --max-iterations 5
+agentflow-workflows todo_runner "<目標>" --workdir <作業フォルダ> --model <エイリアス> --max-iterations 5
 ```
 
 - 長くかかるので**バックグラウンドで実行**し、終了の通知を待つ。実行中は作業フォルダのファイルを編集しない
@@ -95,9 +95,9 @@ agentflow todo_runner "<目標>" --workdir <作業フォルダ> --model <エイ�
 終了コードは 0 が完了、1 が中断か起動の失敗。反復ワークフローの理由は `stop_reason` で見分ける。
 
 ```sh
-agentflow runs list
-agentflow runs show <run_id>
-agentflow runs show <run_id> --iteration N --events
+agentflow-workflows runs list
+agentflow-workflows runs show <run_id>
+agentflow-workflows runs show <run_id> --iteration N --events
 ```
 
 `runs` も cwd の Git ルートからログを探すので、起動したリポジトリの中で実行する。ログのファイルを直接 grep しない。`minimal_agent` は `run_id` を持たないので、標準出力で判断する。
@@ -114,7 +114,7 @@ agentflow runs show <run_id> --iteration N --events
 
 - `all_done` は、エージェントが全タスクを `done` にしたという意味で、**成果物が正しい保証ではない**。`--verify` が失敗したままでも `all_done`（`--require-verify` が無ければ終了コード 0）で終わる。そのときは標準出力と `show` に「警告: 最後の検証が失敗したまま…」が出る。`--fix-final-verify` の修正反復は `show` の OUTCOME に `（修正）` と出て、その回の検証が最後の検証になる
 - `show` の VERIFY 列は、失敗なら失敗したコマンドと終了コードを出す。複数ファイルにまたがる変更では、途中の反復の失敗は普通（移動した後、import を付け替える前など）で、次の反復で直る。途中の失敗だけで中断や失敗の判断をせず、**最後の反復の VERIFY** を見る
-- `show` の USED 列（agentflow 0.2.33 以降）は、コアごとの単位（steps・items・iterations・turns）での「使用量/上限」。上限に近い反復が続くなら、タスクを小さく分けるか上限を見直す。claude は上限と数え方が違うので、使用量だけが出る
+- `show` の USED 列（0.2.33 以降）は、コアごとの単位（steps・items・iterations・turns）での「使用量/上限」。上限に近い反復が続くなら、タスクを小さく分けるか上限を見直す。claude は上限と数え方が違うので、使用量だけが出る
 - 表の下の「ツールの失敗」（0.2.33 以降）は、成功した反復でも出る。多ければ、その反復を `--iteration N --events` で読む。`--iteration` の「記録なし」は、失敗が 0 件という意味ではない
 - 原因を確かめずに上限だけを上げて再実行しない。再実行にも課金がかかるので、ユーザーに結果と費用を伝えてから決める
 - 報告には、終了の理由・反復数・費用・変更したファイルを入れる。費用が空欄なら、0 ではなく取得できなかったと書く。ClinePass（cline）の `$0.0000` も同じで、無料という意味ではない

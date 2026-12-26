@@ -18,8 +18,8 @@ if TYPE_CHECKING:
     from cursor_sdk.asyncio import AsyncAgent
 
 INSTALL_HINT = (
-    "cursor-sdk がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra cursor` を実行してください"
+    "cursor-sdk がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra cursor`。uv tool なら `[cursor]`）"
 )
 READ_TOOLS = ("read", "grep", "glob", "ls")
 DISALLOWED_TOOLS = ("shell", "task")

@@ -1,13 +1,13 @@
 """反復ワークフローの実行記録（logs/runs/<run_id>/ と agent.jsonl）を引く CLI。
 
-    agentflow runs list [--limit N] [--workflow W]
-    agentflow runs show <run_id|前方一致>
-    agentflow runs show <run_id> --iteration N [--events] [--prompt]
+    agentflow-workflows runs list [--limit N] [--workflow W]
+    agentflow-workflows runs show <run_id|前方一致>
+    agentflow-workflows runs show <run_id> --iteration N [--events] [--prompt]
 
-CLI を入れずに起動するときは `python -m agentflow.runs ...`。
+CLI を入れずに起動するときは `python -m agentflow_workflows.runs ...`。
 
 どのコマンドも --json で機械向けの出力（切り詰めなし）。読むログの場所はワークフローと同じ解決順
-（--log-dir → AGENTFLOW_LOG_DIR → <project_root>/.agentflow/logs/。common/paths.py）で、--log-file で
+（--log-dir → AGENTFLOW_LOG_DIR → <project_root>/.agentflow/logs/。agentflow の common/paths.py）で、--log-file で
 agent.jsonl（とその親の runs/）を直接指定もできる。
 セッションの全文は読み込まず、agent-logs CLI の開き方を案内する。
 """
@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from agentflow import core_views
-from agentflow.common.cli import PROG
 from agentflow.common.handoff import NEXT_FILE
 from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.run_record import (
@@ -43,6 +42,7 @@ from agentflow.common.run_record import (
 )
 from agentflow.common.todo import load_todo_state, newly_done_titles
 from agentflow.core_views import cut
+from agentflow_workflows.command import PROG
 
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48

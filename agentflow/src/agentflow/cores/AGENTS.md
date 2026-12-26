@@ -19,9 +19,9 @@
 実 API での確かめ方（課金あり）。最後の混在では、`allowed_models` に両方のエイリアスを入れる:
 
 ```sh
-agentflow minimal_agent --model <エイリアス>
-agentflow todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model <エイリアス>
-agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は <エイリアス>" --workdir "$(mktemp -d)"
+agentflow-workflows minimal_agent --model <エイリアス>
+agentflow-workflows todo_runner "俳句を3つ作り、haiku1.txt、haiku2.txt、haiku3.txt に1句ずつ書く" --workdir "$(mktemp -d)" --model <エイリアス>
+agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスクを1件作る。detail は false、model は <エイリアス>" --workdir "$(mktemp -d)"
 ```
 
 ## 契約
@@ -44,7 +44,7 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 | Node のブリッジ（pnpm） | cline                          | `cores/<name>/bridge/` をアンブレラの `pnpm-workspace.yaml` に登録し、`run()` で子プロセスとして起動。依存が無いときのエラーに `pnpm install` を入れる   | `NODE_BRIDGES`                              |
 | 手元の CLI              | copilot_cli・agy               | 場所を `[cores.<name>] command` で変えられるようにする。`shutil.which` は `run()` の中だけで呼び、無ければインストール方法を添えた `RuntimeError` にする | `CLI_BINARIES`（コア名 → 既定のバイナリ名） |
 
-- extra のコアは、`Core.missing_dependency()` を使ってワークフローの起動時に共通層（`common/cli.py` の `check_core_dependencies`）が欠けた extra を再インストールのコマンド付きで知らせる。ほかの 2 種類は `sdk_module` / `sdk_extra` を `None` のままにし、`run()` の中で確かめる
+- extra のコアは、`Core.missing_dependency()` を使って使う側が起動時に（`agentflow-workflows` なら `command.py` の `check_core_dependencies`）欠けた extra を再インストールのコマンド付きで知らせる。ほかの 2 種類は `sdk_module` / `sdk_extra` を `None` のままにし、`run()` の中で確かめる
 - CLI のコアのテストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
 - `provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
 
@@ -62,7 +62,7 @@ agentflow todo_detail_runner "hello.txt に hello と書くタスクを1件作�
 2. `common/registry.py` の `CORE_MODULES` と、`test_core_contract.py` の依存の区分（上の表）に足す
 3. SDK を `pyproject.toml` の extra に足す（Node・CLI のコアは上の表のとおり）
 4. `core_views.py` に、セッションの全文の開き方（`TRANSCRIPT_CORES`）と、`CORE_VIEWS`（使用量の単位と上限のキー・トークンの内訳の式・ツールの失敗のキー）を足す（漏れは `test_runs.py` が検出する）
-5. `config.example.toml` のコメント（`limits.<core>` のキーなど）、上のコア一覧、[`agentflow/AGENTS.md` のコアごとの準備](../../../AGENTS.md#コアごとの準備)を更新し、フォルダに `AGENTS.md`（挙動・確認記録）と `CLAUDE.md` を置く
+5. [`config.example.toml`](../../../../agentflow-workflows/config.example.toml) のコメント（`limits.<core>` のキーなど）、上のコア一覧、[`agentflow-workflows/AGENTS.md` のコアごとの準備](../../../../agentflow-workflows/AGENTS.md#コアごとの準備)を更新し、フォルダに `AGENTS.md`（挙動・確認記録）と `CLAUDE.md` を置く
 
 ## テスト
 

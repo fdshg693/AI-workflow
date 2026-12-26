@@ -12,9 +12,9 @@ import pytest
 from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult, CoreCapabilities
-from agentflow.common.paths import AGENTFLOW_ROOT
 from agentflow.common.registry import Registry
-from agentflow_workflows.entries import TODO_DETAIL_RUNNER
+from agentflow_workflows.command import PACKAGE_ROOT
+from agentflow_workflows.entries import TODO_DETAIL_RUNNER, workflow_specs
 from agentflow_workflows.todo_detail_runner.prompts import (
     build_prompt,
     build_system_prompt,
@@ -34,7 +34,7 @@ from agentflow_workflows.todo_detail_runner.todo_detail_runner import (
 )
 from agentflow_workflows.todo_detail_runner.todo_state import load_todo_state, save_todo
 
-EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
+EXAMPLE = PACKAGE_ROOT / "config.example.toml"
 
 
 def _example_registry() -> Registry:
@@ -49,7 +49,9 @@ def _example_registry() -> Registry:
     )
 
 
-CATALOG = load_config(EXAMPLE, registry=_example_registry()).allowed_catalog("todo_detail_runner")
+CATALOG = load_config(
+    EXAMPLE, workflows=workflow_specs(), registry=_example_registry()
+).allowed_catalog("todo_detail_runner")
 FALLBACK = CATALOG.default_id
 
 
@@ -629,7 +631,7 @@ def _only_meta(tmp_path):
 
 def test_configured_models_recorded_and_task_model_override_shown(tmp_path, capsys):
     """設定上のモデルを meta に残し、タスクの model で別のモデルが使われたら runs show の冒頭で知らせる。"""
-    from agentflow import runs
+    from agentflow_workflows import runs
 
     config, _, workdir = make_loop(tmp_path, [complete_step()], [complete_step()])
     save_todo(

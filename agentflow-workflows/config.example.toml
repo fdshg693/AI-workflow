@@ -40,7 +40,7 @@ core = "claude"
 id = "fable"
 note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opus より低い。明示して使うときだけ"
 
-# Codex を使う例（`uv sync --package agentflow --extra codex` と 専用 home での `codex login` が必要）。
+# Codex を使う例（`uv sync --package agentflow-workflows --extra codex` と 専用 home での `codex login` が必要）。
 # 使うときはコメントを外し、そのモデルを使いうるコンポーネントすべてに limits.codex を足す。allowed_models を省略した
 # ワークフロー（下の minimal_agent・todo_runner）と、allowed_models に codex のモデルを入れたワークフローの全コンポーネントが対象。
 # minimal_agent と split には例を置いていない（未測定）。

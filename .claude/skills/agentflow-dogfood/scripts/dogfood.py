@@ -16,10 +16,10 @@
 実行する前提で、アンブレラ（uv の workspace）とメインのチェックアウトはこのファイルの位置から求める。
 
 --repo は worktree を作るリポジトリ（アンブレラからの相対パス。サブモジュールか "."）。既定は workflow。
---runner は todo_runner を動かすコード。worktree なら `PYTHONPATH=<worktree>/agentflow/src` の `python -m`
-（グローバルの agentflow やアンブレラの venv の editable インストールはメインのチェックアウトを指すため）、
+--runner は todo_runner を動かすコード。worktree なら worktree の 2 パッケージの src を PYTHONPATH に入れた `python -m`
+（グローバルの agentflow-workflows やアンブレラの venv の editable インストールはメインのチェックアウトを指すため）、
 main ならメインのチェックアウトの agentflow で動かす。既定は --repo workflow かつプリセット agentflow のときだけ worktree。
-設定・.env・ログはメインのチェックアウトのもの（workflow/agentflow/config.toml・.env・logs/）を使う。
+設定・.env・ログはメインのチェックアウトのもの（workflow/agentflow-workflows/config.toml・.env・logs/）を使う。
 """
 
 from __future__ import annotations
@@ -38,17 +38,19 @@ SCRIPT = Path(__file__).resolve()
 # scripts/ → agentflow-dogfood/ → skills/ → .claude/ → workflow（メインのチェックアウト）
 WORKFLOW = SCRIPT.parents[4]
 UMBRELLA = WORKFLOW.parent
-AGENTFLOW = WORKFLOW / "agentflow"
+# コア（agentflow）を使う側のパッケージ。コマンド・設定・ログ・dogfood/ はこちらにある
+WORKFLOWS_PKG = WORKFLOW / "agentflow-workflows"
 TODO_RUNNER_MODULE = "agentflow_workflows.todo_runner.todo_runner"
-# worktree の中の相対パス（src レイアウトのソース）
-SRC_IN_WORKTREE = Path("agentflow") / "src"
+# worktree の中の相対パス（src レイアウトのソース）。片方だけを通すと、もう片方がメインのチェックアウトのコードになる
+WORKFLOWS_SRC = Path("agentflow-workflows") / "src"
+CORE_SRC = Path("agentflow") / "src"
 # 設定と .env はメインのチェックアウトのもの（gitignore されていて worktree には無い）
-CONFIG_FILE = AGENTFLOW / "config.toml"
-ENV_FILE = AGENTFLOW / ".env"
+CONFIG_FILE = WORKFLOWS_PKG / "config.toml"
+ENV_FILE = WORKFLOWS_PKG / ".env"
 # ログは worktree ではなくメインのチェックアウトの決まった場所に残す（codex・copilot_cli の専用 home もこの下）
-LOG_DIR = AGENTFLOW / "logs"
+LOG_DIR = WORKFLOWS_PKG / "logs"
 RUNS_DIR = LOG_DIR / "runs"
-FINDINGS_DIR = AGENTFLOW / "dogfood" / "findings"
+FINDINGS_DIR = WORKFLOWS_PKG / "dogfood" / "findings"
 
 DEFAULT_ROOT = Path.home() / ".local" / "share" / "agentflow-dogfood" / "worktrees"
 BRANCH_PREFIX = "dogfood/"
@@ -60,23 +62,29 @@ RUN_ID_RE = re.compile(r"実行 ID: (\S+?)（")
 NESTED_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT")
 # worktree に cline ブリッジの node_modules が無いので落ちるテスト（nodeid は --rootdir 基準）
 AGENTFLOW_DESELECT = ("src/agentflow/cores/cline/test_cline_core.py::test_missing_node",)
-# editable で入っているパッケージ: プリセット名 → (worktree 内のディレクトリ, import 元の相対パス, 外すテスト)。
+# editable で入っているパッケージ: プリセット名 → [(worktree 内のディレクトリ, import 元の相対パス, 外すテスト)]。
+# 並べたパッケージは順に検証し、import 元は全部を PYTHONPATH に入れる（agentflow はコアと使う側を一緒に確かめる）。
 # 外すテストの nodeid は --rootdir（= パッケージのディレクトリ）基準。どれも --repo workflow の別名
-EDITABLE_PRESETS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "agentflow": ("agentflow", "src", AGENTFLOW_DESELECT),
-    "automation": ("automation", ".", ()),
+EDITABLE_PRESETS: dict[str, list[tuple[str, str, tuple[str, ...]]]] = {
+    "agentflow": [
+        ("agentflow", "src", AGENTFLOW_DESELECT),
+        ("agentflow-workflows", "src", ()),
+    ],
+    "automation": [("automation", ".", ())],
     # リポジトリのフォルダ名が "workflow" であることを確かめるテスト。worktree は <slug> の名前になる
-    "issue-to-pr": (
-        "issue-to-pr",
-        ".",
-        ("tests/test_git_target.py::test_repo_root_is_the_workflow_checkout",),
-    ),
+    "issue-to-pr": [
+        (
+            "issue-to-pr",
+            ".",
+            ("tests/test_git_target.py::test_repo_root_is_the_workflow_checkout",),
+        )
+    ],
 }
 # --package で対象を選ぶ汎用のプリセット
 PACKAGE_PRESETS = ("python-package", "ruff-only")
 PRESETS = (*EDITABLE_PRESETS, *PACKAGE_PRESETS, "none")
 RUNNERS = ("main", "worktree")
-# agentflow の optional-dependencies にあるコア。それ以外のコア（cline・agy など）は extra が要らない
+# agentflow-workflows の optional-dependencies にあるコア。それ以外のコア（cline・agy など）は extra が要らない
 AGENTFLOW_EXTRAS = ("claude", "codex", "cursor", "copilot")
 DEFAULT_REPO = "workflow"
 REPORT_FILE = UMBRELLA / "temp" / "static-analysis" / "report.json"
@@ -152,14 +160,17 @@ def check_repo_main_checkout(name: str) -> Path:
 
 def check_main_checkout() -> None:
     """worktree の中の dogfood.py（コミットされた同じファイル）から実行されたら止める。"""
-    if not (UMBRELLA / "pyproject.toml").is_file() or not (AGENTFLOW / "pyproject.toml").is_file():
+    if (
+        not (UMBRELLA / "pyproject.toml").is_file()
+        or not (WORKFLOWS_PKG / "pyproject.toml").is_file()
+    ):
         raise DogfoodError(
             f"アンブレラが見つかりません（{UMBRELLA}）。メインのチェックアウトの "
             ".claude/skills/agentflow-dogfood/scripts/dogfood.py から実行してください"
         )
     if not CONFIG_FILE.is_file():
         raise DogfoodError(
-            f"{CONFIG_FILE} がありません。{AGENTFLOW / 'config.example.toml'} をコピーしてください"
+            f"{CONFIG_FILE} がありません。{WORKFLOWS_PKG / 'config.example.toml'} をコピーしてください"
         )
     git_dir = Path(git("rev-parse", "--absolute-git-dir"))
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -197,8 +208,12 @@ def python_commands(
     import_root: str | None,
     deselect: tuple[str, ...],
     test_paths: tuple[str, ...] = (),
+    other_roots: tuple[str, ...] = (),
 ) -> list[str]:
-    """target（worktree の中のディレクトリ）に ruff format・ruff check と、import_root があれば pytest を流す。"""
+    """target（worktree の中のディレクトリ）に ruff format・ruff check と、import_root があれば pytest を流す。
+
+    other_roots は、target が使うほかの editable パッケージの import 元（worktree の中）。
+    """
     u = str(UMBRELLA)
     cfg = f"{u}/pyproject.toml"
     uv = f"uv run --project {shlex.quote(u)}"
@@ -211,9 +226,10 @@ def python_commands(
     # editable のパッケージ: PYTHONPATH を付けないとメインのチェックアウトのコードを import する。
     # --rootdir をパッケージのディレクトリにする: worktree のルートにすると importlib モードが
     # テストを "automation.tests..." と名付け、本物の automation パッケージを隠す
-    # テストは既定で import 元の下だけを集める（agentflow は src/。logs/ の codex_home などを拾わない）
-    pythonpath = os.path.normpath(f"{target}/{import_root}")
-    tests = [os.path.normpath(f"{target}/{t}") for t in test_paths] or [pythonpath]
+    # テストは既定で import 元の下だけを集める（agentflow-workflows は src/。logs/ の codex_home などを拾わない）
+    own_root = os.path.normpath(f"{target}/{import_root}")
+    tests = [os.path.normpath(f"{target}/{t}") for t in test_paths] or [own_root]
+    pythonpath = os.pathsep.join([own_root, *other_roots])
     pytest_cmd = (
         f"env PYTHONPATH={shlex.quote(pythonpath)} {uv} pytest {' '.join(map(shlex.quote, tests))} -q -x"
         f" -c {shlex.quote(cfg)} --rootdir {shlex.quote(target)}"
@@ -227,8 +243,18 @@ def verify_commands(args: argparse.Namespace, worktree: Path) -> list[str]:
     if preset == "none":
         return []
     if preset in EDITABLE_PRESETS:
-        subdir, import_root, deselect = EDITABLE_PRESETS[preset]
-        return python_commands(f"{worktree}/{subdir}", import_root, (*deselect, *args.deselect))
+        packages = EDITABLE_PRESETS[preset]
+        roots = {subdir: os.path.normpath(f"{worktree}/{subdir}/{r}") for subdir, r, _ in packages}
+        cmds: list[str] = []
+        for subdir, import_root, deselect in packages:
+            others = tuple(root for name, root in roots.items() if name != subdir)
+            cmds += python_commands(
+                f"{worktree}/{subdir}",
+                import_root,
+                (*deselect, *args.deselect),
+                other_roots=others,
+            )
+        return cmds
     target = os.path.normpath(f"{worktree}/{args.package}")
     if preset == "ruff-only":
         return python_commands(target, None, ())
@@ -281,7 +307,7 @@ def check_start_args(args: argparse.Namespace) -> None:
 
 
 def model_extra(model: str) -> str | None:
-    """--model のエイリアスのコア（config.toml の [models.<alias>].core）に対応する agentflow の extra。"""
+    """--model のエイリアスのコア（config.toml の [models.<alias>].core）に対応する agentflow-workflows の extra。"""
     try:
         data = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -316,10 +342,10 @@ def check_worktree_base(repo: Path, base: str) -> None:
 
     無いまま起動すると、ワークフローだけメインのチェックアウト（venv の editable）のコードになり、コアと食い違う。
     """
-    path = (SRC_IN_WORKTREE / TODO_RUNNER_MODULE.split(".")[0]).as_posix()
+    path = (WORKFLOWS_SRC / TODO_RUNNER_MODULE.split(".")[0]).as_posix()
     if not git("ls-tree", "--name-only", base, "--", path, cwd=repo):
         raise DogfoodError(
-            f"base {base} に {path} がありません（ワークフローを分離する前のコミットです）。"
+            f"base {base} に {path} がありません（コアと別のパッケージに分ける前のコミットです）。"
             "新しい --base にするか --runner main を使ってください"
         )
 
@@ -330,9 +356,15 @@ def child_env(worktree: Path, runner: str) -> dict[str, str]:
     if runner == "worktree":
         # worktree のコードを import させる（アンブレラの venv の editable はメインのチェックアウトを指す）
         env["PYTHONPATH"] = os.pathsep.join(
-            p for p in (str(worktree / SRC_IN_WORKTREE), env.get("PYTHONPATH")) if p
+            p
+            for p in (
+                str(worktree / WORKFLOWS_SRC),
+                str(worktree / CORE_SRC),
+                env.get("PYTHONPATH"),
+            )
+            if p
         )
-    # worktree の agentflow は自分の agentflow/.env（gitignore されていて無い）しか探さないので、
+    # worktree のコードは自分の agentflow-workflows/.env（gitignore されていて無い）しか探さないので、
     # メインのチェックアウトの .env を渡す。設定済みの環境変数は上書きしない
     for key, value in read_env_file(ENV_FILE).items():
         env.setdefault(key, value)
@@ -381,7 +413,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     print(f"worktree: {worktree}（{args.repo} の {branch}、base {base}）", flush=True)
 
     # --package/--extra: アンブレラの venv にコアの SDK が無くても入れる（uv run は他のパッケージを消さない）
-    cmd = ["uv", "run", "--project", str(UMBRELLA), "--package", "agentflow"]
+    cmd = ["uv", "run", "--project", str(UMBRELLA), "--package", "agentflow-workflows"]
     if extra := model_extra(args.model):
         cmd += ["--extra", extra]
     cmd += [
@@ -404,7 +436,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     proc = subprocess.Popen(
         cmd,
         # python -m は cwd を sys.path の先頭に入れる。動かしたいコードの src を cwd にして、そのコードを確実に使う
-        cwd=worktree / SRC_IN_WORKTREE if args.runner == "worktree" else AGENTFLOW / "src",
+        cwd=(worktree if args.runner == "worktree" else WORKFLOW) / WORKFLOWS_SRC,
         env=child_env(worktree, args.runner),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -437,9 +469,9 @@ def cmd_start(args: argparse.Namespace) -> int:
 
 
 def runs_command(*args: str) -> str:
-    """実行記録を引くコマンド（メインのチェックアウトの agentflow で、dogfood のログディレクトリを見る）。"""
+    """実行記録を引くコマンド（メインのチェックアウトのコードで、dogfood のログディレクトリを見る）。"""
     return shlex.join(
-        ["uv", "run", "--project", str(UMBRELLA), "python", "-m", "agentflow.runs", *args,
+        ["uv", "run", "--project", str(UMBRELLA), "python", "-m", "agentflow_workflows.runs", *args,
          "--log-dir", str(LOG_DIR)]
     )  # fmt: skip
 

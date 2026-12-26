@@ -1,6 +1,6 @@
 # findings の書式
 
-`agentflow/dogfood/findings/<run_id>.md` に置く。値は `runs show <run_id>`（`python -m agentflow.runs show <run_id> --log-dir <W>/agentflow/logs`）から写す。
+`agentflow-workflows/dogfood/findings/<run_id>.md` に置く。値は `runs show <run_id>`（`python -m agentflow_workflows.runs show <run_id> --log-dir <W>/agentflow-workflows/logs`）から写す。
 
 ```markdown
 # <run_id>

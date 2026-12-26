@@ -6,7 +6,7 @@
 - ``baseline.json`` — 変更前の全テスト・全解析の結果
 - ``decisions.jsonl`` — 見送り・破棄の台帳
 - ``cycles/NN/``・``scouts/`` — 仕様・差分・ゲート・レビュー
-- ``agents/`` — agentflow の記録（``agentflow runs show --log-dir`` で読める）
+- ``agents/`` — agentflow の記録（``agentflow-workflows runs show --log-dir`` で読める）
 - ``report.md`` — まとめ
 """
 

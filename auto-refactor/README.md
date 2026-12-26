@@ -66,7 +66,7 @@ just auto-refactor run a3 --package tools/textgraph --problem temp/problem.md
 | `decisions.jsonl`             | 見送り・破棄の台帳。対象のコードが変わるまで選ばない                               |
 | `cycles/NN/`                  | 候補・仕様・差分・ゲートの全結果・レビュー・結果（費用、エージェントの記録の番号） |
 | `scouts/`                     | 設計の候補を探した結果。根拠が実在せず捨てたものも含む                             |
-| `agents/`                     | エージェントの記録。`agentflow runs show <run_id> --log-dir` で読める              |
+| `agents/`                     | エージェントの記録。`agentflow-workflows runs show <run_id> --log-dir` で読める    |
 
 ## クローンとゲートだけを使う
 

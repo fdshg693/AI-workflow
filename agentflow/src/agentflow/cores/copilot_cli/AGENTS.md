@@ -55,7 +55,7 @@
 ## 変更するとき
 
 - 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
-- 設定キー（`[cores.copilot_cli]` / `limits.copilot_cli`）を変えたら `agentflow/config.example.toml` のコメントも更新する
+- 設定キー（`[cores.copilot_cli]` / `limits.copilot_cli`）を変えたら `agentflow-workflows/config.example.toml` のコメントも更新する
 - テストで本物の `copilot` を起動しない（`command` を必ず偽の CLI か存在しない名前に向ける。起動すると API を呼んでクレジットを使う）
 
 ## テスト

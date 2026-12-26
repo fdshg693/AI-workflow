@@ -23,8 +23,8 @@ Codex SDK を包み、`CORE` を公開する。コア共通の約束・確認の
 ## 変更するとき
 
 - 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
-- 設定キー（`limits.codex` / `options.codex` など）を変えたら `agentflow/config.example.toml` のコメントも更新する
-- SDK は extra `codex` で入る（アンブレラのルートで `uv sync --package agentflow --extra codex`）
+- 設定キー（`limits.codex` / `options.codex` など）を変えたら `agentflow-workflows/config.example.toml` のコメントも更新する
+- SDK は extra `codex` で入る（アンブレラのルートで `uv sync --package <使う側のパッケージ> --extra codex`）
 
 ## テスト
 

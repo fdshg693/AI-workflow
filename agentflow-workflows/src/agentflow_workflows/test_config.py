@@ -1,16 +1,17 @@
-"""config.example.toml が、インストール済みのワークフローと本物のコアで読めることのテスト。"""
+"""config.example.toml が、全ワークフローと本物のコアで読めることのテスト。"""
 
 import pytest
 
 from agentflow.common.config import load_config
-from agentflow.common.paths import AGENTFLOW_ROOT
+from agentflow_workflows.command import PACKAGE_ROOT
+from agentflow_workflows.entries import workflow_specs
 
-EXAMPLE = AGENTFLOW_ROOT / "config.example.toml"
+EXAMPLE = PACKAGE_ROOT / "config.example.toml"
 
 
 def test_example_loads():
     # 見本は本物の登録表（cores.claude）で読む。SDK は run() まで import しないので extra は要らない
-    config = load_config(EXAMPLE)
+    config = load_config(EXAMPLE, workflows=workflow_specs())
     assert config.catalog.default_id == "sonnet"
     assert config.catalog.is_allowed("fable")
     assert config.catalog.get("haiku").core == "claude"
@@ -50,7 +51,7 @@ def test_additional_core_example_resolves_in_all_workflows(
 
     path = tmp_path / "config.toml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    config = load_config(path)
+    config = load_config(path, workflows=workflow_specs())
     for workflow, settings in config.workflows.items():
         for component in settings.components:
             resolved = config.resolve_component(workflow, component, cli_model=alias)

@@ -292,5 +292,5 @@ def test_missing_api_key(stub, request_data, monkeypatch):
 
 def test_missing_sdk_has_install_hint(request_data, monkeypatch):
     monkeypatch.setitem(sys.modules, "cursor_sdk", None)
-    with pytest.raises(RuntimeError, match=r"uv sync --package agentflow --extra cursor"):
+    with pytest.raises(RuntimeError, match="--extra cursor"):
         asyncio.run(CORE.run(request_data))

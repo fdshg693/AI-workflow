@@ -16,7 +16,7 @@ judge_paths = [
 # --- 対象外 ---
 
 [[exclude]]
-paths = ["maintenance/", "workflow/auto-refactor/", "workflow/agentflow/", "workflow/.claude/"]
+paths = ["maintenance/", "workflow/auto-refactor/", "workflow/agentflow/", "workflow/agentflow-workflows/", "workflow/.claude/"]
 reason = "判定する側のコード（自動リファクタ自身と、それが使うもの）。直させると基準が動く"
 
 [[exclude]]

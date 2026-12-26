@@ -27,8 +27,8 @@ from agentflow.common.interface import (
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
-    "claude-agent-sdk がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra claude` を実行してください"
+    "claude-agent-sdk がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra claude`。uv tool なら `[claude]`）"
 )
 
 # access ごとにモデルへ見せるツール。tools= で列挙し、シェル（Bash）などは見せない。

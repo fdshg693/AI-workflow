@@ -1,7 +1,7 @@
 """一回限りのクエリを送る最小動作確認（読み取り専用）。コンポーネントは `agent`。
 
 使い方:
-    agentflow minimal_agent ["プロンプト"] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
+    agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
     python -m agentflow_workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
 """
 
@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import anyio
-from agentflow.common.cli import (
+from agentflow_workflows.command import (
     add_model_arg,
     check_args,
     check_core_dependencies,

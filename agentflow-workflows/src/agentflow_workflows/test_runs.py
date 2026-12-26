@@ -1,65 +1,21 @@
 import json
 import shutil
-import subprocess
 
 import pytest
 
-from agentflow import core_views, runs
 from agentflow.common.interface import AgentResult
-from agentflow.common.registry import CORE_MODULES
 from agentflow.common.run_record import (
     COMMIT_FILE,
     VERIFY_FILE,
     RunNotFound,
     RunRecorder,
-    agent_records,
-    find_commits,
     list_run_dirs,
     read_iterations,
     resolve_run_dir,
 )
-
-
-def make_run(tmp_path, run_id, *, workflow="todo_runner", goal="goal", session_id="sess-1234-abcd"):
-    """RunRecorder で 1 反復分の実行ディレクトリと agent.jsonl の行を作る。"""
-    log_file = tmp_path / "logs" / "agent.jsonl"
-    workdir = tmp_path / f"work-{run_id}"
-    workdir.mkdir()
-    (workdir / "todo.json").write_text('{"tasks": [{"done": false}]}\n', encoding="utf-8")
-    recorder = RunRecorder(
-        workflow,
-        goal=goal,
-        workdir=workdir,
-        state_files=("todo.json", "NEXT.md"),
-        log_file=log_file,
-        run_id=run_id,
-    )
-    recorder.start(max_iterations=3)
-    recorder.begin_iteration(1)
-    recorder.save_call(
-        prompt="PROMPT", system_prompt="SYS", component="worker", alias="haiku", core="claude"
-    )
-    recorder.wrap_on_event(None)(type("E", (), {"kind": "text", "text": "hello"})())
-    (workdir / "todo.json").write_text('{"tasks": [{"done": true}]}\n', encoding="utf-8")
-    recorder.snapshot("agent")
-    (workdir / "NEXT.md").write_text("next\n", encoding="utf-8")
-    recorder.snapshot("after")
-    recorder.save_result(
-        AgentResult(
-            status="success",
-            terminal_reason="completed",
-            model="claude-haiku",
-            session_id=session_id,
-            num_turns=3,
-            usage={"total_tokens": 10},
-            cost_usd=0.01,
-        )
-    )
-    recorder.finish(0, "all_done")
-    log_file.parent.mkdir(parents=True, exist_ok=True)
-    with log_file.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"run_id": run_id, "iteration": 1, "session_id": session_id}) + "\n")
-    return recorder, log_file
+from agentflow.common.test_run_record import make_run
+from agentflow.test_core_views import AGY_USAGE, CLINE_USAGE
+from agentflow_workflows import runs
 
 
 def run_cli(capsys, *argv):
@@ -111,23 +67,6 @@ def test_resolve_prefix(tmp_path, capsys):
 
     code, _, err = run_cli(capsys, "show", "20261201", "--log-file", str(log_file))
     assert code == 1 and "aaaa" in err and "aabb" in err
-
-
-def test_resolve_not_found_lists_newest_five(tmp_path):
-    for day in range(1, 8):
-        _, log_file = make_run(tmp_path, f"202612{day:02d}T000000Z-todo_runner-{day:04x}")
-    with pytest.raises(RunNotFound) as exc_info:
-        resolve_run_dir("nope", log_file)
-    msg = str(exc_info.value)
-    assert "実行が見つかりません: nope" in msg
-    listed = [line.strip() for line in msg.splitlines()[2:]]
-    assert listed == [f"202612{day:02d}T000000Z-todo_runner-{day:04x}" for day in range(7, 2, -1)]
-
-
-def test_resolve_not_found_without_runs_has_no_candidates(tmp_path):
-    with pytest.raises(RunNotFound) as exc_info:
-        resolve_run_dir("nope", tmp_path / "logs" / "agent.jsonl")
-    assert "候補" not in str(exc_info.value)
 
 
 def test_show_table_and_transcript(tmp_path, capsys):
@@ -348,63 +287,6 @@ def test_events_requires_iteration(tmp_path, capsys):
         runs.main(["show", "x", "--events", "--log-file", str(tmp_path / "a.jsonl")])
 
 
-def test_agent_records_skips_old_and_broken_lines(tmp_path):
-    log_file = tmp_path / "agent.jsonl"
-    log_file.write_text(
-        '{"workflow": "todo_runner"}\n{broken\n{"run_id": "r1", "iteration": 1}\n{"run_id": "r2"}\n',
-        encoding="utf-8",
-    )
-    assert agent_records("r1", log_file) == [{"run_id": "r1", "iteration": 1}]
-
-
-def test_find_commits_by_trailer(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-
-    def git(*args):
-        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-
-    git("init", "-q")
-    git("config", "user.email", "t@example.com")
-    git("config", "user.name", "t")
-    git("commit", "-q", "--allow-empty", "-m", "dogfood: iter 1\n\nRun-Id: r1\nIteration: 1")
-    git("commit", "-q", "--allow-empty", "-m", "feat: 取り込み表示\n\nDogfood-Run: r1")
-    git("commit", "-q", "--allow-empty", "-m", "other\n\nRun-Id: r2")
-
-    found = find_commits("r1", repo / ".git")
-    assert sorted(c["kind"] for c in found) == ["iteration", "merged"]
-    # git の出力は UTF-8。ロケールの文字コード（Windows の cp932 など）で読まない
-    assert {c["subject"] for c in found} == {"dogfood: iter 1", "feat: 取り込み表示"}
-    assert find_commits("r1", tmp_path / "missing") == []
-    assert find_commits("r1", None) == []
-
-
-def test_copilot_cli_transcript_paths(tmp_path):
-    logs = tmp_path / "logs"
-
-    result = {
-        "core": "copilot_cli",
-        "session_id": "session-1",
-        "extra": {"copilot_home": str(tmp_path)},
-    }
-    transcript = core_views.transcript(result, logs)
-    assert transcript["path"] == str(tmp_path / "session-state/session-1/events.jsonl")
-    assert transcript["command"] is None
-    result.pop("extra")
-    assert core_views.transcript(result, logs)["path"] == str(
-        logs / "copilot_cli_home/session-state/session-1/events.jsonl"
-    )
-
-
-def test_cline_transcript_paths(tmp_path):
-    logs = tmp_path / "logs"
-
-    result = {"core": "cline", "session_id": "session-1", "extra": {"cline_home": str(tmp_path)}}
-    assert core_views.transcript(result, logs)["path"] == str(tmp_path / "session-1.jsonl")
-    result.pop("extra")
-    assert core_views.transcript(result, logs)["path"] == str(logs / "cline_home/session-1.jsonl")
-
-
 def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
     run_id = "20261201T000000Z-todo_runner-aaaa"
     recorder, log_file = make_run(tmp_path, run_id)
@@ -422,31 +304,6 @@ def test_copilot_cli_show_timeout_with_custom_home(tmp_path, capsys):
         data = json.loads(out)
         transcript = data["transcript"] if args else data["transcripts"][0]
         assert transcript["path"] == expected
-
-
-def test_codex_transcript_quotes_home_and_falls_back(tmp_path):
-    import shlex
-
-    logs = tmp_path / "logs"
-
-    home = tmp_path / "home with spaces"
-    result = {"core": "codex", "session_id": "thread-1", "extra": {"codex_home": str(home)}}
-    command = core_views.transcript(result, logs)["command"]
-    assert shlex.split(command) == [
-        f"AGENT_LOGS_CODEX_DIR={home}",
-        "uv",
-        "run",
-        "--project",
-        str(core_views.UMBRELLA_ROOT),
-        "agent-logs",
-        "show",
-        "codex:thread-1",
-    ]
-    result.pop("extra")
-    assert (
-        shlex.split(core_views.transcript(result, logs)["command"])[0]
-        == f"AGENT_LOGS_CODEX_DIR={logs / 'codex_home'}"
-    )
 
 
 def test_show_resumed_from(tmp_path, capsys):
@@ -547,10 +404,6 @@ def make_core_run(tmp_path, *iterations):
     return recorder.run_id, str(log_file)
 
 
-def test_core_views_cover_all_cores():
-    assert core_views.CORE_VIEWS.keys() == CORE_MODULES.keys()
-
-
 USED_CASES = [
     ("agy", {"num_turns": 1, "extra": {"steps": 24}}, {"max_steps": 80}, "24/80 steps"),
     ("codex", {"extra": {"items": 21}}, {"max_items": 120}, "21/120 items"),
@@ -582,60 +435,6 @@ def test_show_used_in_the_unit_of_the_limit(tmp_path, capsys, core, fields, limi
     line = next(line for line in out.splitlines() if line.startswith("使用量: "))
     assert line.startswith(f"使用量: {expected}")
     assert ("max_turns=15 とは数え方が違う" in line) is (core == "claude")
-
-
-AGY_USAGE = {
-    "input_tokens": 100,
-    "cache_read_tokens": 900,
-    "output_tokens": 10,
-    "total_tokens": 110,  # 0.2.30 以前の記録: キャッシュの読み取りを含まない
-}
-CLINE_USAGE = {
-    "input_tokens": 1000,
-    "cache_read_tokens": 900,
-    "output_tokens": 10,
-    "total_tokens": 1010,
-}
-
-
-@pytest.mark.parametrize(
-    ("core", "usage", "expected"),
-    [
-        (
-            "claude",
-            {
-                "input_tokens": 5,
-                "cache_creation_input_tokens": 95,
-                "cache_read_input_tokens": 900,
-                "output_tokens": 10,
-                "total_tokens": 1010,
-            },
-            core_views.Tokens(1010, (100, 900, 10)),
-        ),
-        (
-            "codex",
-            {
-                "input_tokens": 1000,
-                "cached_input_tokens": 900,
-                "output_tokens": 10,
-                "total_tokens": 1010,
-            },
-            core_views.Tokens(1010, (100, 900, 10)),
-        ),
-        ("cline", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
-        ("copilot_cli", CLINE_USAGE, core_views.Tokens(1010, (100, 900, 10))),
-        ("agy", AGY_USAGE, core_views.Tokens(1010, (100, 900, 10))),
-        # 入力にキャッシュを含むかが未確認のコア
-        ("cursor", CLINE_USAGE, core_views.Tokens(1010)),
-        ("copilot", CLINE_USAGE, core_views.Tokens(1010)),
-        # 引き算が負になる記録・キーの欠けた記録
-        ("cline", {**CLINE_USAGE, "cache_read_tokens": 2000}, core_views.Tokens(1010)),
-        ("copilot_cli", {"output_tokens": 10, "total_tokens": 10}, core_views.Tokens(10)),
-        ("agy", {}, core_views.Tokens(None)),
-    ],
-)
-def test_tokens_split_per_core(core, usage, expected):
-    assert core_views.tokens({"core": core, "usage": usage}) == expected
 
 
 def test_show_tokens_of_mixed_cores(tmp_path, capsys):

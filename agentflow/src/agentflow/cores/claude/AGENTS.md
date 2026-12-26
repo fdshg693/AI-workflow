@@ -18,13 +18,13 @@ Claude Agent SDK を包み、`CORE` を公開する。コア共通の約束・�
 - `failed` のうちサービス側の理由は `AgentResult.error_kind` に入る（`agent.jsonl` と `result.json` にも残る）。HTTP 429 か `RateLimitEvent` の `rejected` は `usage_limit`（解ける時刻が分かれば `retry_at`）、5xx は `overloaded`、401 は `auth`。待つ・やり直す判断は呼び出し側がする（今の 3 ワークフローは `failed` として止まる）。ローカルの模擬 API で見た値（2026-12-23）で、本物の利用上限では未確認
 - ログの `extra` に旧版の `init_model` / `canonicalModel` / `subtype` / `is_error` と、`stop_reason` / `sdk_duration_ms` / `permission_denials` を残す。`usage` はトークン数と `total_tokens`
 - モデル: SDK は同梱の Claude Code（`claude_agent_sdk/_bundled/claude --version`）を使い、PATH の `claude` は使わない。エイリアス（`sonnet` など）の解決先はその版で決まり、古い版では退役した ID になるので、設定には完全な ID を書く。0.2.201 同梱の 2.1.354 で `claude-sonnet-5-6`・`claude-opus-5-6` を確認（2026-12-22）
-- 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は `common/cli.py` が読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
+- 認証: `provider` を付けないエイリアスは環境変数の `ANTHROPIC_API_KEY`（`.env` は 使う側が起動時に読み込む。既存の環境変数を優先）を使い、無ければ SDK が claude CLI のログインに頼る。`[providers.<p>]` を付けると `api_key_env` の環境変数が必須になる
 
 ## 変更するとき
 
 - 挙動を変えたら「挙動」の節と[コア一覧](../AGENTS.md)の状態を更新する
-- 設定キー（`limits.claude` / `options.claude` など）を変えたら `agentflow/config.example.toml` のコメントも更新する
-- SDK は extra `claude` で入る（アンブレラのルートで `uv sync --package agentflow --extra claude`）
+- 設定キー（`limits.claude` / `options.claude` など）を変えたら `agentflow-workflows/config.example.toml` のコメントも更新する
+- SDK は extra `claude` で入る（アンブレラのルートで `uv sync --package <使う側のパッケージ> --extra claude`）
 
 ## テスト
 

@@ -24,6 +24,7 @@ def test_shipped_settings_load():
     for path in (
         "workflow/auto-refactor/auto_refactor/gate.py",
         "workflow/agentflow/src/agentflow/common/run.py",
+        "workflow/agentflow-workflows/src/agentflow_workflows/runs.py",
         "agent-compat/hooks/agent-tooling/agent_tooling/hooks/generated/claude/notify.py",
         "skills/plugins/cc-knowledge/skills/x/SKILL.md",
         "workflow/automation/automation/runner/process_windows.py",

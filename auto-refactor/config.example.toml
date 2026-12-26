@@ -1,5 +1,5 @@
 # cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
-# 形式は agentflow の config.toml と同じ（workflow/agentflow/config.example.toml）。秘密情報は書かない。
+# 形式は agentflow の config.toml と同じ（workflow/agentflow-workflows/config.example.toml）。秘密情報は書かない。
 # 認証は ANTHROPIC_API_KEY か、無ければ claude CLI のログイン。
 # モデルは registry/models.yaml（SSOT）に従う。
 

@@ -25,8 +25,8 @@ from agentflow.common.paths import core_home
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
-    "openai-codex がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra codex` を実行してください"
+    "openai-codex がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra codex`。uv tool なら `[codex]`）"
 )
 
 # thread.turn(effort=) に渡せる値（openai_codex.generated.v2_all.ReasoningEffort）。

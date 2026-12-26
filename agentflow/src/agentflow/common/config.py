@@ -1,9 +1,10 @@
-"""agentflow/config.toml の読み込みと検証。
+"""config.toml の読み込みと検証。
 
 共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]）はここで検証する。
 コア固有の部分（`[cores.<name>]`・`[providers.<p>]`・`limits.<core>`・`options.<core>`）は、
 登録表から引いたコアの parse_* に渡して検証させる。秘密キーの検出はそれより先に設定全体へかける。
-設定キーの意味は agentflow/config.example.toml のコメントが正。
+`[workflows.<name>]` の形は、呼び出し側が WorkflowSpec で渡す（コアは個々のワークフローを知らない）。
+設定キーの意味は agentflow-workflows/config.example.toml のコメントが正。
 """
 
 from __future__ import annotations
@@ -19,8 +20,14 @@ from agentflow.common.interface import Core
 from agentflow.common.paths import resolve_config_path
 from agentflow.common.registry import Registry, default_registry
 from agentflow.common.validate import Checker
-from agentflow.common.workflow_registry import WorkflowSpec as WorkflowSpec
-from agentflow.common.workflow_registry import discover, load_entry
+
+
+@dataclass(frozen=True)
+class WorkflowSpec:
+    """ワークフローごとの設定の形。settings は `[workflows.<name>]` 直下の正の整数キー。"""
+
+    components: frozenset[str]
+    settings: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -131,7 +138,7 @@ class Config:
     commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
 
     def workflow(self, name: str) -> WorkflowConfig:
-        """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時は load_config_or_exit が先に検査する。"""
+        """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時に先に呼んで検査する。"""
         try:
             return self.workflows[name]
         except KeyError:
@@ -188,12 +195,12 @@ class Config:
 def load_config(
     path: Path | None = None,
     *,
+    workflows: dict[str, WorkflowSpec],
     registry: Registry | None = None,
-    workflows: dict[str, WorkflowSpec] | None = None,
 ) -> Config:
     """path を省くと common/paths.py の resolve_config_path() で探す。
 
-    workflows を省くと、インストール済みのワークフローのうち設定に書かれたものの宣言から spec を引く。
+    workflows は、この設定に書いてよいワークフローの名前と形。ここに無い [workflows.<name>] はエラーにする。
     """
     path = Path(path).resolve() if path is not None else resolve_config_path()
     if not path.is_file():
@@ -282,10 +289,12 @@ def load_config(
     # --- [workflows.<name>] ---
     # 書かれたテーブルだけ検証する。無いワークフローは起動時（Config.workflow）にエラーになる
     raw_workflows = c.table(data.get("workflows", {}), "workflows")
-    specs = _installed_specs(c, raw_workflows) if workflows is None else workflows
-    c.table(raw_workflows, "workflows", set(specs))
+    for wname in raw_workflows:
+        if wname not in workflows:
+            known = ", ".join(sorted(workflows)) or "なし"
+            c.fail(f"workflows.{wname}", f"未知のワークフローです（書けるもの: {known}）")
     result: dict[str, WorkflowConfig] = {}
-    for wname, spec in specs.items():
+    for wname, spec in workflows.items():
         if wname not in raw_workflows:
             continue
         wkey = f"workflows.{wname}"
@@ -324,18 +333,6 @@ def load_config(
         prefixes = c.string_list(raw_git["commit_branch_prefixes"], "git.commit_branch_prefixes")
 
     return Config(path, catalog, result, core_configs, providers, cores, prefixes)
-
-
-def _installed_specs(c: Checker, raw_workflows: dict[str, Any]) -> dict[str, WorkflowSpec]:
-    """設定に書かれたワークフローの spec。書かれていないものは、宣言が壊れていても起動を止めない。"""
-    points = discover()
-    specs: dict[str, WorkflowSpec] = {}
-    for name in raw_workflows:
-        if name not in points:
-            known = ", ".join(points) or "なし"
-            c.fail(f"workflows.{name}", f"未登録のワークフローです（登録済み: {known}）")
-        specs[name] = load_entry(points[name]).spec
-    return specs
 
 
 def _component(

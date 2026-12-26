@@ -1,4 +1,4 @@
-"""3 ワークフローの登録と、`agentflow` コマンドから通したときの動きのテスト。"""
+"""`agentflow-workflows` コマンドと、そこから通した 3 ワークフローの動きのテスト。"""
 
 import inspect
 import tomllib
@@ -6,48 +6,106 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import cli
 from agentflow.common.interface import Core
-from agentflow.common.paths import AGENTFLOW_ROOT
-from agentflow.common.workflow_registry import GROUP, discover, load_entry, load_main
+from agentflow_workflows import cli
+from agentflow_workflows.command import PACKAGE_ROOT
+from agentflow_workflows.entries import WORKFLOWS, WorkflowEntry, WorkflowSpec
 
-EXAMPLE_CONFIG = AGENTFLOW_ROOT / "config.example.toml"
-PYPROJECT = tomllib.loads((AGENTFLOW_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-DECLARED = PYPROJECT["project"]["entry-points"][GROUP]
+EXAMPLE_CONFIG = PACKAGE_ROOT / "config.example.toml"
 WORKFLOWS_DIR = Path(__file__).parent
 
 
-# --- 登録 ---
-def test_every_workflow_folder_is_registered():
-    folders = {p.name for p in WORKFLOWS_DIR.iterdir() if (p / "__init__.py").is_file()}
-    assert folders == set(DECLARED)
+def flow_main(argv=None):
+    print("flow", argv)
+    return 7
 
 
-def test_installed_metadata_matches_pyproject():
-    """落ちたら入れ直す（`uv sync --package agentflow --reinstall-package agentflow`）。"""
-    installed = {name: point.value for name, point in discover().items()}
-    assert DECLARED.items() <= installed.items()
+def run_cli(capsys, *argv):
+    code = cli.main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
 
 
-@pytest.mark.parametrize("name", sorted(DECLARED))
-def test_registered_workflows_import_and_take_argv(name):
-    entry = load_entry(discover()[name])
-    assert entry.description
-    assert "argv" in inspect.signature(load_main(entry)).parameters
+# --- コマンド ---
+def test_no_arguments_prints_usage_and_fails(capsys):
+    code, _, err = run_cli(capsys)
+    assert code == 2
+    assert "usage: agentflow-workflows" in err
+
+
+def test_help_prints_usage(capsys):
+    code, out, _ = run_cli(capsys, "help")
+    assert code == 0
+    assert "usage: agentflow-workflows" in out
+
+
+def test_version_prints_one_line_without_config(tmp_path, monkeypatch, capsys):
+    """設定がどこにも無くても、このパッケージの版数だけを出し、何も作らない。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENTFLOW_CONFIG", str(tmp_path / "none.toml"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    pyproject = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["name"] == "agentflow-workflows"
+    assert run_cli(capsys, "--version") == (
+        0,
+        f"agentflow-workflows {pyproject['project']['version']}\n",
+        "",
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_runs_subcommand_is_forwarded(tmp_path, capsys):
+    code, out, _ = run_cli(capsys, "runs", "list", "--log-file", str(tmp_path / "agent.jsonl"))
+    assert code == 0
+    assert "実行記録がありません" in out
+
+
+def test_workflow_receives_remaining_arguments(monkeypatch, capsys):
+    entry = WorkflowEntry(f"{__name__}:flow_main", "説明", spec=WorkflowSpec(frozenset({"a"})))
+    monkeypatch.setitem(WORKFLOWS, "flow", entry)
+    assert run_cli(capsys, "flow", "goal", "--x") == (7, "flow ['goal', '--x']\n", "")
+    assert run_cli(capsys, "help", "flow") == (7, "flow ['--help']\n", "")
+
+
+@pytest.mark.parametrize("argv", [["nope"], ["help", "nope"]])
+def test_unknown_workflow_shows_known_names(capsys, argv):
+    code, _, err = run_cli(capsys, *argv)
+    assert code == 2
+    assert "'nope'（使えるもの: minimal_agent, todo_detail_runner, todo_runner）" in err
 
 
 def test_list_shows_every_workflow(capsys):
-    assert cli.main(["list"]) == 0
-    out = capsys.readouterr().out
-    assert all(name in out for name in DECLARED)
+    code, out, _ = run_cli(capsys, "list")
+    assert code == 0
+    assert [line.split()[0] for line in out.splitlines()] == list(WORKFLOWS)
 
 
-def test_workflow_help_uses_agentflow_prog(capsys):
+def test_list_rejects_arguments(capsys):
+    code, _, err = run_cli(capsys, "list", "extra")
+    assert code == 2
+    assert "引数は取りません" in err
+
+
+# --- 一覧 ---
+def test_every_workflow_folder_is_listed():
+    folders = {p.name for p in WORKFLOWS_DIR.iterdir() if (p / "__init__.py").is_file()}
+    assert folders == set(WORKFLOWS)
+    assert not cli.RESERVED_NAMES & set(WORKFLOWS)
+
+
+@pytest.mark.parametrize("name", sorted(WORKFLOWS))
+def test_workflows_import_and_take_argv(name):
+    entry = WORKFLOWS[name]
+    assert entry.description
+    assert "argv" in inspect.signature(entry.load_main()).parameters
+
+
+def test_workflow_help_uses_the_command_name(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["minimal_agent", "--config", str(EXAMPLE_CONFIG), "--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert out.startswith("usage: agentflow minimal_agent")
+    assert out.startswith("usage: agentflow-workflows minimal_agent")
     assert "--config" in out and "--log-dir" in out
 
 
@@ -71,7 +129,7 @@ def test_config_without_other_workflow_tables(tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["todo_runner", "--config", str(config), "--help"])
     assert exc.value.code == 0
-    assert "agentflow todo_runner" in capsys.readouterr().out
+    assert "agentflow-workflows todo_runner" in capsys.readouterr().out
     with pytest.raises(SystemExit) as exc:
         cli.main(["todo_detail_runner", "--config", str(config), "--help"])
     assert "[workflows.todo_detail_runner] がありません" in str(exc.value.code)
@@ -102,10 +160,10 @@ def test_workflow_main_passes_log_dir_and_recorded_argv(tmp_path, monkeypatch):
     assert seen["goal"] == "g"
     assert seen["config_path"] == EXAMPLE_CONFIG.resolve()
     assert seen["log_file"] == tmp_path / "agent.jsonl"
-    assert seen["argv"] == ["agentflow", *argv]
+    assert seen["argv"] == ["agentflow-workflows", *argv]
 
 
-# --- 受け入れ: 別のリポジトリで `agentflow todo_runner --commit` ---
+# --- 受け入れ: 別のリポジトリで `agentflow-workflows todo_runner --commit` ---
 def _accept_config() -> str:
     """FakeCore（claude の名前）だけで全ワークフローを読める config.toml。"""
     lines = [
@@ -117,8 +175,8 @@ def _accept_config() -> str:
         'note = "受け入れテスト"',
     ]
     settings = {"max_iterations": 3, "max_stagnant": 2}
-    for name in sorted(DECLARED):
-        spec = load_entry(discover()[name]).spec
+    for name in sorted(WORKFLOWS):
+        spec = WORKFLOWS[name].spec
         lines.append(f"[workflows.{name}]")
         lines += [f"{key} = {settings[key]}" for key in sorted(spec.settings)]
         for component in sorted(spec.components):
@@ -142,7 +200,7 @@ def test_accept_commit_run_in_another_repository(tmp_path, monkeypatch, capsys):
     """作業先の .agentflow/config.toml だけを置いたリポジトリで、--commit 付きの todo_runner を回す。
 
     (1) 記録が <repo>/.agentflow/logs/runs/ に残る (2) .agentflow/ はコミットされず、state ファイル以外の
-    差分も残らない (3) `agentflow runs list` にその実行が出る。
+    差分も残らない (3) `agentflow-workflows runs list` にその実行が出る。
     """
     import json
 
@@ -193,7 +251,7 @@ def test_accept_commit_run_in_another_repository(tmp_path, monkeypatch, capsys):
     assert leftovers <= {"todo.json", "NEXT.md"}
     assert f"Run-Id: {run_id}" in _git(repo, "log", "-1", "--format=%B")
 
-    # (3) `agentflow runs list` が既定（作業先の .agentflow/logs/）でその実行を出す
+    # (3) `agentflow-workflows runs list` が既定（作業先の .agentflow/logs/）でその実行を出す
     assert cli.main(["runs", "list"]) == 0
     assert run_id in capsys.readouterr().out
 
@@ -264,9 +322,9 @@ def test_missing_extra_stops_before_running_with_reinstall_command(tmp_path, mon
         cli.main(["minimal_agent", "--config", str(_deps_config(tmp_path))])
     message = str(exc_info.value.code)
     assert "足りない extra: codex）" in message
-    assert f'"{AGENTFLOW_ROOT}[claude,codex,copilot]"' in message  # 入っている extra を落とさない
+    assert f'"{PACKAGE_ROOT}[claude,codex,copilot]"' in message  # 入っている extra を落とさない
     assert "--extra claude --extra codex --extra copilot" in message
-    assert "skill-tools tools install agentflow" in message
+    assert "skill-tools tools install agentflow-workflows" in message
 
 
 def test_cli_model_outside_allowed_models_is_checked(tmp_path, monkeypatch):

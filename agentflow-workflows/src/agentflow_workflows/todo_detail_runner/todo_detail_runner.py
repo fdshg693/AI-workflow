@@ -30,19 +30,22 @@ from pathlib import Path
 from typing import Literal
 
 from agentflow_workflows.command import apply_max_turns, run_todo_loop
-from agentflow.common.config import (
-    Config,
-    invalid_tasks_model_error,
-    normalize_model,
-    resolve_task_model,
+from agentflow_workflows.todo.handoff import read_and_clear_handoff
+from agentflow_workflows.todo.todo_file import (
+    TODO_FILE,
+    count_done,
+    is_all_done,
+    load_todo_state,
+    newly_done_titles_between,
+    remaining_message,
+    resume_note,
 )
-from agentflow.common.handoff import read_and_clear_handoff
+from agentflow.common.config import Config
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.loop import IterationCall, resolve_loop_limits, run_loop
 from agentflow.common.run import print_event
 from agentflow.common.run_record import RunRecorder
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS
-from agentflow.common.todo import TODO_FILE, count_done, is_all_done, load_todo_state
 from .constants import NEXT_FILE, RESULT_FILE
 from .prompts import build_fix_prompt, build_prompt, build_system_prompt
 from .result import (
@@ -51,6 +54,7 @@ from .result import (
     load_result_file,
     parse_result,
 )
+from .task_model import invalid_tasks_model_error, normalize_model, resolve_task_model
 from .todo_state import (
     apply_complete,
     apply_plan,
@@ -283,6 +287,7 @@ async def run(
         argv=argv,
         log_file=log_file,
         configured_models=None if cli_model else configured_models(config),
+        resume_note=resume_note(workdir),
     )
     return await run_loop(
         workdir,
@@ -301,6 +306,8 @@ async def run(
         verify_timeout=verify_timeout,
         require_verify=require_verify,
         fix_final_verify=fix_call if fix_final_verify else None,
+        commit_titles=newly_done_titles_between,
+        remaining_message=lambda: remaining_message(workdir),
         commit_branch_prefixes=config.commit_branch_prefixes,
     )
 

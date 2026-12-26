@@ -5,12 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from agentflow.common.todo import (
+from agentflow_workflows.todo.todo_file import (
     TODO_FILE,
     count_done,
     is_all_done,
     load_todo_state,
     newly_done_titles,
+    newly_done_titles_between,
+    remaining_message,
+    resume_note,
 )
 
 
@@ -81,3 +84,38 @@ def _state(*tasks):
 )
 def test_newly_done_titles(before, after, expected) -> None:
     assert newly_done_titles(before, after) == expected
+
+
+def _write(directory: Path, *statuses: str) -> None:
+    directory.mkdir(exist_ok=True)
+    tasks = [{"id": i, "title": f"t{i}", "status": s} for i, s in enumerate(statuses, 1)]
+    (directory / TODO_FILE).write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+
+
+def test_newly_done_titles_between_snapshots(tmp_path: Path) -> None:
+    before, after = tmp_path / "before", tmp_path / "after"
+    _write(before, "done", "pending", "pending")
+    _write(after, "done", "done", "done")
+
+    assert newly_done_titles_between(before, after) == ["t2", "t3"]
+    assert newly_done_titles_between(tmp_path / "none", after) == ["t1", "t2", "t3"]
+
+
+def test_open_tasks_give_resume_note_and_remaining_message(tmp_path: Path) -> None:
+    _write(tmp_path, "done", "pending", "in_progress")
+
+    assert resume_note(tmp_path) == "未完了の todo.json から再開"
+    message = remaining_message(tmp_path)
+    assert message is not None
+    assert message.startswith(f"残り 2 / 3 タスク（{tmp_path / TODO_FILE}）。")
+    assert "同じ目標・同じ --workdir で起動し直すと続きから始まります" in message
+
+
+@pytest.mark.parametrize("content", [None, "{", '{"tasks": [{"id": 1, "status": "done"}]}'])
+def test_no_open_tasks_give_neither(tmp_path: Path, content: str | None) -> None:
+    """todo.json が無い・壊れている・全完了のときは、続きでも残りありでもない。"""
+    if content is not None:
+        (tmp_path / TODO_FILE).write_text(content, encoding="utf-8")
+
+    assert resume_note(tmp_path) is None
+    assert remaining_message(tmp_path) is None

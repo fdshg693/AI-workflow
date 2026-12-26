@@ -408,7 +408,7 @@ def make_commit_setup(tmp_path):
         "test_loop",
         goal="goal",
         workdir=workdir,
-        state_files=("todo.json",),
+        state_files=("state.json",),
         log_file=tmp_path / "logs" / "agent.jsonl",
     )
     return workdir, recorder
@@ -428,15 +428,16 @@ def run_commit_loop(workdir, recorder, prepare, **overrides):
 def test_commit_each_iteration_with_trailers(tmp_path, loop_setup, capsys):
     core, _, call = loop_setup
     workdir, recorder = make_commit_setup(tmp_path)
-    todo = '{"tasks": [{"id": 1, "title": "%s", "status": "%s"}]}'
     core.steps.extend(
         [
-            FakeStep(writes={"a.txt": "a\n", "todo.json": todo % ("write a", "done")}),
-            FakeStep(writes={"todo.json": todo % ("write a", "done")}),  # state だけ = 差分なし
+            FakeStep(writes={"a.txt": "a\n", "state.json": "1"}),
+            FakeStep(writes={"state.json": "2"}),  # state だけ = 差分なし
         ]
     )
 
-    code = run_commit_loop(workdir, recorder, lambda i: call if i <= 2 else 0)
+    code = run_commit_loop(
+        workdir, recorder, lambda i: call if i <= 2 else 0, commit_titles=lambda *_: ["write a"]
+    )
 
     assert code == 0
     log = git(workdir, "log", "--format=%s%n%b%x00", f"--grep=Run-Id: {recorder.run_id}")
@@ -449,64 +450,35 @@ def test_commit_each_iteration_with_trailers(tmp_path, loop_setup, capsys):
     assert first["hash"] == git(workdir, "rev-parse", "HEAD")
     assert first["insertions"] == 1
     assert json.loads((recorder.iteration_dir(2) / "commit.json").read_text("utf-8")) is None
-    assert git(workdir, "status", "--porcelain") == "?? todo.json"
+    assert git(workdir, "status", "--porcelain") == "?? state.json"
     out = capsys.readouterr().out
     assert "コミット: 差分なし" in out
 
 
-def test_commit_subject_and_body_name_all_tasks_finished_in_one_iteration(tmp_path, loop_setup):
+def test_commit_titles_get_snapshots_and_go_into_subject_and_body(tmp_path, loop_setup):
+    """コアは state の中身を読まず、写しの before/ と after/ を渡して返った名前を載せる。"""
     core, _, call = loop_setup
     workdir, recorder = make_commit_setup(tmp_path)
-    tasks = [
-        {"id": 1, "title": "設計する", "status": "done"},
-        {"id": 2, "title": "実装する", "status": "done"},
-        {"id": 3, "title": "テストを書く", "status": "done"},
-    ]
-    core.steps.append(
-        FakeStep(
-            writes={"a.txt": "a\n", "todo.json": json.dumps({"tasks": tasks}, ensure_ascii=False)}
-        )
+    (workdir / "state.json").write_text("old", encoding="utf-8")
+    core.steps.append(FakeStep(writes={"a.txt": "a\n", "state.json": "new"}))
+    seen = []
+
+    def commit_titles(before, after):
+        seen.append([(d / "state.json").read_text(encoding="utf-8") for d in (before, after)])
+        return ["設計する", "実装する", "テストを書く"]
+
+    code = run_commit_loop(
+        workdir, recorder, lambda i: call if i == 1 else 0, commit_titles=commit_titles
     )
 
-    assert run_commit_loop(workdir, recorder, lambda i: call if i == 1 else 0) == 0
-
+    assert code == 0
+    assert seen == [["old", "new"]]
     assert (
         git(workdir, "log", "-1", "--format=%s") == "dogfood(test_loop): iter 1 設計する ほか 2 件"
     )
     body = git(workdir, "log", "-1", "--format=%b")
     assert body.startswith("完了タスク:\n- 設計する\n- 実装する\n- テストを書く")
     assert f"Run-Id: {recorder.run_id}" in body
-
-
-def test_commit_names_only_tasks_newly_done_in_this_iteration(tmp_path, loop_setup):
-    core, _, call = loop_setup
-    workdir, recorder = make_commit_setup(tmp_path)
-
-    def todo(*statuses):
-        tasks = [
-            {"id": i, "title": title, "status": status}
-            for i, (title, status) in enumerate(
-                zip(("設計する", "実装する", "テストを書く"), statuses, strict=False),
-                start=1,
-            )
-        ]
-        return json.dumps({"tasks": tasks}, ensure_ascii=False)
-
-    core.steps.extend(
-        [
-            FakeStep(writes={"a.txt": "a\n", "todo.json": todo("done", "pending", "pending")}),
-            FakeStep(writes={"b.txt": "b\n", "todo.json": todo("done", "done", "done")}),
-        ]
-    )
-
-    assert run_commit_loop(workdir, recorder, lambda i: call if i <= 2 else 0) == 0
-
-    assert (
-        git(workdir, "log", "-1", "--format=%s") == "dogfood(test_loop): iter 2 実装する ほか 1 件"
-    )
-    body = git(workdir, "log", "-1", "--format=%b")
-    assert body.startswith("完了タスク:\n- 実装する\n- テストを書く")
-    assert "設計する" not in body
 
 
 def test_finished_runs_after_commit(tmp_path, loop_setup):
@@ -655,29 +627,18 @@ def test_verify_output_formatter_change_is_committed(tmp_path, loop_setup):
     assert "Verify: pass (1)" in git(workdir, "log", "-1", "--format=%b")
 
 
-def test_max_iterations_message_names_remaining_tasks_and_how_to_resume(
-    tmp_path, loop_setup, capsys
-):
+@pytest.mark.parametrize("remaining", ["残り 2 件", None])
+def test_max_iterations_shows_remaining_message(tmp_path, loop_setup, capsys, remaining):
     core, _, call = loop_setup
     core.steps.append(FakeStep())
-    (tmp_path / "todo.json").write_text(
-        json.dumps(
-            {
-                "tasks": [
-                    {"id": 1, "status": "done"},
-                    {"id": 2, "status": "pending"},
-                    {"id": 3, "status": "in_progress"},
-                ]
-            }
-        ),
-        encoding="utf-8",
+
+    code = run_test_loop(
+        tmp_path, lambda _: call, max_iterations=1, remaining_message=lambda: remaining
     )
 
-    assert run_test_loop(tmp_path, lambda _: call, max_iterations=1) == 1
-    out = capsys.readouterr().out
-    assert "イテレーション上限（1 回）に達しました。中断します。" in out
-    assert "残り 2 / 3 タスク" in out
-    assert "同じ目標・同じ --workdir で起動し直すと続きから始まります" in out
+    assert code == 1
+    limit = "\nイテレーション上限（1 回）に達しました。中断します。\n"
+    assert capsys.readouterr().out == limit + (f"{remaining}\n" if remaining else "")
 
 
 # --- 最後の検証が失敗したままの全完了（--require-verify） ---
@@ -771,7 +732,7 @@ def fix_setup(tmp_path, loop_setup):
 
     def fix_call(number):
         fix_numbers.append(number)
-        return replace(call, prompt="fix")
+        return replace(call, prompt="fix", protected_paths=(tmp_path / "state.json",))
 
     return core, call, fix_call, fix_numbers
 
@@ -801,7 +762,7 @@ def test_fix_final_verify_runs_one_fix_iteration_and_passes(tmp_path, loop_setup
         fix_request.prompt.startswith("fix\n\n前回の検証結果（失敗）")
         and "boom" in fix_request.prompt
     )
-    assert (tmp_path / "todo.json").resolve() in fix_request.protected_paths
+    assert (tmp_path / "state.json").resolve() in fix_request.protected_paths
     result = json.loads((recorder.iteration_dir(2) / "result.json").read_text(encoding="utf-8"))
     assert result["fix_final_verify"] is True
     assert "fix_final_verify" not in json.loads(

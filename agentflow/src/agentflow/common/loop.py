@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -21,13 +21,6 @@ from agentflow.common.git_step import (
 from agentflow.common.interface import Access, AgentEvent, AgentResult
 from agentflow.common.run import print_event, run_agent
 from agentflow.common.run_record import RunRecorder, StopReason
-from agentflow.common.todo import (
-    TODO_FILE,
-    count_open,
-    is_all_done,
-    load_todo_state,
-    newly_done_titles,
-)
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, VerifyResult, failure_prompt, run_verify
 
 PostRun = TypeVar("PostRun")
@@ -74,6 +67,8 @@ async def run_loop(
     verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
     require_verify: bool = False,
     fix_final_verify: Callable[[int], IterationCall] | None = None,
+    commit_titles: Callable[[Path, Path], Sequence[str]] | None = None,
+    remaining_message: Callable[[], str | None] | None = None,
     commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す。
@@ -93,6 +88,11 @@ async def run_loop(
     commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（commit_branch_prefixes で始まるブランチ・
     state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
     common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
+    commit_titles（省略可）には、その回の state の写し before/ と after/ のディレクトリを渡す。返した名前
+    （その回に終わったもの）を件名と本文に載せ、空か省略なら outcome を件名にする。
+
+    remaining_message（省略可）は max_iterations で止まるときに呼び、返した文（残りの量や再開の方法）を
+    上限の表示の次の行に出す。None なら上限の表示だけにする。
 
     verify（`--verify`）を渡すと、各反復でコマンドを workdir で順に実行する（common/verify.py。
     コマンドごとに verify_timeout 秒）。結果は verify.json / verify.log とトレーラ `Verify:` に残し、
@@ -104,8 +104,8 @@ async def run_loop(
     fix_final_verify（`--fix-final-verify`。verify が要る）を渡すと、反復の中で全完了（finished）になった時点で
     その回の検証が失敗していて、まだ max_iterations に余りがあれば、次の番号で「検証を通すことだけをする」
     修正反復を 1 回だけ回す。fix_final_verify(番号) が返す IterationCall のプロンプトの末尾に、通常の反復と同じく
-    失敗の出力を足し、todo.json を protected_paths に足す。after_run・完了判定・前進判定はせず、その後の検証の
-    結果だけで終了コードを決める（通れば 0、失敗なら上と同じ警告 / require_verify なら 1）。修正反復の記録には
+    失敗の出力を足す。この反復で書き換えさせないファイルは、返す IterationCall の protected_paths に入れておく。
+    after_run・完了判定・前進判定はせず、その後の検証の結果だけで終了コードを決める（通れば 0、失敗なら上と同じ警告 / require_verify なら 1）。修正反復の記録には
     result.json の `fix_final_verify: true` と、`--commit` ならトレーラ `Fix-Final-Verify: yes` が付く。
     起動時点で全完了（prepare が 0）の場合と、上限の回に全完了した場合は修正しない。
     """
@@ -129,6 +129,8 @@ async def run_loop(
         verify_timeout=verify_timeout,
         require_verify=require_verify,
         fix_final_verify=fix_final_verify,
+        commit_titles=commit_titles,
+        remaining_message=remaining_message,
     )
     if commit:
         if recorder is None:
@@ -175,6 +177,8 @@ async def _iterate(
     verify_timeout: int,
     require_verify: bool,
     fix_final_verify: Callable[[int], IterationCall] | None,
+    commit_titles: Callable[[Path, Path], Sequence[str]] | None,
+    remaining_message: Callable[[], str | None] | None,
 ) -> tuple[int, StopReason]:
     """run_loop の本体。(終了コード, stop_reason) を返す。"""
     stagnant = 0
@@ -239,7 +243,11 @@ async def _iterate(
             last_failure = failure_prompt(checked)
             last_checked = checked
         if commit and recorder is not None:
-            _commit(workdir, recorder, iteration, call, result, checked, fix=fix)
+            directory = recorder.iteration_dir(iteration)
+            titles = (
+                commit_titles(directory / "before", directory / "after") if commit_titles else ()
+            )
+            _commit(workdir, recorder, iteration, call, result, checked, titles=titles, fix=fix)
         return result, post
 
     def agent_failed(result: AgentResult) -> tuple[int, StopReason]:
@@ -266,9 +274,6 @@ async def _iterate(
             recorder.begin_iteration(number)
         print(f"\n=== イテレーション {number}（最後の検証の修正） ===", flush=True)
         call = fix_final_verify(number)
-        todo = workdir / TODO_FILE
-        if todo not in call.protected_paths:
-            call = replace(call, protected_paths=(*call.protected_paths, todo))
         try:
             result, _ = await execute(number, call, fix=True)
         except GitStepError as exc:
@@ -308,7 +313,10 @@ async def _iterate(
                 print(stagnant_message(stagnant), flush=True)
                 return 1, "stagnant"
 
-    print(max_iterations_message(workdir, max_iterations), flush=True)
+    print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
+    remaining = remaining_message() if remaining_message is not None else None
+    if remaining:
+        print(remaining, flush=True)
     return 1, "max_iterations"
 
 
@@ -325,19 +333,6 @@ def all_done_exit_code(checked: VerifyResult | None, require_verify: bool) -> in
     return 1 if require_verify else 0
 
 
-def max_iterations_message(workdir: Path, max_iterations: int) -> str:
-    """上限で止まったときの表示。todo.json が読めれば残りのタスク数と、続きから再開する方法を添える。"""
-    lines = [f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。"]
-    state = load_todo_state(workdir)
-    if state is not None and not state["parse_error"] and not is_all_done(state):
-        lines.append(
-            f"残り {count_open(state)} / {len(state['tasks'])} タスク（{workdir / TODO_FILE}）。"
-            f"{TODO_FILE} を残したまま同じ目標・同じ --workdir で起動し直すと続きから始まります"
-            "（--max-iterations は残りの分でよい）。"
-        )
-    return "\n".join(lines)
-
-
 def _commit(
     workdir: Path,
     recorder: RunRecorder,
@@ -346,16 +341,13 @@ def _commit(
     result: AgentResult,
     checked: VerifyResult | None,
     *,
+    titles: Sequence[str] = (),
     fix: bool = False,
 ) -> None:
-    """今回の差分をコミットし、commit.json に残す。新しく done になったタスク名は件名と本文に載せる（無ければ outcome を件名に）。
+    """今回の差分をコミットし、commit.json に残す。titles は件名と本文に載せる（無ければ outcome を件名に）。
 
     fix（最後の検証の修正反復）なら件名に「最後の検証の修正」と足し、トレーラ `Fix-Final-Verify: yes` を付ける。
     """
-    directory = recorder.iteration_dir(iteration)
-    titles = newly_done_titles(
-        load_todo_state(directory / "before"), load_todo_state(directory / "after")
-    )
     outcome = "violation" if result.violations else result.status
     message = build_message(
         recorder.workflow,

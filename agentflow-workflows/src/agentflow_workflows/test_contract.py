@@ -276,3 +276,47 @@ def test_fix_final_verify_off_keeps_old_ending(workflow, run, run_workflow, work
 
     assert code == 1
     assert len(requests) == 1
+
+
+_TWO_TASKS = """{"tasks": [
+    {"id": 1, "title": "設計する", "status": "done", "detail": false},
+    {"id": 2, "title": "実装する", "status": "pending", "detail": false}]}"""
+
+
+def _finish_second_task(workflow):
+    if workflow == "todo_runner":
+        return {"todo.json": _TWO_TASKS.replace("pending", "done")}
+    return {"RESULT.json": '{"action": "complete"}'}
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_commit_names_only_tasks_newly_done(workflow, run, run_workflow, workdir):
+    make_repo(workdir)
+    (workdir / "todo.json").write_text(_TWO_TASKS, encoding="utf-8")
+    step = FakeStep(writes={"out.txt": "x", **_finish_second_task(workflow)})
+
+    code, _ = run_workflow(workflow, run, [step], commit=True)
+
+    assert code == 0
+    assert git(workdir, "log", "-1", "--format=%s") == f"dogfood({workflow}): iter 1 実装する"
+    assert "設計する" not in git(workdir, "log", "-1", "--format=%b")
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_restart_with_open_todo_is_linked_to_previous_run(
+    workflow, run, run_workflow, workdir, log_file, capsys
+):
+    """未完了の todo.json を残して起動し直すと、前の実行を resumed_from に残す。"""
+    (workdir / "todo.json").write_text(_TWO_TASKS, encoding="utf-8")
+    assert run_workflow(workflow, run, [FakeStep()], max_iterations=1)[0] == 1
+    (first,) = (log_file.parent / "runs").iterdir()
+    assert json.loads((first / "meta.json").read_text(encoding="utf-8"))["resumed_from"] is None
+    capsys.readouterr()
+
+    step = FakeStep(writes=_finish_second_task(workflow))
+    assert run_workflow(workflow, run, [step])[0] == 0
+
+    (second,) = set((log_file.parent / "runs").iterdir()) - {first}
+    meta = json.loads((second / "meta.json").read_text(encoding="utf-8"))
+    assert meta["resumed_from"] == first.name
+    assert f"続き: {first.name}（未完了の todo.json から再開）\n" in capsys.readouterr().out

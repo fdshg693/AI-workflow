@@ -82,7 +82,7 @@ def protected_hit(tool_input: dict, workdir: Path, protected: tuple[Path, ...]) 
 
     - file_path / path / notebook_path: 解決後のパスが一致するか、ファイル名が一致すれば該当
     - Grep / Glob の glob / pattern: 保護ファイルの名前を含むか、ファイル名に glob が一致すれば該当
-      （例: `todo.json`、`**/todo.*`。`*.json` のような広い glob も止める）
+      （例: `state.json` に対する `**/state.*`。`*.json` のような広い glob も止める）
     """
     if not protected:
         return None

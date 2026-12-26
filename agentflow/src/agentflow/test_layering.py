@@ -1,11 +1,14 @@
-"""依存の向き（使う側 → agentflow、common は cores を import しない）と、コマンドを持たないことのテスト。"""
+"""依存の向き（使う側 → agentflow、common は cores を import しない）と、コマンド・使う側の知識を持たないことのテスト。"""
 
 import ast
+import re
 import tomllib
 from pathlib import Path
 
 PACKAGE = Path(__file__).parent
 PYPROJECT = PACKAGE.parents[1] / "pyproject.toml"
+# 使う側（todo 駆動のワークフロー）のファイル名とワークフロー名
+WORKFLOW_WORDS = re.compile(r"todo\.json|NEXT\.md|RESULT\.json|todo_(?:detail_)?runner|TODO_FILE")
 
 
 def imported_modules(path: Path) -> set[str]:
@@ -43,3 +46,15 @@ def test_core_has_no_commands():
     """起動するコマンドとワークフローの一覧は、使う側のパッケージが持つ。"""
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
     assert project.keys().isdisjoint({"scripts", "gui-scripts", "entry-points"})
+
+
+def test_core_does_not_know_what_is_iterated():
+    """何を反復しているか（todo.json など）は使う側が渡す。テストが例に使う名前は対象外。"""
+    found = [
+        f"{path.relative_to(PACKAGE)}:{number}: {line.strip()}"
+        for path in sorted(PACKAGE.rglob("*.py"))
+        if "node_modules" not in path.parts and not path.name.startswith("test_")
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if WORKFLOW_WORDS.search(line)
+    ]
+    assert found == []

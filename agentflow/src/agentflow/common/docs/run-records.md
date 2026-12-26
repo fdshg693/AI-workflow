@@ -1,26 +1,26 @@
 # 実行記録
 
-反復するワークフロー（`todo_runner` / `todo_detail_runner`）は、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` では `run_id` は null）。
+反復するワークフローは、起動ごとに `run_id`（`YYYYMMDDTHHMMSSZ-<workflow>-<4 桁の 16 進>`、UTC）を振り、起動時と終了時に 1 行で表示する。`agent.jsonl` の各行には `run_id` / `iteration` / `workdir` が入る（`minimal_agent` では `run_id` は null）。
 
 実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `<project_root>/.agentflow/logs/runs/`。[設定とログの場所](../AGENTS.md#設定とログの場所)）。
 
-全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に最後のタスクを終えても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、todo_detail_runner の `prepare` が中断を返したときだけ。
+全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に完了しても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、`prepare` が中断を返したときだけ。
 
-`max_iterations` で止まったときは、`todo.json` の残りのタスク数と「`todo.json` を残したまま同じ目標・同じ `--workdir` で起動し直すと続きから始まる」ことを表示する。起動し直したとき `--max-iterations` は残りの分でよい。
+`max_iterations` で止まったときは、使う側が `remaining_message` で渡した文（残りの量や再開の方法）を添えて表示する。
 
-未完了の `todo.json` がある状態で起動すると、同じログディレクトリの記録から、ワークフローと workdir の実パスが一致し `stop_reason` が `all_done` 以外の最新の実行を探し、`meta.json` の `resumed_from` に残す（起動時に `続き: <run_id>` と出し、`runs show` の冒頭にも出す）。見つからなければ null。
+使う側が `resume_note` を渡して（前の実行の続きから）起動すると、同じログディレクトリの記録から、ワークフローと workdir の実パスが一致し `stop_reason` が `all_done` 以外の最新の実行を探し、`meta.json` の `resumed_from` に残す（起動時に `続き: <run_id>` と出し、`runs show` の冒頭にも出す）。見つからなければ null。
 
 ## ファイル
 
 - `meta.json` — 起動単位の情報
   - 入力: 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・`log_dir`・上限・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）
-  - モデル: 使ったコンポーネントのエイリアスとコア。`configured_models` は設定から決まるコンポーネントごとのエイリアス（todo_detail_runner だけ。`--model` で上書きした実行と todo_runner では null）
+  - モデル: 使ったコンポーネントのエイリアスとコア。`configured_models` は設定から決まるコンポーネントごとのエイリアス（使う側が渡したときだけ。無ければ null）
   - 続き: `resumed_from`（続きにあたる前の `run_id`。無ければ null）
   - 結果: 開始/終了時刻・`exit_code`・`error`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null）
 - `events.jsonl` — エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`
 - `iterations/NN/` — 反復ごと
-  - `before/` — `prepare` の前の state ファイル（todo_runner の `NEXT.md` は `prepare` で消えるので、その前の中身が残る）
-  - `agent/` — エージェントの直後の state ファイル（todo_detail_runner の `RESULT.json` は `after_run` で消えるので、ここに残る）
+  - `before/` — `prepare` の前の state ファイル（`prepare` が消すファイルも、その前の中身が残る）
+  - `agent/` — エージェントの直後の state ファイル（`after_run` が消すファイルも、ここに残る）
   - `after/` — `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル
   - `prompt.md` / `system_prompt.md` — 実際に渡したプロンプト
   - `result.json` — `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）。`limits` はその回に使ったコアの上限（`--max-turns` の上書き後の値。省略した任意の上限は入らない。0.2.31 以前の記録には無い）。`--fix-final-verify` の修正反復だけ `fix_final_verify: true`

@@ -40,7 +40,7 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # モデルに見せるツール（CLI 1.0.125 で確認）。知らない名前は黙って無視されるので、モデル系統ごとの名前を並べる
 # （Claude 系: create / edit、GPT 系: apply_patch）。shell・Web・ask_user・サブエージェントは見せない。
 # 検索ツール（grep / rg）は見せない: `read(<path>)` の拒否は引数のパスにしか効かず、
-# ディレクトリ全体の検索で保護ファイル（todo.json・.env など）の中身が返るため
+# ディレクトリ全体の検索で保護ファイル（state ファイル・.env など）の中身が返るため
 READ_TOOLS = ("view", "glob")
 WRITE_TOOLS = ("create", "edit", "apply_patch")
 # 安全側に固定するフラグ。ユーザー設定（指示ファイル・組み込み MCP・自動更新・履歴同期・質問フォーム）を切る

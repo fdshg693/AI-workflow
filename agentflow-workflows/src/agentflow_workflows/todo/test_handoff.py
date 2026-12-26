@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from agentflow.common.handoff import NEXT_FILE, read_and_clear_handoff
+from agentflow_workflows.todo.handoff import NEXT_FILE, read_and_clear_handoff
 
 
 def test_missing_handoff(tmp_path: Path) -> None:

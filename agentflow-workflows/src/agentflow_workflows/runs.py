@@ -23,7 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from agentflow import core_views
-from agentflow.common.handoff import NEXT_FILE
 from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.run_record import (
     PROMPT_FILE,
@@ -40,9 +39,10 @@ from agentflow.common.run_record import (
     read_meta,
     resolve_run_dir,
 )
-from agentflow.common.todo import load_todo_state, newly_done_titles
 from agentflow.core_views import cut
 from agentflow_workflows.command import PROG
+from agentflow_workflows.todo.handoff import NEXT_FILE
+from agentflow_workflows.todo.todo_file import load_todo_state, newly_done_titles
 
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48

@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.paths import default_log_file, prepare_log_dir
-from agentflow.common.todo import is_all_done, load_todo_state
 
 if TYPE_CHECKING:
     from agentflow.common.verify import VerifyResult
@@ -148,15 +147,20 @@ class RunRecorder:
         log_file: Path | None = None,
         run_id: str | None = None,
         configured_models: Mapping[str, str] | None = None,
+        resume_note: str | None = None,
     ):
         """configured_models は、設定から解決したコンポーネントごとのエイリアス（タスクの model と
         --model を除く。--model で上書きした実行では渡さない）。runs show が実際に使ったモデルと比べる。
+
+        resume_note は、前の実行の続きから始めるときだけ渡す短い説明（続きかどうかは使う側が state から決める）。
+        渡すと start() が続きにあたる前の実行を探して resumed_from に残し、この説明を添えて表示する。
         """
         self.workflow = workflow
         self.run_id = run_id or new_run_id(workflow)
         self.run_dir = runs_dir(log_file) / self.run_id
         self.workdir = workdir
         self.state_files = tuple(state_files)
+        self._resume_note = resume_note
         self._meta: dict[str, Any] = {
             "run_id": self.run_id,
             "workflow": workflow,
@@ -200,16 +204,15 @@ class RunRecorder:
         self._write_meta()
         print(f"実行 ID: {self.run_id}（記録: {self.run_dir}）", flush=True)
         if resumed_from is not None:
-            print(f"続き: {resumed_from}（未完了の todo.json から再開）", flush=True)
+            print(f"続き: {resumed_from}（{self._resume_note}）", flush=True)
 
     def _find_resumed_run(self) -> str | None:
-        """未完了の todo.json があるとき、その続きにあたる前の run_id を返す。
+        """resume_note があるとき、続きにあたる前の run_id を返す。
 
         同じログディレクトリの記録のうち、ワークフローと workdir の実パスが一致し、
-        stop_reason が all_done 以外の最新のもの。todo.json が無い・全完了・壊れている・見つからないなら None。
+        stop_reason が all_done 以外の最新のもの。続きから始めるのでないか、見つからないなら None。
         """
-        state = load_todo_state(self.workdir)
-        if state is None or state["parse_error"] or is_all_done(state):
+        if self._resume_note is None:
             return None
         workdir = _real(self.workdir)
         for run_dir in list_run_dirs_in(self.run_dir.parent):

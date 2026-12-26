@@ -1,4 +1,4 @@
-"""todo.json の読み込みと完了判定。"""
+"""todo.json の読み込みと完了判定、run_loop / RunRecorder に渡す文と名前。"""
 
 from __future__ import annotations
 
@@ -60,3 +60,29 @@ def newly_done_titles(before: dict | None, after: dict | None) -> list[str]:
         for t in after["tasks"]
         if isinstance(t, dict) and t.get("status") == "done" and t.get("id") not in already
     ]
+
+
+def newly_done_titles_between(before: Path, after: Path) -> list[str]:
+    """state の写し before/ と after/ のディレクトリから、新しく done になったタスクの title（run_loop の commit_titles）。"""
+    return newly_done_titles(load_todo_state(before), load_todo_state(after))
+
+
+def _has_open_tasks(state: dict | None) -> bool:
+    return state is not None and not state["parse_error"] and not is_all_done(state)
+
+
+def resume_note(workdir: Path) -> str | None:
+    """未完了の todo.json があれば、続きから始めることの説明（RunRecorder の resume_note）。無い・全完了・壊れているなら None。"""
+    return f"未完了の {TODO_FILE} から再開" if _has_open_tasks(load_todo_state(workdir)) else None
+
+
+def remaining_message(workdir: Path) -> str | None:
+    """上限で止まったときの、残りのタスク数と続きから再開する方法（run_loop の remaining_message）。"""
+    state = load_todo_state(workdir)
+    if state is None or not _has_open_tasks(state):
+        return None
+    return (
+        f"残り {count_open(state)} / {len(state['tasks'])} タスク（{workdir / TODO_FILE}）。"
+        f"{TODO_FILE} を残したまま同じ目標・同じ --workdir で起動し直すと続きから始まります"
+        "（--max-iterations は残りの分でよい）。"
+    )

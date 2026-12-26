@@ -89,7 +89,7 @@ def test_list_rejects_arguments(capsys):
 # --- 一覧 ---
 def test_every_workflow_folder_is_listed():
     folders = {p.name for p in WORKFLOWS_DIR.iterdir() if (p / "__init__.py").is_file()}
-    assert folders == set(WORKFLOWS)
+    assert folders - {"todo"} == set(WORKFLOWS)  # todo/ はワークフローではなく、2 つが使う部品
     assert not cli.RESERVED_NAMES & set(WORKFLOWS)
 
 

@@ -4,9 +4,7 @@ import pytest
 
 from agentflow.common.config import (
     WorkflowSpec,
-    invalid_tasks_model_error,
     load_config,
-    normalize_model,
 )
 from agentflow.common.fake_core import FakeCore
 from agentflow.common.registry import Registry
@@ -138,9 +136,6 @@ def test_allowed_catalog(mixed):
     catalog = config.allowed_catalog("todo_detail_runner")
     assert catalog.ids() == ("sonnet", "luna")
     assert "[default]" in catalog.prompt_block()
-    assert normalize_model(" luna ", "sonnet", catalog) == ("luna", None)
-    assert normalize_model(None, "sonnet", catalog) == ("sonnet", None)
-    assert "id=2" in invalid_tasks_model_error([{"id": 1}, {"id": 2, "model": "bad"}], catalog)
 
 
 def test_provider_parsed_by_core(mixed):

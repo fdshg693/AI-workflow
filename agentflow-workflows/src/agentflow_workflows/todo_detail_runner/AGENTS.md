@@ -20,11 +20,12 @@
 
 ## ファイル
 
-- `todo_detail_runner.py` — CLI、各回の準備、RESULT の適用と前進判定を担当する。`component_for()` でコンポーネントを選び、反復実行と中断は `common/loop.py` に任せる。TODO の読み込み・完了判定と引継ぎの読み取り・消去は `common/todo.py` と `common/handoff.py` を使う。テスト公開面もここから re-export
+- `todo_detail_runner.py` — CLI、各回の準備、RESULT の適用と前進判定を担当する。`component_for()` でコンポーネントを選び、反復実行と中断はコアの `common/loop.py` に任せる。TODO の読み込み・完了判定と引継ぎの読み取り・消去は [`../todo/`](../todo/AGENTS.md) を使う。テスト公開面もここから re-export
 - `todo_state.py` — `todo.json` の保存・表示と complete / split / plan の差し替え
+- `task_model.py` — タスクの `model` の検証と、省略時の値の決め方
 - `result.py` — `RESULT.json` の契約解釈・読み込み・消去と TODO への適用
 - `prompts.py` — システムプロンプトと 1 件（または初回 plan）向けプロンプト。ツール名は書かない
-- `constants.py` — `RESULT.json` のファイル名と、共通層から読み込んだ `todo.json` / `NEXT.md` のファイル名
+- `constants.py` — `RESULT.json` のファイル名と、`../todo/` から読み込んだ `todo.json` / `NEXT.md` のファイル名
 - `todo.json.example` — `detail` / `model` 付きスキーマ見本。実行時の実体は `--workdir` 側
 - `test_todo_detail_runner.py` — 旧版から移した差し替え・RESULT 契約のテストと、FakeCore でのループのテスト
 - 同じフォルダのモジュールは相対 import（`from .todo_state import ...`）で読む

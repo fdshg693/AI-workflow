@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 from .constants import RESULT_FILE
+from .task_model import resolve_task_model
 from .todo_state import (
     apply_complete,
     apply_plan,
@@ -14,7 +15,7 @@ from .todo_state import (
     outcome_allowed,
     save_todo,
 )
-from agentflow.common.config import ModelCatalog, resolve_task_model
+from agentflow.common.config import ModelCatalog
 
 
 def parse_agent_children(raw_tasks: Any) -> tuple[list[dict], str | None]:

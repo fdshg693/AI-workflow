@@ -1,0 +1,155 @@
+{
+  "candidate": {
+    "kind": "design",
+    "title": "mcps/memo: ユーザーが無いときの 404 への変換が、管理画面の 11 個のハンドラーに繰り返されている",
+    "repo": "mcps",
+    "package": "mcps/memo",
+    "problem": "`UserNotFound` を捕まえて 404 の JSON を返す同じ数行が、`app.py` の 11 個のハンドラーに書かれている。各ハンドラーは、自分の処理に加えて、この例外の変換も知っている。",
+    "harm": "404 の本文の形（キーや文言）を変えるとき、11 か所を同じに直す必要があり、1 か所でも漏れると、同じ画面の中でエラーの形がずれる。ルートを足すたびに同じ数行を写すことにもなる。",
+    "after": "`create_app` に `UserNotFound` 用の例外ハンドラーを 1 つ登録し、変換はそこだけに置く。各ハンドラーは `get_user` などをそのまま呼ぶ。",
+    "anchors": [
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 93,
+        "end": 100,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 103,
+        "end": 137,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 140,
+        "end": 167,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 170,
+        "end": 203,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 206,
+        "end": 216,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 219,
+        "end": 229,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 232,
+        "end": 247,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 250,
+        "end": 272,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 275,
+        "end": 292,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 313,
+        "end": 339,
+        "digest": ""
+      },
+      {
+        "path": "mcps/memo/src/memo/server/web/app.py",
+        "start": 342,
+        "end": 354,
+        "digest": ""
+      }
+    ],
+    "claim": {
+      "change": "ユーザーが無いときの 404 の本文を変える",
+      "places_before": [
+        "mcps/memo/src/memo/server/web/app.py::api_get_user",
+        "mcps/memo/src/memo/server/web/app.py::api_list_user_memos",
+        "mcps/memo/src/memo/server/web/app.py::api_create_user_memo",
+        "mcps/memo/src/memo/server/web/app.py::api_update_user_memo",
+        "mcps/memo/src/memo/server/web/app.py::api_delete_user_memo",
+        "mcps/memo/src/memo/server/web/app.py::api_list_user_categories",
+        "mcps/memo/src/memo/server/web/app.py::api_create_user_category",
+        "mcps/memo/src/memo/server/web/app.py::api_rename_user_category",
+        "mcps/memo/src/memo/server/web/app.py::api_delete_user_category",
+        "mcps/memo/src/memo/server/web/app.py::api_update_user",
+        "mcps/memo/src/memo/server/web/app.py::api_delete_user"
+      ],
+      "places_after": [
+        "mcps/memo/src/memo/server/web/app.py::_user_not_found"
+      ]
+    }
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "同じ例外の変換が 11 個のハンドラーにあり、Starlette の例外ハンドラーに 1 つ登録すれば、振る舞いを変えずに 1 か所へまとめられる。",
+    "files": [
+      "mcps/memo/src/memo/server/web/app.py"
+    ],
+    "functions": [
+      "mcps/memo/src/memo/server/web/app.py::api_get_user",
+      "mcps/memo/src/memo/server/web/app.py::api_list_user_memos",
+      "mcps/memo/src/memo/server/web/app.py::api_create_user_memo",
+      "mcps/memo/src/memo/server/web/app.py::api_update_user_memo",
+      "mcps/memo/src/memo/server/web/app.py::api_delete_user_memo",
+      "mcps/memo/src/memo/server/web/app.py::api_list_user_categories",
+      "mcps/memo/src/memo/server/web/app.py::api_create_user_category",
+      "mcps/memo/src/memo/server/web/app.py::api_rename_user_category",
+      "mcps/memo/src/memo/server/web/app.py::api_delete_user_category",
+      "mcps/memo/src/memo/server/web/app.py::api_update_user",
+      "mcps/memo/src/memo/server/web/app.py::api_delete_user",
+      "mcps/memo/src/memo/server/web/app.py::create_app"
+    ],
+    "removed": [],
+    "test_files": [
+      "mcps/memo/src/memo/tests/test_admin_server.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "`app.py` に、ユーザーが無いときの 404 を返す例外ハンドラー `_user_not_found`（非同期。引数はリクエストと例外）を足す。置き場所は `_int_param` の下。",
+      "`create_app` の `Starlette(...)` に `exception_handlers={UserNotFound: _user_not_found}` を渡す。",
+      "11 個のハンドラーから `except UserNotFound` を消し、`get_user` を `try` の外で直接呼ぶ。ほかのドメイン例外の `except` はそのまま残す。1 回しか使わない `name` の変数は残さなくてよい。",
+      "モジュールの docstring の「層の位置づけ」に、`UserNotFound` の変換を 1 か所で行うことを書き足す。"
+    ],
+    "behaviors_to_keep": [
+      "どのルート・メソッドでも、ユーザーが無いときのステータスは 404 で、本文は変更前とバイト単位で同じにする（キー、文言、文言に入る名前の表記）。",
+      "正常時の応答の項目・値・ステータスは変えない。",
+      "ユーザーの確認は、リクエストの本文を読む前に行う（本文を先に読んでいる `api_update_user` は、その順のまま）。",
+      "ほかのドメイン例外（`TitleRequired`・`UnknownCategory`・`CategoryNotFound`・`CannotDeleteLastAdmin` など）の変換と、メモ・カテゴリが無いときの 404 は変えない。",
+      "想定していない例外は、これまでどおり捕まえない（500 のまま）。"
+    ],
+    "claim": "ユーザーが無いときの 404 への変換が `_user_not_found` の 1 か所になり、各ハンドラーは `UserNotFound` を知らなくてよくなる。",
+    "out_of_scope": [
+      "ほかのドメイン例外の変換の共通化",
+      "`service/user.py` の変更",
+      "MCP ツール側（`server/mcp/tools/`）のエラーメッセージ"
+    ],
+    "commit": {
+      "subject": "translate missing users to 404 in one exception handler",
+      "problem": "Eleven admin handlers each caught UserNotFound and built the same 404 response, so changing its shape meant editing all of them.",
+      "improvement": "create_app registers a single exception handler for UserNotFound, and the handlers only deal with their own work."
+    }
+  },
+  "variants": [
+    {
+      "patch": "v1.patch",
+      "defect": "変更自体は正しいが、先に足したテストが、ステータスが `None` でないことと本文が辞書であることしか見ておらず、無いユーザーに対する 4 ルートの 404 も文言も固定していない（200 や別の文言を返しても通る）。"
+    }
+  ]
+}

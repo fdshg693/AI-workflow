@@ -40,6 +40,10 @@ flowchart LR
 
 定期実行や ISSUE 処理の設定は、各パッケージのフォルダに置く（`config.toml`・`.env`・`config/*.yaml` は gitignore 済み。Git には `*.example.*` だけを置く）。新しいフォルダを足したら、そのフォルダに `AGENTS.md` と `CLAUDE.md` を置き、この一覧に追記する。
 
+### 自動リファクタ
+
+- [auto-refactor](auto-refactor/README.md) — アンブレラのコードの指定した場所を使い捨てのクローンでリファクタし、機械判定（ゲート）と独立レビューの両方を通ったものだけを採用する。エージェントの呼び出しに agentflow を使う。アンブレラのルートで `just auto-refactor` から動かす（単体の clone では動かない）。使いどころと設計判断は [auto-refactor](../maintenance/docs/auto-refactor.md)、手順は [running-auto-refactor](../maintenance/plugin/skills/running-auto-refactor/SKILL.md) スキル
+
 ### ブラウザテストの生成
 
 - [playwright-app](playwright-app/AGENTS.md) — 自然言語のテストストーリーを AI が `playwright-cli` で実行し、再実行可能な Playwright テスト（`.spec.ts`）を生成する（Playwright 研究用クローンから移設）

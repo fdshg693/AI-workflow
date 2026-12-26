@@ -1,0 +1,172 @@
+diff --git a/memo/src/memo/server/web/app.py b/memo/src/memo/server/web/app.py
+index 6a85de7..59a5610 100644
+--- a/memo/src/memo/server/web/app.py
++++ b/memo/src/memo/server/web/app.py
+@@ -7,7 +7,8 @@ MCP サーバー (stdio/http) とは別プロセスで動き、同じ ``memo.db`
+ 層の位置づけ: これはトランスポート端 (Web UI) であり、認可は持たない無認証
+ admin 面のまま。ただしユーザー CRUD のドメイン不変条件 (name 必須・trim・部分
+ 更新・最後の管理者の削除/降格禁止) は MCP ツールと共有する ``service.user`` に
+-集約し、ここは service のドメイン例外を HTTP ステータスへ翻訳するだけにする。
++集約し、ここは service のドメイン例外を HTTP ステータスへ翻訳するだけにする
++(``UserNotFound`` は ``create_app`` に登録した ``_user_not_found`` が一括で 404 にする)。
+ ``is_admin`` の編集はこの Web UI からのみ行える (MCP ツールでは変更しない)。
+ 
+ セキュリティ: 既定で ``127.0.0.1`` にだけバインドする無認証の admin 専用ツール
+@@ -75,6 +76,12 @@ def _int_param(request: Request, name: str, default: int, *, minimum: int) -> in
+     return max(minimum, value)
+ 
+ 
++async def _user_not_found(request: Request, _exc: Exception) -> JSONResponse:
++    """パスの ``{name}`` のユーザーが台帳に無いときの 404 (全ルート共通)。"""
++    name = request.path_params["name"]
++    return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
++
++
+ # ---------------------------------------------------------------------------
+ # Route handlers
+ # ---------------------------------------------------------------------------
+@@ -92,12 +99,7 @@ async def api_list_users(_request: Request) -> JSONResponse:
+ 
+ async def api_get_user(request: Request) -> JSONResponse:
+     """ユーザーを1件返す。無ければ 404。"""
+-    name = request.path_params["name"]
+-    try:
+-        user = get_user(name)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+-    return JSONResponse(user)
++    return JSONResponse(get_user(request.path_params["name"]))
+ 
+ 
+ async def api_list_user_memos(request: Request) -> JSONResponse:
+@@ -108,10 +110,7 @@ async def api_list_user_memos(request: Request) -> JSONResponse:
+     と総ページ数 (``total_pages``) を添えて返す。
+     """
+     name = request.path_params["name"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
++    user = get_user(name)
+ 
+     page = _int_param(request, "page", 1, minimum=1)
+     per_page = min(_int_param(request, "per_page", DEFAULT_PER_PAGE, minimum=1), MAX_PER_PAGE)
+@@ -143,11 +142,7 @@ async def api_create_user_memo(request: Request) -> JSONResponse:
+     所有者はパスの ``name`` に固定する (この画面は「特定ユーザーのメモ」を扱うので
+     is_admin は使わず、常にそのユーザーのメモとして作る)。
+     """
+-    name = request.path_params["name"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
++    user = get_user(request.path_params["name"])
+ 
+     body = await request.json()
+     # title 必須チェックと trim は service 側 (TitleRequired)。category 省略時は
+@@ -173,12 +168,8 @@ async def api_update_user_memo(request: Request) -> JSONResponse:
+     対象はそのユーザーが所有するメモに限る (is_admin=False で絞る)。存在しない/
+     他人のメモなら 404。空の title への更新は拒否する (400)。
+     """
+-    name = request.path_params["name"]
++    user = get_user(request.path_params["name"])
+     memo_id = request.path_params["memo_id"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+ 
+     body = await request.json()
+     # 文字列でないフィールドは None = 「変更しない」。trim と空 title 拒否
+@@ -205,12 +196,8 @@ async def api_update_user_memo(request: Request) -> JSONResponse:
+ 
+ async def api_delete_user_memo(request: Request) -> JSONResponse:
+     """指定ユーザーのメモを削除する。そのユーザーが所有するメモのみ (無ければ 404)。"""
+-    name = request.path_params["name"]
++    user = get_user(request.path_params["name"])
+     memo_id = request.path_params["memo_id"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+     if not delete_memo_service(user["id"], memo_id):
+         return JSONResponse({"error": f"memo id={memo_id} not found"}, status_code=404)
+     return JSONResponse({"deleted": memo_id})
+@@ -221,21 +208,13 @@ async def api_list_user_categories(request: Request) -> JSONResponse:
+ 
+     ユーザーが台帳に存在しなければ 404。
+     """
+-    name = request.path_params["name"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
++    user = get_user(request.path_params["name"])
+     return JSONResponse(list_categories_service(user["id"]))
+ 
+ 
+ async def api_create_user_category(request: Request) -> JSONResponse:
+     """指定ユーザーのカテゴリを新規作成する。name 必須 (400)・重複 (409)。"""
+-    name = request.path_params["name"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
++    user = get_user(request.path_params["name"])
+ 
+     body = await request.json()
+     try:
+@@ -252,12 +231,8 @@ async def api_rename_user_category(request: Request) -> JSONResponse:
+ 
+     OTHERS は変更不可 (403)・対象なし (404)・新名称が空 (400)・既存と衝突 (409)。
+     """
+-    name = request.path_params["name"]
++    user = get_user(request.path_params["name"])
+     category_id = request.path_params["category_id"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+     body = await request.json()
+     try:
+         renamed = rename_category_by_id_service(user["id"], category_id, str(body.get("name", "")))
+@@ -277,12 +252,8 @@ async def api_delete_user_category(request: Request) -> JSONResponse:
+ 
+     OTHERS は削除不可 (403)・対象なし (404)。
+     """
+-    name = request.path_params["name"]
++    user = get_user(request.path_params["name"])
+     category_id = request.path_params["category_id"]
+-    try:
+-        user = get_user(name)  # 存在確認 (無ければ 404)
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+     try:
+         delete_category_by_id_service(user["id"], category_id)
+     except CannotModifyOthers as e:
+@@ -334,8 +305,6 @@ async def api_update_user(request: Request) -> JSONResponse:
+             {"error": f"cannot remove admin from the last admin user '{e.name}'"},
+             status_code=409,
+         )
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+     return JSONResponse(updated)
+ 
+ 
+@@ -349,8 +318,6 @@ async def api_delete_user(request: Request) -> JSONResponse:
+             {"error": f"cannot delete the last admin user '{e.name}'"},
+             status_code=403,
+         )
+-    except UserNotFound:
+-        return JSONResponse({"error": f"user '{name}' not found"}, status_code=404)
+     return JSONResponse({"deleted": name})
+ 
+ 
+@@ -406,5 +373,6 @@ def create_app() -> Starlette:
+                 StaticFiles(directory=str(STATIC_DIR)),
+                 name="static",
+             ),
+-        ]
++        ],
++        exception_handlers={UserNotFound: _user_not_found},
+     )

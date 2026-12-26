@@ -1,0 +1,89 @@
+{
+  "candidate": {
+    "kind": "metric",
+    "title": "tools/llm/imagegen/imagegen_core/providers/base.py::HttpClient._post: cognitive-complexity",
+    "repo": "tools",
+    "package": "tools/llm/imagegen",
+    "anchors": [
+      {
+        "path": "tools/llm/imagegen/imagegen_core/providers/base.py",
+        "start": 136,
+        "end": 179,
+        "digest": ""
+      }
+    ],
+    "function": "HttpClient._post",
+    "targets": [
+      {
+        "tool": "lizard",
+        "rule": "cognitive-complexity",
+        "path": "tools/llm/imagegen/imagegen_core/providers/base.py",
+        "symbol": "_post",
+        "line": 136
+      }
+    ],
+    "findings": [
+      "tools/llm/imagegen/imagegen_core/providers/base.py:136 lizard:cognitive-complexity cognitive complexity 34 > 15 (CCN 13, 43 NLOC)",
+      "tools/llm/imagegen/imagegen_core/providers/base.py:136 ruff:C901 `_post` is too complex (13 > 10)"
+    ]
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "_post が、送信・再試行の判断・応答の読み取り・エラー文の組み立て・待機を 1 つのループの中で行い、応答の読み取りとエラー文が 4 段の入れ子の奥にある。それぞれ単独で説明できる役割なので、名前を付けて分ければ、ループには再試行の判断だけが残る。",
+    "files": [
+      "tools/llm/imagegen/imagegen_core/providers/base.py"
+    ],
+    "functions": [
+      "tools/llm/imagegen/imagegen_core/providers/base.py::HttpClient._delay",
+      "tools/llm/imagegen/imagegen_core/providers/base.py::HttpClient._post"
+    ],
+    "removed": [
+      "tools/llm/imagegen/imagegen_core/providers/base.py::HttpClient._delay"
+    ],
+    "test_files": [
+      "tools/llm/imagegen/tests/test_http_client.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "モジュールの関数 _retry_after(response) -> float | None を足す。Retry-After ヘッダーの秒数を 0〜MAX_RETRY_AFTER に収めて返し、ヘッダーが無いか数として読めなければ None を返す。",
+      "HttpClient._backoff(attempt) -> float（staticmethod）に、指数で延びる待ち時間の式を移す。_delay は消す。",
+      "HttpClient._wait_before_retry(attempt, reason, server_wait) に、待ち時間の決定・on_retry への通知・sleep を移す。",
+      "HttpClient._can_retry_status(status, attempt) -> bool に、その状態コードで、まだ回数が残っていて再試行できるかの判定を移す。",
+      "HttpClient._decode(response) に、成功した応答を JSON のオブジェクトとして読む部分を移す。",
+      "HttpClient._status_error(response) に、HTTP エラーの文を組み立てて ProviderError を返す部分を移す。raise は _post がする。",
+      "_post には、送信と、再試行するか・例外にするか・返すかの判断だけを残す。"
+    ],
+    "behaviors_to_keep": [
+      "再試行するのは httpx.TransportError（タイムアウトを除く）と RETRY_STATUSES の応答だけで、回数は max_retries まで。タイムアウトは 1 回目でも再試行せずに ProviderError にする。",
+      "待ち時間は、その回の応答の Retry-After が数として読めればその値を 0〜30 秒に収めたもの、そうでなければ 2 の試行回数乗（上限 30 秒）に 0〜0.5 秒の乱数を足したもの。",
+      "再試行の前に、on_retry があれば「理由。N 秒後に再試行します（回数/上限）」を渡し、そのあとで sleep を 1 回呼ぶ。回数は 1 から数える。",
+      "例外の種類（ProviderError）・文言・status・body・原因の連鎖（from exc）は変えない。HTTP エラーの本文は前後の空白を除き、文には先頭 2000 文字までを入れ、本文やヒントが空ならその行を出さない。",
+      "成功した応答は、JSON として読めない場合とオブジェクトでない場合で別の文の ProviderError にし、再試行しない。"
+    ],
+    "out_of_scope": [
+      "再試行する状態コードや待ち時間の上限の変更",
+      "post_json・post_multipart の変更",
+      "providers/openai.py と providers/gemini.py の変更"
+    ],
+    "claim": "_post は再試行の判断だけを持ち、Retry-After の読み方は _retry_after、待ち方は _wait_before_retry、成功した応答の読み取りは _decode、エラー文の組み立ては _status_error のそれぞれ 1 か所で決まる。",
+    "commit": {
+      "subject": "separate retry decisions from response handling",
+      "problem": "HttpClient._post mixed sending, retry decisions, response decoding, error wording and waiting in one deeply nested loop.",
+      "improvement": "The loop now only decides whether to return, raise or retry; decoding, error wording and waiting each have a named function."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "待ち時間を `server_wait or self._backoff(attempt)` で選ぶため、サーバーが `Retry-After: 0`（すぐ再試行してよい）を返したときに「指定なし」と同じ扱いになり、0 秒ではなく 1〜1.5 秒以上待つ。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "server_wait をループの外で 1 回だけ None にするため、`Retry-After: 20` 付きの 429 のあとに接続エラーが起きると、前の応答の 20 秒が残り、指数の待ち時間（2〜2.5 秒）ではなく 20 秒待つ。"
+    }
+  ]
+}

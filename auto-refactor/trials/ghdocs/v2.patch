@@ -1,0 +1,59 @@
+diff --git a/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py b/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
+index ca1a7a1..9d26ba4 100644
+--- a/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
++++ b/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
+@@ -149,26 +149,39 @@ def list_via_tree(repo: str, ref: str, docs_root: str) -> list[str] | None:
+     return paths
+ 
+ 
+-def list_via_contents(repo: str, ref: str, docs_root: str, rel_dir: str = "") -> list[str]:
+-    """Walk the Contents API recursively (fallback for truncated trees)."""
++def _visit_entry(
++    item: object, source: tuple[str, str, str], rel_dir: str, paths: list[str]
++) -> None:
++    """Handle one listing entry: walk into a directory, or add a doc to ``paths``."""
++    if not isinstance(item, dict):
++        return
++    name, typ = item.get("name"), item.get("type")
++    if not isinstance(name, str) or not isinstance(typ, str):
++        return
++    child = safe_rel(f"{rel_dir}/{name}" if rel_dir else name)
++    if child is None:
++        return
++    if typ == "dir":
++        _walk_directory(source, child, paths)
++    elif typ == "file" and is_doc(name):
++        paths.append(child)
++
++
++def _walk_directory(source: tuple[str, str, str], rel_dir: str, paths: list[str]) -> None:
++    """List one directory and add the docs under it to ``paths``."""
++    repo, ref, docs_root = source
+     repo_path = "/".join(p for p in (docs_root.strip("/"), rel_dir) if p)
+     items = gh_json(f"repos/{repo}/contents/{repo_path}?ref={ref}")
+     if not isinstance(items, list):
+         raise RuntimeError(f"expected a directory listing for {repo_path}")
+-    paths: list[str] = []
+     for item in items:
+-        if not isinstance(item, dict):
+-            continue
+-        name, typ = item.get("name"), item.get("type")
+-        if not isinstance(name, str) or not isinstance(typ, str):
+-            continue
+-        child = safe_rel(f"{rel_dir}/{name}" if rel_dir else name)
+-        if child is None:
+-            continue
+-        if typ == "dir":
+-            paths.extend(list_via_contents(repo, ref, docs_root, child))
+-        elif typ == "file" and is_doc(name):
+-            paths.append(child)
++        _visit_entry(item, source, rel_dir, paths)
++
++
++def list_via_contents(repo: str, ref: str, docs_root: str, rel_dir: str = "") -> list[str]:
++    """Walk the Contents API recursively (fallback for truncated trees)."""
++    paths: list[str] = []
++    _walk_directory((repo, ref, docs_root), rel_dir, paths)
+     return paths
+ 
+ 

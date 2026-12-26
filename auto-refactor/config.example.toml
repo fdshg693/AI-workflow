@@ -1,0 +1,51 @@
+# cp config.example.toml config.toml して使う。config.toml は gitignore 済み。
+# 形式は agentflow の config.toml と同じ（workflow/agentflow/config.example.toml）。秘密情報は書かない。
+# 認証は ANTHROPIC_API_KEY か、無ければ claude CLI のログイン。
+# モデルは registry/models.yaml（SSOT）に従う。
+
+[models]
+default = "sonnet"
+
+[models.sonnet]
+core = "claude"
+id = "claude-sonnet-5-6"
+note = "全役割の既定"
+role = "daily"
+
+# --- キャンペーン（1 回の起動）の上限。どれも合計で数え、resume しても通算する ---
+[workflows.auto_refactor]
+max_cycles = 6                # 処理する候補の数（見送り・破棄も数える）
+max_cost_usd = 10             # 費用の合計。次の呼び出しの上限（max_budget_usd）を足すと超える時点で止める
+max_minutes = 180             # 経過時間。利用上限を待つ時間も数える
+max_consecutive_discards = 5  # 続けて破棄したら止める（見送りは数えない）
+checkpoint_every = 5          # 何件採用するごとに、全テスト・全解析を流すか（終わるときにも必ず流す）
+
+# --- 役割ごとの上限。model を書くと、その役割だけモデルを替えられる ---
+#   limits.timeout_seconds : 1 回の呼び出しの秒数
+#   limits.claude          : max_turns（ターン数）/ max_budget_usd（USD）。後者は合計の上限を守るために必須
+# 書き込みをする test と refactor は、書き込み先を制限できるコア（今は claude だけ）でしか動かない。
+
+# 1 パッケージを読み、設計の問題を挙げる（実測 $0.27〜0.46）
+[workflows.auto_refactor.components.scout]
+limits.timeout_seconds = 1200
+limits.claude = { max_turns = 60, max_budget_usd = 1.0 }
+
+# 候補 1 件を確かめ、仕様か見送りの理由を書く（実測 $0.17〜0.20）
+[workflows.auto_refactor.components.spec]
+limits.timeout_seconds = 1200
+limits.claude = { max_turns = 50, max_budget_usd = 0.8 }
+
+# 変更前のコードで通るテストを足す
+[workflows.auto_refactor.components.test]
+limits.timeout_seconds = 1500
+limits.claude = { max_turns = 60, max_budget_usd = 1.0 }
+
+# 仕様どおりに変える（実測 $0.21〜0.30）
+[workflows.auto_refactor.components.refactor]
+limits.timeout_seconds = 1500
+limits.claude = { max_turns = 80, max_budget_usd = 1.2 }
+
+# 差分を独立に見て、採否を決める（実測 $0.11〜0.12）
+[workflows.auto_refactor.components.review]
+limits.timeout_seconds = 1200
+limits.claude = { max_turns = 50, max_budget_usd = 0.8 }

@@ -1,0 +1,113 @@
+diff --git a/textgraph/textgraph/extract.py b/textgraph/textgraph/extract.py
+index 033af67..23c4cc3 100644
+--- a/textgraph/textgraph/extract.py
++++ b/textgraph/textgraph/extract.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import re
++from collections.abc import Iterator
+ from dataclasses import dataclass
+ 
+ _INLINE = re.compile(
+@@ -12,6 +13,8 @@ _REF = re.compile(
+ )
+ _WIKI = re.compile(r"\[\[(?P<dest>[^\]|]+)(?:\|[^\]]*)?\]\]")
+ _AT = re.compile(r"@(?P<dest>\.\./|\./)(?P<rest>[^\s]+)")
++# Links written with brackets, with the kind each pattern yields.
++_BRACKET_PATTERNS = ((_INLINE, "markdown"), (_REF, "ref"), (_WIKI, "wiki"))
+ # A blank line (whitespace only) ends the paragraph; code spans never cross it.
+ _BLANK_LINE = re.compile(r"\n[ \t\r\f\v]*\n")
+ 
+@@ -34,52 +37,42 @@ class ExtractedLink:
+ 
+ def extract_links(text: str) -> list[ExtractedLink]:
+     masked = _mask_code(text)
+-    occupied: list[tuple[int, int]] = []
+-    found: list[tuple[int, ExtractedLink]] = []
++    found = list(_bracket_links(text, masked))
++    occupied = [span for span, _ in found]
++    links = [link for _, link in found]
++    links.extend(_at_links(text, masked, occupied))
++    links.sort(key=lambda link: link.line)
++    return links
+ 
+-    for match in _INLINE.finditer(masked):
+-        dest = _clean_dest(match.group("dest"))
+-        if dest is None:
+-            continue
+-        kind = "image" if match.group("img") else "markdown"
+-        occupied.append(match.span())
+-        found.append(
+-            (match.start(), ExtractedLink(raw=dest, kind=kind, line=_line_at(text, match.start())))
+-        )
+ 
+-    for match in _REF.finditer(masked):
+-        dest = _clean_dest(match.group("dest"))
+-        if dest is None:
+-            continue
+-        occupied.append(match.span())
+-        found.append(
+-            (match.start(), ExtractedLink(raw=dest, kind="ref", line=_line_at(text, match.start())))
+-        )
+-
+-    for match in _WIKI.finditer(masked):
+-        dest = _clean_dest(match.group("dest"))
+-        if dest is None:
+-            continue
+-        occupied.append(match.span())
+-        found.append(
+-            (
+-                match.start(),
+-                ExtractedLink(raw=dest, kind="wiki", line=_line_at(text, match.start())),
++def _bracket_links(text: str, masked: str) -> Iterator[tuple[tuple[int, int], ExtractedLink]]:
++    """Inline, reference and wiki links to local files, each with its span."""
++    for pattern, kind in _BRACKET_PATTERNS:
++        for match in pattern.finditer(masked):
++            dest = _clean_dest(match.group("dest"))
++            if dest is None:
++                continue
++            is_image = pattern is _INLINE and match.group("img")
++            yield (
++                match.span(),
++                ExtractedLink(
++                    raw=dest,
++                    kind="image" if is_image else kind,
++                    line=_line_at(text, match.start()),
++                ),
+             )
+-        )
+ 
++
++def _at_links(text: str, masked: str, occupied: list[tuple[int, int]]) -> Iterator[ExtractedLink]:
++    """``@./path`` links that do not overlap an ``occupied`` span."""
+     for match in _AT.finditer(masked):
+-        if _overlaps(match.span(), occupied):
++        start, end = match.span()
++        if any(start < other_end and end > other_start for other_start, other_end in occupied):
+             continue
+         dest = match.group("dest") + match.group("rest")
+         if _clean_dest(dest) is None:
+             continue
+-        found.append(
+-            (match.start(), ExtractedLink(raw=dest, kind="at", line=_line_at(text, match.start())))
+-        )
+-
+-    found.sort(key=lambda item: item[0])
+-    return [link for _, link in found]
++        yield ExtractedLink(raw=dest, kind="at", line=_line_at(text, start))
+ 
+ 
+ def _line_at(text: str, offset: int) -> int:
+@@ -108,11 +101,6 @@ def _split_anchor(raw: str) -> tuple[str, str | None]:
+     return raw, None
+ 
+ 
+-def _overlaps(span: tuple[int, int], occupied: list[tuple[int, int]]) -> bool:
+-    start, end = span
+-    return any(start < other_end and end > other_start for other_start, other_end in occupied)
+-
+-
+ def _fence_at(text: str, index: int) -> bool:
+     pos = index
+     spaces = 0

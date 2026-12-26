@@ -1,0 +1,82 @@
+{
+  "candidate": {
+    "kind": "metric",
+    "title": "workflow/automation/automation/triggers/timer/backends/systemd.py::SystemdUserTimers.registrations: cognitive-complexity",
+    "repo": "workflow",
+    "package": "workflow/automation",
+    "anchors": [
+      {
+        "path": "workflow/automation/automation/triggers/timer/backends/systemd.py",
+        "start": 175,
+        "end": 204,
+        "digest": ""
+      }
+    ],
+    "function": "SystemdUserTimers.registrations",
+    "targets": [
+      {
+        "tool": "lizard",
+        "rule": "cognitive-complexity",
+        "path": "workflow/automation/automation/triggers/timer/backends/systemd.py",
+        "symbol": "registrations",
+        "line": 175
+      }
+    ],
+    "findings": [
+      "workflow/automation/automation/triggers/timer/backends/systemd.py:175 lizard:cognitive-complexity cognitive complexity 17 > 15 (CCN 12, 29 NLOC)"
+    ]
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "`registrations` は、置き場所の走査と名前の検証・1 ユニットの読み取りと検証・有効かどうかの判定の 3 つを、入れ子の分岐の中で行っている。前の 2 つは、呼び出し元を読まなくても分かる名前で切り出せる。",
+    "files": [
+      "workflow/automation/automation/triggers/timer/backends/systemd.py"
+    ],
+    "functions": [
+      "workflow/automation/automation/triggers/timer/backends/systemd.py::SystemdUserTimers.registrations"
+    ],
+    "removed": [],
+    "test_files": [
+      "workflow/automation/tests/timer/test_systemd.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "`SystemdUserTimers` に `_installed_units(self)` を足す。置き場所を走査して名前を検証し、ユニット名（接尾辞なし）から、あった接尾辞の集合への辞書を返す。",
+      "`SystemdUserTimers` に `_read_unit(self, unit, suffixes)` を足す。1 ユニットのファイルを検証して読み、ジョブ名・`.service` の内容・`.timer` の内容を返す。",
+      "`registrations` は、この 2 つを呼んで状態を決め、`Registered` の辞書を組み立てるだけにする。2 つのメソッドは `registrations` のすぐ下に置く。"
+    ],
+    "behaviors_to_keep": [
+      "返す辞書（ジョブ名・状態・登録内容）は、置き場所にあるファイルのどの組み合わせでも変更前と同じ値にする。",
+      "拒否する条件と `SystemdError` の文言を変えない。`UNIT_PREFIX` で始まらない項目は無視する。",
+      "置き場所が無いときは空の辞書を返す。それ以外の `OSError` は捕まえずに出す。",
+      "全項目の名前の検証を終えてから、名前順に 1 ユニットずつ、読み取り、`systemctl show` での確認の順に進む。",
+      "`.timer` が無いユニットでは `systemctl` を呼ばず、`unloaded` にする。",
+      "ファイルは `_read_service` と `_read_text` で読む（シンボリックリンクと通常ファイル以外を拒否する）。"
+    ],
+    "claim": "`registrations` は、ファイル名の形式とファイルの読み方を知らなくてよくなり、状態の判定と組み立てだけを行う。名前の検証は `_installed_units`、1 ユニットの検証は `_read_unit` の 1 か所になる。",
+    "out_of_scope": [
+      "`apply`・`_delete`・`_is_active` の変更",
+      "`launchd.py` の同じ形の処理との共通化",
+      "`_read_service`・`_read_text` の変更"
+    ],
+    "commit": {
+      "subject": "split unit discovery and reading out of registrations",
+      "problem": "registrations scanned the unit directory, validated file names, read each unit and decided its status in one nested block.",
+      "improvement": "Scanning and reading now live in two named methods, and registrations only decides the status and assembles the result."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "`continue` の条件に接尾辞の絞り込みが加わり、`automation-timer-<hash>.service.d`・`.timer.bak`・接尾辞の無い `automation-timer-foo` が、名前の検証で `SystemdError` になる代わりに黙って無視され、同期が進む。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "`.timer` が無いときの既定値が `None` から空文字に変わり、登録内容が `(service, None)` から `(service, '')` になる。`apply` は `None` かどうかで新規作成と置き換えを分けるので、登録を読んだ後に現れた `.timer` を、`File exists` で止めずに上書きする。"
+    }
+  ]
+}

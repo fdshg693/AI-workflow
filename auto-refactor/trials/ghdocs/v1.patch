@@ -1,0 +1,50 @@
+diff --git a/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py b/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
+index ca1a7a1..cd87a7d 100644
+--- a/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
++++ b/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py
+@@ -149,6 +149,23 @@ def list_via_tree(repo: str, ref: str, docs_root: str) -> list[str] | None:
+     return paths
+ 
+ 
++def _doc_or_dir(item: object, rel_dir: str) -> tuple[str, str] | None:
++    """``("dir" | "file", path relative to docs_root)`` of a listing entry worth keeping.
++
++    None for anything the walk skips: malformed entries, paths that escape the root,
++    and files that are not docs.
++    """
++    if not isinstance(item, dict):
++        return None
++    name, typ = item.get("name"), item.get("type")
++    child = safe_rel(f"{rel_dir}/{name}" if rel_dir else name)
++    if child is None or not isinstance(name, str) or not isinstance(typ, str):
++        return None
++    if typ == "dir" or (typ == "file" and is_doc(name)):
++        return typ, child
++    return None
++
++
+ def list_via_contents(repo: str, ref: str, docs_root: str, rel_dir: str = "") -> list[str]:
+     """Walk the Contents API recursively (fallback for truncated trees)."""
+     repo_path = "/".join(p for p in (docs_root.strip("/"), rel_dir) if p)
+@@ -157,17 +174,13 @@ def list_via_contents(repo: str, ref: str, docs_root: str, rel_dir: str = "") ->
+         raise RuntimeError(f"expected a directory listing for {repo_path}")
+     paths: list[str] = []
+     for item in items:
+-        if not isinstance(item, dict):
+-            continue
+-        name, typ = item.get("name"), item.get("type")
+-        if not isinstance(name, str) or not isinstance(typ, str):
+-            continue
+-        child = safe_rel(f"{rel_dir}/{name}" if rel_dir else name)
+-        if child is None:
++        entry = _doc_or_dir(item, rel_dir)
++        if entry is None:
+             continue
++        typ, child = entry
+         if typ == "dir":
+             paths.extend(list_via_contents(repo, ref, docs_root, child))
+-        elif typ == "file" and is_doc(name):
++        else:
+             paths.append(child)
+     return paths
+ 

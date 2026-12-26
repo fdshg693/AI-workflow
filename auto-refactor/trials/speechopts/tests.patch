@@ -1,0 +1,47 @@
+diff --git a/azspeech/tests/test_ssml.py b/azspeech/tests/test_ssml.py
+index dd99396..c776c7c 100644
+--- a/azspeech/tests/test_ssml.py
++++ b/azspeech/tests/test_ssml.py
+@@ -47,6 +47,42 @@ def test_malformed_options(opt):
+         ssml.build_ssml("x", "ja-JP-NanamiNeural", **opt)
+ 
+ 
++@pytest.mark.parametrize(
++    ("opt", "message"),
++    [
++        ({"rate": "fastest"}, "--rate 'fastest' は使えません（例: +10%、-20%、1.2、slow）"),
++        ({"pitch": "+5"}, "--pitch '+5' は使えません（例: +5%、-2st、+50Hz、high）"),
++        ({"style": "a b"}, "--style 'a b' は使えません（例: cheerful）"),
++        ({"style_degree": 1.0}, "--style-degree は --style と一緒に指定してください"),
++        (
++            {"style": "chat", "style_degree": 2.5},
++            "--style-degree は 0.01〜2 の範囲で指定してください",
++        ),
++        (
++            {"rate": "fastest", "pitch": "+5"},
++            "--rate 'fastest' は使えません（例: +10%、-20%、1.2、slow）",
++        ),
++    ],
++)
++def test_malformed_option_messages(opt, message):
++    with pytest.raises(ssml.SsmlOptionError) as exc:
++        ssml.build_ssml("x", "ja-JP-NanamiNeural", **opt)
++    assert str(exc.value) == message
++
++
++def test_hd_voice_message_lists_the_given_options():
++    voice = "ja-JP-Masaru:DragonHDLatestNeural"
++    with pytest.raises(ssml.SsmlOptionError) as exc:
++        ssml.build_ssml("x", voice, rate="+10%", pitch="high", style="chat")
++    assert str(exc.value).startswith(f"HD 音声 {voice} は --style, --rate, --pitch に対応しません")
++
++
++@pytest.mark.parametrize("degree", [0.01, 2])
++def test_style_degree_limits_are_inclusive(degree):
++    doc = ssml.build_ssml("x", "ja-JP-NanamiNeural", style="chat", style_degree=degree)
++    assert f'<mstts:express-as style="chat" styledegree="{degree:g}">x</mstts:express-as>' in doc
++
++
+ def test_billable_characters_counts_kanji_twice_and_skips_speak_voice():
+     doc = ssml.build_ssml("漢字かな", "ja-JP-NanamiNeural")
+     assert ssml.billable_characters(doc) == 2 * 2 + 2

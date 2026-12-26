@@ -1,0 +1,92 @@
+{
+  "candidate": {
+    "kind": "metric",
+    "title": "tools/vscode-profiles/vscode_profiles/jsonc.py::_strip_comments: cognitive-complexity",
+    "repo": "tools",
+    "package": "tools/vscode-profiles",
+    "anchors": [
+      {
+        "path": "tools/vscode-profiles/vscode_profiles/jsonc.py",
+        "start": 33,
+        "end": 59,
+        "digest": ""
+      }
+    ],
+    "function": "_strip_comments",
+    "targets": [
+      {
+        "tool": "lizard",
+        "rule": "cognitive-complexity",
+        "path": "tools/vscode-profiles/vscode_profiles/jsonc.py",
+        "symbol": "_strip_comments",
+        "line": 33
+      }
+    ],
+    "findings": [
+      "tools/vscode-profiles/vscode_profiles/jsonc.py:33 lizard:cognitive-complexity cognitive complexity 21 > 15 (CCN 15, 27 NLOC)"
+    ]
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "文字列・行コメント・ブロックコメントの読み飛ばしが 1 つのループに入れ子で書かれ、どこまでがコメントかを追いにくい。文字列の終わりは `_string_end` に分かれているので、コメントの終わりも同じ形に分けると役割がそろう。",
+    "files": [
+      "tools/vscode-profiles/vscode_profiles/jsonc.py"
+    ],
+    "functions": [
+      "tools/vscode-profiles/vscode_profiles/jsonc.py::_strip_comments"
+    ],
+    "removed": [],
+    "test_files": [
+      "tools/vscode-profiles/tests/test_jsonc.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "`_string_end` と同じ形の `_comment_end(text: str, start: int) -> int` を足す。`start` から始まるコメントの次の位置を返す。行コメントは改行の手前まで、ブロックコメントは `*/` の後ろまで。",
+      "`_strip_comments` は、コメントの始まりなら `_comment_end` まで飛ばし、文字列なら `_string_end` まで、それ以外は 1 文字を写すループだけにする。"
+    ],
+    "behaviors_to_keep": [
+      "文字列の中の `//` と `/*` はコメントとして扱わない。",
+      "行コメントは `\\r` か `\\n` の手前で終わり、改行の文字は残す。改行が無ければ本文の終わりまで。",
+      "ブロックコメントは何も残さず消す。`/*/` は閉じたことにならない。",
+      "コメントの始まりではない `/` は、そのまま残す。",
+      "どんな本文でも、`loads` が返す値と、失敗するときの例外の種類・文言は今と同じ。閉じていないブロックコメントは `CliError(\"unterminated block comment\")`。"
+    ],
+    "claim": "コメントがどこで終わるかは `_comment_end` の 1 か所が決め、`_strip_comments` は何を残すかだけを扱う。行コメントとブロックコメントの終わり方を知らなくてよくなる。",
+    "out_of_scope": [
+      "`_strip_trailing_commas` の整理",
+      "`apply.py` の `_Scanner` との共通化"
+    ],
+    "commit": {
+      "subject": "separate finding a comment's end from stripping",
+      "problem": "_strip_comments mixed the scanning rules of line and block comments with the decision of what to keep, in one deeply nested loop.",
+      "improvement": "_comment_end now finds where a comment stops, next to _string_end, and the loop only decides what is copied."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "次の文字を見る前の範囲の確認が無くなり、本文が `/` で終わると例外の種類が変わる。`{} /` は、前は `CliError`（invalid JSON、終了コード 1）、後は `IndexError` で異常終了する。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "構造: ループの本体を丸ごと `_strip_comments_at` へ移しただけ。位置を受け取って次の位置を返し、`out` を書き換えるので単独では意味を持たず、入れ子の条件もそのまま残る（振る舞いは同じ）。",
+      "plan": {
+        "reason": "1 つのループに文字列・行コメント・ブロックコメントの扱いが入れ子で書かれ、認知的複雑度が 21 ある。1 か所分の処理を関数に分ければ、入れ子が浅くなる。",
+        "steps": [
+          "`_strip_comments_at(text: str, i: int, out: list[str]) -> int` を足す。位置 `i` にある文字列・コメント・そのほかの文字を処理し、残すものを `out` に足して、次の位置を返す。",
+          "`_strip_comments` は、本文の終わりまで `_strip_comments_at` を呼ぶループだけにする。"
+        ],
+        "claim": "`_strip_comments` は本文を先頭から終わりまで進めるだけになり、文字列とコメントの読み方を知らなくてよくなる。1 か所分の処理は `_strip_comments_at` が受け持つ。",
+        "commit": {
+          "subject": "move the per-position step out of _strip_comments",
+          "problem": "_strip_comments handled strings, line comments and block comments in one deeply nested loop.",
+          "improvement": "The loop now only advances through the text, and _strip_comments_at handles what is found at each position."
+        }
+      }
+    }
+  ]
+}

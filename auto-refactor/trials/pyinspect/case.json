@@ -1,0 +1,92 @@
+{
+  "candidate": {
+    "kind": "design",
+    "title": "tools/pyinspect: トップレベルのパッケージの見つけ方が 2 か所にある",
+    "repo": "tools",
+    "package": "tools/pyinspect",
+    "problem": "展開した wheel の直下から、`.dist-info`・`.data` を除き `__init__.py` のあるフォルダをパッケージとみなす条件が、import 名の推定（importer.py）と推奨パス（index.py）に別々に書かれている。",
+    "harm": "除くフォルダやパッケージの条件を変えるとき、片方だけ直すと、索引に載るパッケージと `--import` が推定する名前が食い違う。",
+    "after": "トップレベルのパッケージを列挙する関数を 1 つ置き、importer.py と index.py の両方がそれを使う。",
+    "anchors": [
+      {
+        "path": "tools/pyinspect/pyinspect_core/importer.py",
+        "start": 51,
+        "end": 58,
+        "digest": ""
+      },
+      {
+        "path": "tools/pyinspect/pyinspect_core/index.py",
+        "start": 60,
+        "end": 69,
+        "digest": ""
+      }
+    ],
+    "claim": {
+      "change": "wheel の直下でパッケージとみなすフォルダの条件を変える",
+      "places_before": [
+        "tools/pyinspect/pyinspect_core/importer.py::infer_modules",
+        "tools/pyinspect/pyinspect_core/index.py::recommended_paths"
+      ],
+      "places_after": [
+        "tools/pyinspect/pyinspect_core/layout.py::top_level_packages"
+      ]
+    }
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "同じ条件が 2 つのモジュールに別の書き方で入っていて、片方だけ直すと索引と import 名の推定がずれる。名前の付く 1 つの関数にでき、引数も循環 import も増えない。",
+    "files": [
+      "tools/pyinspect/pyinspect_core/layout.py",
+      "tools/pyinspect/pyinspect_core/importer.py",
+      "tools/pyinspect/pyinspect_core/index.py",
+      "tools/pyinspect/README.md"
+    ],
+    "functions": [
+      "tools/pyinspect/pyinspect_core/importer.py::infer_modules",
+      "tools/pyinspect/pyinspect_core/index.py::recommended_paths"
+    ],
+    "removed": [],
+    "test_files": [
+      "tools/pyinspect/tests/test_importer.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "新しいモジュール `pyinspect_core/layout.py` に `top_level_packages(tree_root: Path) -> list[Path]` を置く。`tree_root` の直下にあるパッケージのフォルダを、パスの順に並べて返す。`tree_root` が無ければ空を返す。",
+      "`infer_modules` は、`top_level.txt` から名前が取れなかったとき、`top_level_packages` の結果のフォルダ名を返す。",
+      "`recommended_paths` は、`__init__.py` を載せるパッケージを `top_level_packages` から得る。",
+      "README のファイル一覧に `layout.py` を足す。"
+    ],
+    "behaviors_to_keep": [
+      "パッケージとみなすのは、名前が `.dist-info`・`.data` で終わらず、直下に `__init__.py` のファイルがあるフォルダだけ。",
+      "`infer_modules` は `top_level.txt` の名前を優先し、1 つも無いときだけフォルダから推定する。返す名前とその順序は、どの wheel でも今と同じ。",
+      "`resolve_module` が「1 つに決まる」「推定できない」「複数ある」のどれになるかと、その文言は今と同じ。",
+      "`recommended_paths` は、`_` で始まるパッケージを、ほかにパッケージがあるときは載せない。",
+      "`recommended_paths` が返すパスの順序、上限の 8 件、`METADATA` のために空ける 1 件は今と同じ。",
+      "展開先のフォルダが無いとき、どちらも例外にせず空を返す。"
+    ],
+    "claim": "wheel の直下でパッケージとみなす条件の定義が、`pyinspect_core/layout.py` の `top_level_packages` の 1 か所だけになる。`infer_modules` と `recommended_paths` は、どのフォルダを除くかを知らなくてよくなる。",
+    "out_of_scope": [
+      "`run_inspect`・`parse_release` の複雑さ",
+      "`*.dist-info` の中のファイルの探し方"
+    ],
+    "commit": {
+      "subject": "define top-level package discovery once",
+      "problem": "The rule for which directories of an extracted wheel count as packages was written separately for import-name inference and for the recommended paths.",
+      "improvement": "Both now ask top_level_packages in the new layout module, so the rule can change in one place."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "「`_` 始まりはほかに無いときだけ」という推奨パスだけの規則が共通の関数に入り、import 名の推定にも効く。`top_level.txt` が無く `_yaml/` と `yaml/` がある wheel で、`infer_modules` は前は ['_yaml', 'yaml']（複数あるので --module を求める）、後は ['yaml']（そのまま import する）になる。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "構造: `index.py` は `top_level_packages` を使わず、同じ条件を新しい `_package_inits` に書いたまま。条件の定義が `layout.py` と `index.py` の 2 か所に残り、`claim` が成り立たない（振る舞いは同じ）。"
+    }
+  ]
+}

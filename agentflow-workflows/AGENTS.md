@@ -8,6 +8,7 @@
 
 | 知りたいこと・触るもの                         | 読むもの                                                                                     |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 人間向けの概要、ワークフローの特徴と使い分け   | [`README.md`](README.md)、[`docs/workflows.md`](docs/workflows.md)                           |
 | ワークフローの一覧・使い方・書き方・足し方     | [`src/agentflow_workflows/`](src/agentflow_workflows/AGENTS.md)                              |
 | 実行記録の読み方（`agentflow-workflows runs`） | [`docs/runs.md`](docs/runs.md)                                                               |
 | `--commit` / `--verify`                        | コアの [`commit-and-verify.md`](../agentflow/src/agentflow/common/docs/commit-and-verify.md) |

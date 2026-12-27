@@ -32,7 +32,7 @@
 - `test_contract.py` の共通テストに `run()` を登録する。反復するワークフローは `_LOOPS`、単発のワークフローは `_WORKFLOWS` に登録する
 - 反復するワークフローは `run()` で `common.run_record.RunRecorder`（目標・workdir・state ファイル名・`config.path`・`argv`・`log_file`）を作り、`run_loop(recorder=)` に渡す（[実行記録](../../../agentflow/src/agentflow/common/docs/run-records.md)）
 - 標準出力を完全一致で比べる `test_output.py` では、`conftest.py` の `capture_stdout` が実行記録の行の `run_id` と実行ディレクトリを `<run_id>` / `<run_dir>` に置き換える。期待値には開始行（`実行 ID: <run_id>（記録: <run_dir>）`）と終了行を入れる
-- フォルダに `AGENTS.md` と `CLAUDE.md`（`@./AGENTS.md`）を置き、この表に追記する
+- フォルダに `AGENTS.md` と `CLAUDE.md`（`@./AGENTS.md`）を置き、この表に追記する。人間向けの [`README.md`](../../README.md) の表と [`docs/workflows.md`](../../docs/workflows.md) にも足す
 
 ## テスト
 

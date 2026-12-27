@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from platform import system
 
@@ -10,6 +11,8 @@ import yaml
 
 from ...runner import relay
 from .backends.launchd import LAUNCH_AGENT_OPTION
+from .backends.schtasks import SCHEDULED_OPTION
+from .backends.systemd import SCHEDULED_ENV
 from .config import load_config
 from .fire import fire
 from .sync import scheduler_backend, sync as sync_jobs
@@ -59,10 +62,18 @@ def run(
     config: Path = typer.Argument(..., help="時刻トリガーの設定YAMLのパス"),
     job_name: str = typer.Argument(..., help="実行するジョブ名"),
     launch_agent: bool = typer.Option(False, LAUNCH_AGENT_OPTION, hidden=True),
+    scheduled: bool = typer.Option(False, SCHEDULED_OPTION, hidden=True),
 ) -> None:
     """有効なジョブを設定ファイルから読み込んで1回実行する。"""
+    # 子に引き継ぐと、ジョブの中から呼んだ timer run までスケジューラーの起動と記録される。
+    from_systemd = os.environ.pop(SCHEDULED_ENV, None) is not None
     try:
-        fired = fire(config, job_name, handle_sigterm=launch_agent and system() == "Darwin")
+        fired = fire(
+            config,
+            job_name,
+            source="scheduler" if launch_agent or scheduled or from_systemd else "manual",
+            handle_sigterm=launch_agent and system() == "Darwin",
+        )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         typer.echo(f"エラー ({config.resolve()}): {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -70,12 +81,9 @@ def run(
         typer.echo(f"実行をスキップしました ({job_name}): 無効または設定なし")
         return
 
-    result = fired.result
-    relay(result)
-    if result.launch_error is not None:
-        typer.echo(f"起動エラー ({job_name}): {result.launch_error}", err=True)
-    elif result.timed_out:
-        typer.echo(f"タイムアウト ({job_name}): {fired.job.timeout_seconds:g} 秒", err=True)
+    relay(fired.result)
+    if fired.detail:
+        typer.echo(fired.detail, err=True)
     if fired.exit_code:
         raise typer.Exit(code=fired.exit_code)
 

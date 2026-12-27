@@ -138,7 +138,8 @@ def test_build_units(adapter, schedule, trigger):
     service, timer = systemd.build_units(job("job", **schedule), config)
     assert timer == f"[Timer]\n{trigger}AccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n"
     assert service.startswith(
-        "[Service]\nType=oneshot\nEnvironment=PATH=/usr/bin:/bin:/usr/sbin:/sbin\nExecStart="
+        "[Service]\nType=oneshot\nEnvironment=PATH=/usr/bin:/bin:/usr/sbin:/sbin\n"
+        "Environment=AUTOMATION_TIMER_SCHEDULED=1\nExecStart="
     )
     assert "job\n" not in service.split("ExecStart=")[0]
 

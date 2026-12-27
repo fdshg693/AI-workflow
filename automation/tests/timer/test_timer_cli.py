@@ -25,6 +25,7 @@ from automation.triggers.timer.backends.launchd import (
     build_plist,
 )
 from automation.triggers.timer.config import load_config
+from automation.triggers.timer.history import History
 
 runner = CliRunner()
 
@@ -180,7 +181,7 @@ def test_windows_sync_preserves_actions_and_failure_codes(tmp_path, monkeypatch,
         assert result.exit_code == 0
         assert calls[1][1:5] == ["/Create", "/TN", r"\Automation\old", "/TR"]
         assert calls[2][1:5] == ["/Create", "/TN", r"\Automation\new", "/TR"]
-        assert "automation.cli timer run --" in calls[2][5]
+        assert "automation.cli timer run --scheduled --" in calls[2][5]
         assert "エラー (old)" in result.stderr
         assert "作成: new" in result.stdout
 
@@ -345,3 +346,109 @@ def test_run_enables_sigterm_handling_only_for_launch_agent(
     result = runner.invoke(cli.app, argv)
     assert result.exit_code == (7 if handle_sigterm else 0), result.output
     assert "--launch-agent" not in runner.invoke(cli.app, ["timer", "run", "--help"]).stdout
+
+
+def run_history(path: Path) -> History:
+    config = load_config(path)
+    return History(config.history_dir, config.keep_runs)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "outcome", "exit_code", "log"),
+    [
+        ({}, "success", 0, "configured"),
+        (
+            {"command": [sys.executable, "-c", "import sys; print('out'); sys.exit('err')"]},
+            "failed",
+            1,
+            "err",
+        ),
+        (
+            {
+                "command": [
+                    sys.executable,
+                    "-c",
+                    "import time; print('partial', flush=True); time.sleep(9)",
+                ],
+                "timeout_seconds": 1,
+            },
+            "timeout",
+            124,
+            "タイムアウト (job): 1 秒",
+        ),
+        ({"command": ["/missing/executable"]}, "launch_error", 1, "起動エラー (job)"),
+    ],
+)
+def test_run_records_outcome_and_log(tmp_path, overrides, outcome, exit_code, log) -> None:
+    path = write_config(tmp_path / "jobs.yaml", [make_job("job", **overrides)])
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "job"])
+    assert result.exit_code == exit_code
+    history = run_history(path)
+    [run] = history.runs(limit=20)
+    assert (run.job_name, run.source) == ("job", "manual")
+    assert (run.outcome, run.exit_code) == (outcome, exit_code)
+    assert run.finished_at >= run.started_at
+    contents = history.log_path(run).read_text(encoding="utf-8")
+    assert log in contents
+    if outcome == "timeout":
+        assert "partial" in contents
+
+
+def test_run_records_stop_request_separately_from_failure(tmp_path, monkeypatch) -> None:
+    path = write_config(tmp_path / "jobs.yaml", [make_job("job")])
+    monkeypatch.setattr(
+        fire_module, "run_command", lambda *args, **kwargs: RunResult(returncode=-15, stopped=True)
+    )
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "job"])
+    assert result.exit_code == 143
+    assert [run.outcome for run in run_history(path).runs(limit=20)] == ["stopped"]
+
+
+@pytest.mark.parametrize("marker", ["--launch-agent", "--scheduled", "environment"])
+def test_run_records_scheduler_as_source_without_leaking_it_to_the_job(
+    tmp_path, monkeypatch, marker
+) -> None:
+    script = "import os; print('AUTOMATION_TIMER_SCHEDULED' in os.environ)"
+    path = write_config(
+        tmp_path / "jobs.yaml", [make_job("job", command=[sys.executable, "-c", script])]
+    )
+    options = [marker]
+    if marker == "environment":
+        monkeypatch.setenv("AUTOMATION_TIMER_SCHEDULED", "1")
+        options = []
+    result = runner.invoke(cli.app, ["timer", "run", *options, "--", str(path), "job"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == "False"
+    assert [run.source for run in run_history(path).runs(limit=20)] == ["scheduler"]
+
+
+@pytest.mark.parametrize("jobs", [[], [make_job("job", enabled=False)]])
+def test_skipped_run_is_not_recorded(tmp_path, jobs) -> None:
+    path = write_config(tmp_path / "jobs.yaml", jobs)
+    assert runner.invoke(cli.app, ["timer", "run", str(path), "job"]).exit_code == 0
+    assert not load_config(path).history_dir.exists()
+
+
+@pytest.mark.parametrize("broken", ["directory", "database", "log"])
+def test_history_failure_does_not_change_the_job_result(tmp_path, monkeypatch, broken) -> None:
+    command = [sys.executable, "-c", "import sys; print('ran'); sys.exit(8)"]
+    path = write_config(tmp_path / "jobs.yaml", [make_job("job", command=command)])
+    directory = load_config(path).history_dir
+    if broken == "directory":
+        directory.write_text("file")
+    elif broken == "database":
+        directory.mkdir()
+        (directory / "history.db").write_bytes(b"not a database" * 100)
+    else:
+
+        def fail(*args):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(fire_module, "save_log", fail)
+    result = runner.invoke(cli.app, ["timer", "run", str(path), "job"])
+    assert result.exit_code == 8
+    assert result.stdout.strip() == "ran"
+    assert "実行履歴を書けません" in result.stderr
+    if broken == "log":
+        [run] = run_history(path).runs(limit=20)
+        assert (run.outcome, run.exit_code, run.log_file) == ("failed", 8, None)

@@ -133,7 +133,7 @@ def test_command_task_registers_absolute_entry_and_config_path(
             "/TN",
             "\\Automation\\日本語 ジョブ",
             "/TR",
-            f'"{executable}" -I -m automation.cli timer run -- "{config.resolve()}" "日本語 ジョブ"',
+            f'"{executable}" -I -m automation.cli timer run --scheduled -- "{config.resolve()}" "日本語 ジョブ"',
             *expected,
             "/F",
         ]

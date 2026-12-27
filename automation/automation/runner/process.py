@@ -21,6 +21,8 @@ class RunResult:
     stdout: bytes = b""
     stderr: bytes = b""
     timed_out: bool = False
+    stopped: bool = False
+    """``handle_sigterm`` で受けた停止要求により止めた。子が自分で SIGTERM により終わった場合は偽。"""
     launch_error: OSError | None = None
 
 
@@ -32,6 +34,7 @@ def run_command(
     handle_sigterm: bool = False,
 ) -> RunResult:
     """シェルを使わず同期実行する。タイムアウト時は子プロセスも終了する。"""
+    stopped = False
     # 子孫が出力ハンドルを継承しても終了待ちがパイプの EOF に依存しない。
     with TemporaryFile() as stdout, TemporaryFile() as stderr:
         try:
@@ -40,7 +43,9 @@ def run_command(
 
                 returncode = run_in_job(argv, cwd, timeout_seconds, stdout, stderr)
             else:
-                returncode = _run_posix(argv, cwd, timeout_seconds, stdout, stderr, handle_sigterm)
+                returncode, stopped = _run_posix(
+                    argv, cwd, timeout_seconds, stdout, stderr, handle_sigterm
+                )
         except OSError as exc:
             return RunResult(launch_error=exc)
         except subprocess.TimeoutExpired:
@@ -52,6 +57,7 @@ def run_command(
             stdout=stdout.read(),
             stderr=stderr.read(),
             timed_out=returncode is None,
+            stopped=stopped,
         )
 
 
@@ -62,7 +68,8 @@ def _run_posix(
     stdout: BinaryIO,
     stderr: BinaryIO,
     handle_sigterm: bool,
-) -> int:
+) -> tuple[int, bool]:
+    """終了コードと、停止要求で止めたかどうかを返す。"""
     process: subprocess.Popen | None = None
     stopping = False
 
@@ -96,7 +103,7 @@ def _run_posix(
     finally:
         if previous is not None:
             signal.signal(signal.SIGTERM, previous)
-    return -signal.SIGTERM if stopping else returncode
+    return (-signal.SIGTERM if stopping else returncode), stopping
 
 
 def _kill_group(process: subprocess.Popen) -> None:

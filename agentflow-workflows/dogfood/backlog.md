@@ -9,6 +9,7 @@
 ## agentflow 自身の改善（findings から）
 
 - **agy の途中の発話を、中断した回にも残す** — 応答が終わるまで溜めるので、タイムアウトした回の本文が画面と記録から消える。copilot コアの `emit_partial` と同じく、キャンセル時に溜めた分を 1 回流す（場所は `_flush_pending_tools` を呼んでいる `finally`）
+- **claude コアの検索の拒否を、保護ファイルが検索範囲にあるときだけにする** — `protected_hit()` はファイル名と glob だけを比べるので、`config.toml` が作業ディレクトリの外にあっても `**/*` の Glob を拒否する。sonnet の実行で最初の Glob が拒否された（エージェントは直接 Read して続けた）。`path` を基点に範囲を決め、`..` を含む pattern は今のまま止める。範囲の中にある `todo.json` などへの拒否は変えない
 - **ツールの結果を実モデルで見る（cursor・copilot・codex・cline）** — 単体テストだけで、実モデルでは未確認。それぞれのコアを次に使う回で `runs show <run_id> --iteration N --events` を見て、結果の行と中身が出ていれば消す。このためだけに走らせなくてよい
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける

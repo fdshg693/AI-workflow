@@ -5,7 +5,7 @@ status: drafting
 
 # 待つ・止める・聞き直す処理の共通化 ラフプラン
 
-分類: 部品整理。`agentflow-loop-split` の後にやる（反復ループに組み込む部分があるため）。
+分類: 部品整理。待っていた反復ループの分割は 2026-12-28 に済んだので、着手できる。
 
 ## 何がしたいか（ざっくり）
 
@@ -32,6 +32,14 @@ status: drafting
 3. **答えの受け取り**: 最後の `json` ブロックを取り出し、検証に落ちたら聞き直す。
 
 `auto_refactor` はこの 3 つを使う形に直す。候補の破棄（`CycleFailed`）、台帳、途中で落ちたときの費用の数え方は、`auto_refactor` に残す。反復ループには 1 と 2 を組み込み、`--max-total-cost-usd` を足す。
+
+## 反復ループに組み込む場所
+
+`agentflow/src/agentflow/common/loop.py` は、起動する人が選ぶものを `LoopOptions`、反復をまたぐ状態を内部クラス `_Loop` に持つ。
+
+- **予算**: `command.py` の引数、`LoopOptions` の 1 項目、`_Loop` の「次へ進むか」の判定（`_check_progress()` の近く）。新しい終わり方なので `run_record.py` の `StopReason` にも足す。2 つのランナーの `run()` は直さない。
+- **待ち方**: エージェントを呼んで記録する `_Loop._call_agent()`。今は `_execute()` が失敗を `agent_failed` にする。やり直す回の記録（`save_call` / `save_result`）をどう残すかは未定。
+- 終わり方ごとの画面・終了コード・記録は `test_loop_endings.py` が固定している。新しい終わり方はここに足す。
 
 ## 一緒に片付けるか迷っているもの: 子プロセスの止め方
 

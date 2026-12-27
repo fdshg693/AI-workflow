@@ -5,7 +5,7 @@ steps: # 上から実行順
   01-pin-endings: done
   02-options-and-hooks: done
   03-split-iterate: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # 反復ループの分割 実装プラン - 概要

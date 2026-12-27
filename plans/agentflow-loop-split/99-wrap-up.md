@@ -8,10 +8,15 @@ type: Plan Step
 
 ## 報告事項
 
-- [ ] `agentflow-run-control` のラフプランが「`agentflow-loop-split` の後にやる」と書いている。このプランを消すときに、待つ条件が済んだことに直す
-- [ ] 実際のエージェントでの確認中に、claude コアで作業ディレクトリ全体の Glob（`**/*`）がフックに拒否された。エージェントの説明では、アプリ専用の `config.toml` が対象に含まれるため。その設定ファイルは作業ディレクトリの外にあった。原因は未調査で、このプランの変更とは別の話
+- [x] `agentflow-run-control` のラフプランの待つ条件を済んだことに直し、ループに組み込む場所を書き写した → `plans/agentflow-run-control/`
+- [x] 実際のエージェントで `**/*` の Glob がフックに拒否された — 原因は claude コアの `protected_hit()` が場所を見ずに名前だけで判定すること → `agentflow-workflows/dogfood/backlog.md`
 
 ## 完了記録
+
+### 全体
+
+- 要件はすべて満たした。反復に選択肢を足すときに直すのは `command.py`・`LoopOptions`・使う処理の 3 か所になり、ループの本体は `_Loop` に分かれた。
+- Step 1 で終わり方ごとのテストを足し（`4b238d0`）、Step 2 で引数をまとめ（`34a9afc`）、Step 3 で本体を分けた（`b852070`）。
 
 ### Step 3
 

@@ -7,7 +7,7 @@ steps: # 上から実行順
   03-review-followup: done
   04-test-inputs: done
   05-measure: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # 自動リファクタの仕組みの改善 実装プラン - 概要

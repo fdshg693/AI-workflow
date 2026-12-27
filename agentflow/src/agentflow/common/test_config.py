@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from agentflow.common.ask import AskLimits
 from agentflow.common.config import (
     WorkflowSpec,
     load_config,
@@ -229,6 +230,9 @@ def test_provider_parsed_by_core(mixed):
             "git.commit_branch_prefixes",
         ),
         ("[cores.claude]", "[git]\nother = 1\n[cores.claude]", "git.other"),
+        ("[cores.claude]", "[ask]\nenabled = true\n[cores.claude]", "ask.enabled"),
+        ("[cores.claude]", "[ask]\ntimeout_minutes = 0\n[cores.claude]", "ask.timeout_minutes"),
+        ("[cores.claude]", "[ask]\nmax_questions = 1.5\n[cores.claude]", "ask.max_questions"),
     ],
 )
 def test_invalid_config(mixed, old, new, key):
@@ -274,6 +278,13 @@ def test_commit_branch_prefixes_default_and_override(mixed):
         encoding="utf-8",
     )
     assert load(mixed).commit_branch_prefixes == ("agent/", "bot/")
+
+
+def test_ask_limits_default_and_override(mixed):
+    mixed.write_text(MIXED, encoding="utf-8")
+    assert load(mixed).ask == AskLimits(timeout_minutes=30, max_questions=5)
+    mixed.write_text(MIXED + "\n[ask]\ntimeout_minutes = 0.5\n", encoding="utf-8")
+    assert load(mixed).ask == AskLimits(timeout_minutes=0.5, max_questions=5)
 
 
 def _only_todo_runner() -> str:

@@ -1,9 +1,15 @@
+import dataclasses
 import json
+import subprocess
+import threading
+import time
 from pathlib import PurePosixPath
 
 import anyio
 import pytest
 
+from agentflow.common import ask
+from agentflow.common.ask import AskChannel, AskLimits, RunLock, read_asks
 from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentEvent, AgentResult, CoreCapabilities
@@ -19,6 +25,7 @@ from agentflow.common.run import (
     summarize_input,
 )
 from agentflow.common.run_record import RunContext
+from agentflow.common.test_ask import answer_next, put
 
 CONFIG = """
 [models]
@@ -444,3 +451,154 @@ def test_default_log_dir_is_the_self_ignoring_state_dir(tmp_path, monkeypatch):
     state = tmp_path.resolve() / ".agentflow"
     assert (state / ".gitignore").read_text(encoding="utf-8") == "*\n"
     assert len(rows(state / "logs" / "agent.jsonl")) == 1
+
+
+# --- 起動者への質問（ask） ---
+
+QUESTION = {"question": "色は", "options": [{"label": "赤"}, {"label": "青"}], "fallback": "赤"}
+
+
+@pytest.fixture
+def channel(tmp_path):
+    lock = RunLock(tmp_path / "asks")
+    yield AskChannel(tmp_path / "asks", hint="answer {number}")
+    lock.release()
+
+
+def later(seconds, work):
+    timer = threading.Timer(seconds, work)
+    timer.daemon = True
+    timer.start()
+
+
+def outcomes(channel):
+    return [e.answer and e.answer.outcome for e in read_asks(channel.asks_dir)]
+
+
+def test_waiting_for_an_answer_does_not_count_as_timeout(tmp_path, channel):
+    step = FakeStep(asks=[QUESTION], writes={"a.txt": "x"})
+    core, resolved, workdir, log = setup(tmp_path, [step], timeout=0.6)
+    later(1.5, lambda: answer_next(channel.asks_dir, selected=[2]))
+    events = []
+    result = go(resolved, workdir, log, ask=channel, on_event=events.append)
+    assert result.status == "success" and core.replies == ["選択: 青"]
+    assert [(e.kind, e.text) for e in events] == [("question", "色は"), ("answer", "青")]
+    assert events[0].data["hint"] == "answer 1"
+
+
+def test_timeout_resumes_after_the_answer(tmp_path, channel):
+    """待った分だけ延ばす。重なった質問でも二重には延ばさず、答えの後は残りの時間で切れる。"""
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=30)], timeout=1)
+
+    def ask_twice(request):
+        for _ in range(2):
+            put(channel.asks_dir, call_id=request.ask.args[4].split("=")[1])
+
+    resolved.core.steps[0].action = ask_twice
+    later(1.5, lambda: answer_next(channel.asks_dir, 2, selected=[1]))
+    started = time.monotonic()
+    assert go(resolved, workdir, log, ask=channel).status == "timeout"
+    assert 2.2 < time.monotonic() - started < 4
+    assert outcomes(channel) == ["answered", "answered"]
+
+
+def test_dead_server_does_not_stop_the_clock_forever(tmp_path, channel, monkeypatch):
+    """サーバーが時間切れを書かずに消えても、run_agent が代わりに書いて時計を動かし直す。"""
+    monkeypatch.setattr(ask, "GRACE_SECONDS", 0.2)
+    channel = dataclasses.replace(channel, limits=AskLimits(timeout_minutes=0.01))
+    step = FakeStep(delay=30)
+    _, resolved, workdir, log = setup(tmp_path, [step], timeout=1)
+
+    def ask_and_kill_server(request):
+        pipe = subprocess.PIPE
+        with subprocess.Popen(
+            [request.ask.command, *request.ask.args], stdin=pipe, stdout=pipe
+        ) as server:
+            params = {"name": "ask", "arguments": QUESTION}
+            message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+            server.stdin.write(json.dumps(message).encode() + b"\n")
+            server.stdin.flush()
+            while not read_asks(channel.asks_dir):
+                time.sleep(0.02)
+            server.kill()
+
+    step.action = ask_and_kill_server
+    assert go(resolved, workdir, log, ask=channel).status == "timeout"
+    assert outcomes(channel) == ["timeout"]
+
+
+def test_open_questions_are_cancelled_when_the_call_ends(tmp_path, channel):
+    def leave_question(request):
+        put(channel.asks_dir, call_id=request.ask.args[4].split("=")[1])
+
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(action=leave_question)])
+    events = []
+    assert go(resolved, workdir, log, ask=channel, on_event=events.append).status == "success"
+    assert outcomes(channel) == ["cancelled"]
+    assert [e.kind for e in events] == ["question", "answer"]
+
+
+def test_outer_cancel_while_waiting(tmp_path, channel):
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(asks=[QUESTION])])
+
+    async def main():
+        with anyio.move_on_after(0.8) as scope:
+            await run_agent(
+                resolved,
+                prompt="p",
+                system_prompt=None,
+                workdir=workdir,
+                access="read-only",
+                log_file=log,
+                on_event=None,
+                ask=channel,
+            )
+        return scope.cancelled_caught
+
+    assert anyio.run(main)
+    assert outcomes(channel) == ["cancelled"] and rows(log)[0]["outcome"] == "cancelled"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), TimeoutError("http"), KeyboardInterrupt()])
+def test_core_errors_are_not_wrapped_in_a_group(tmp_path, channel, error):
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(raise_exc=error)])
+    with pytest.raises(type(error)) as caught:
+        go(resolved, workdir, log, ask=channel)
+    assert caught.value is error
+    [row] = rows(log)
+    cancelled = isinstance(error, KeyboardInterrupt)
+    assert row["error"] == (None if cancelled else f"{type(error).__name__}: {error}")
+
+
+def test_listener_error_stops_the_call(tmp_path, channel):
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(asks=[QUESTION])])
+
+    def broken(event):
+        if event.kind == "question":
+            raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        go(resolved, workdir, log, ask=channel, on_event=broken)
+    assert outcomes(channel) == ["cancelled"]
+
+
+def test_core_without_ask_is_rejected(tmp_path, channel):
+    caps = CoreCapabilities(can_disable_shell=True, protection="post-check", system_prompt="native")
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep()], capabilities=caps)
+    with pytest.raises(ValueError, match="fake .*質問"):
+        go(resolved, workdir, log, ask=channel)
+    assert core.requests == [] and go(resolved, workdir, log).status == "success"
+    assert core.requests[0].ask is None
+
+
+def test_questions_are_shown_by_every_printer(capsys, channel):
+    question = put(channel.asks_dir)
+    asked = AgentEvent("question", question.question, {"question": question, "hint": "run this"})
+    answered = AgentEvent("answer", "青", {"question": question})
+    for printer in (print_event, print_results, print_final):
+        printer(asked)
+        printer(answered)
+        out, err = capsys.readouterr()
+        shown = err if printer is print_final else out
+        assert "どちらにしますか" in shown and "run this" in shown and "[答え] 質問 1: 青" in shown
+        assert printer is not print_final or out == ""  # 最後の応答だけを渡せるように

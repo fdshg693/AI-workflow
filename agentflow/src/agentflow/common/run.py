@@ -7,17 +7,19 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import anyio
 
 from agentflow.common import protect, run_log
+from agentflow.common.ask import WATCH_SECONDS, AskChannel, AskWatcher, format_event
 from agentflow.common.config import Resolved
-from agentflow.common.interface import Access, AgentEvent, AgentRequest, AgentResult
+from agentflow.common.interface import Access, AgentEvent, AgentRequest, AgentResult, Core
 from agentflow.common.paths import default_log_file, prepare_log_dir, state_protected_paths
 from agentflow.common.run_record import RunContext
 
@@ -106,6 +108,9 @@ def print_event(event: AgentEvent) -> None:
     """
     if event.kind in ("final", "tool_result"):
         return
+    if event.kind in ("question", "answer"):
+        print(format_event(event), flush=True)
+        return
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
     tool_input = event.data.get("input") if event.kind == "tool" else None
     print(f"{label}{event.text}" + (f" {tool_input}" if tool_input else ""), flush=True)
@@ -124,11 +129,66 @@ def print_final(event: AgentEvent) -> None:
     """最後の応答だけを、見出しを付けずに標準出力へ出す（ほかのコマンドへそのまま渡せるように）。
 
     成功以外の result は標準エラーに出す。認証エラーなどの具体的な原因が、ここにしか載らないコアがあるため。
+    質問と答えも標準エラーに出す。答えを待っていることが分からないと困るため。
     """
     if event.kind == "final":
         print(event.text, flush=True)
     elif event.kind == "result" and event.data.get("status") != "success":
         print(f"  result: {event.text}", file=sys.stderr, flush=True)
+    elif event.kind in ("question", "answer"):
+        print(format_event(event), file=sys.stderr, flush=True)
+
+
+async def _run_core(
+    core: Core,
+    request: AgentRequest,
+    scope: anyio.CancelScope,
+    watcher: AskWatcher | None,
+    emit: Callable[[AgentEvent], None],
+) -> AgentResult:
+    """コアを動かす。質問を使うなら並べて見張り、答えを待つ質問がある間は scope の期限を止める。
+
+    終わり方によらず、残った質問は取り消す。
+    """
+    if watcher is None:
+        return await core.run(request)
+
+    async def watch() -> None:
+        left: float | None = None  # 止めている間だけ、止めた時点の残り秒数
+        while True:
+            watcher.poll(emit)
+            if watcher.pending and left is None:
+                left = scope.deadline - anyio.current_time()
+                scope.deadline = math.inf
+            elif not watcher.pending and left is not None:
+                scope.deadline = anyio.current_time() + left
+                left = None
+            await anyio.sleep(WATCH_SECONDS)
+
+    result: AgentResult | None = None
+    error: BaseException | None = None
+
+    async def guard(work: Awaitable[AgentResult | None]) -> None:
+        """先に終わったほうが、もう一方を止める。例外は ExceptionGroup に包まれないよう、外へ出てから投げる。"""
+        nonlocal result, error
+        try:
+            result = await work
+        except anyio.get_cancelled_exc_class():
+            raise
+        except BaseException as exc:
+            error = error or exc
+        tasks.cancel_scope.cancel()
+
+    try:
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(guard, watch())
+            await guard(core.run(request))
+        if error is not None:
+            raise error
+        assert result is not None
+        return result
+    finally:
+        watcher.close(emit)
 
 
 async def run_agent(
@@ -143,6 +203,7 @@ async def run_agent(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     run_context: RunContext | None = None,
+    ask: AskChannel | None = None,
 ) -> AgentResult:
     """resolved（Config.resolve_component の戻り値）のコアで 1 回実行する。
 
@@ -153,12 +214,16 @@ async def run_agent(
     - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
     - 結果の text が空でなければ、最後の応答として final イベントを 1 回流す（上限で止まった回も。例外の回は流さない）
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
+    - ask を渡すと、エージェントが起動者に質問できる（docs/ask.md）。答えを待つ間はタイムアウトに数えない。
+      質問ツールを渡せないコア（capabilities.ask が False）では ValueError にする
     """
     core = resolved.core
     if writable_paths is not None and not core.capabilities.write_scope:
         raise ValueError(
             f"コア {core.name} は書き込み範囲の制限（writable_paths）に対応していません"
         )
+    if ask is not None and not core.capabilities.ask:
+        raise ValueError(f"コア {core.name} は起動者への質問（ask）に対応していません")
     log_file = Path(log_file or default_log_file())
     prepare_log_dir(log_file.parent)
     workdir = Path(workdir).resolve()
@@ -189,6 +254,10 @@ async def run_agent(
                 event = _with_short_output(event)
             on_event(event)
 
+    watcher = None
+    if ask is not None:
+        iteration = run_context.iteration if run_context else None
+        watcher = AskWatcher(ask, resolved.component, iteration)
     request = AgentRequest(
         prompt=prompt,
         system_prompt=system_prompt,
@@ -205,6 +274,7 @@ async def run_agent(
         timeout_seconds=resolved.timeout_seconds,
         on_event=handle_event,
         log_dir=log_file.parent,
+        ask=watcher.tool if watcher is not None else None,
     )
     record = run_log.build_record(
         workflow=resolved.workflow,
@@ -224,7 +294,7 @@ async def run_agent(
         scope = None
         try:
             with anyio.fail_after(resolved.timeout_seconds) as scope:
-                result = await core.run(request)
+                result = await _run_core(core, request, scope, watcher, handle_event)
         except TimeoutError:
             if scope is None or not scope.cancel_called:
                 raise  # コア内部の TimeoutError（HTTP など）は失敗として扱う

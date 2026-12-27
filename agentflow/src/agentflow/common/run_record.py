@@ -6,6 +6,7 @@
   終わり方（exit_code・stop_reason・合計）。やり直しを待っている間だけ waiting（理由と再開の予定時刻）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text。
   入力のあるツール呼び出しには、その要約の input も。ツールの結果には、縮めた output と is_error も）
+- asks/: エージェントからの質問と答え（質問を有効にした実行だけ。common/ask.py）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
   prompt.md・system_prompt.md・result.json（`--fix-final-verify` の修正反復なら `fix_final_verify: true`）、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
   prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）、
@@ -19,15 +20,18 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import secrets
 import shutil
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from agentflow.common.ask import ASKS_DIR, RunLock
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.paths import default_log_file, prepare_log_dir
 
@@ -134,6 +138,19 @@ def _write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str) + "\n", "utf-8")
 
 
+def _replace_json(path: Path, data: Any) -> None:
+    """書き終えてから置き換える。動いている間に別のプロセスが読んでも、書きかけを見せない。"""
+    temp = path.with_name(f".{path.name}.tmp")
+    _write_json(temp, data)
+    for _ in range(20):  # Windows では、ほかのプロセスが読んでいる間は置き換えられない
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(temp, path)
+
+
 class RunRecorder:
     """1 回の起動の記録。ワークフローの run() が作って run_loop(recorder=) に渡す。
 
@@ -195,13 +212,23 @@ class RunRecorder:
         self._last_result: dict[str, Any] = {}
         self._counted: int | None = None  # 合計の反復数に入れた最後の反復
         self._cost_known = True
+        self._lock: RunLock | None = None  # 質問を有効にした実行だけ
 
     # --- 起動と終了 ---
-    def start(self, **limits: float) -> None:
-        """実行ディレクトリと meta.json（開始時点）を作り、run_id を表示する。"""
+    @property
+    def asks_dir(self) -> Path:
+        return self.run_dir / ASKS_DIR
+
+    def start(self, *, ask: bool = False, **limits: float) -> None:
+        """実行ディレクトリと meta.json（開始時点）を作り、run_id を表示する。
+
+        ask（質問を有効にした実行）なら、質問の置き場を作り、finish() まで実行が生きている印を持つ。
+        """
         prepare_log_dir(self.run_dir.parent.parent)
         resumed_from = self._find_resumed_run()
         self.run_dir.mkdir(parents=True, exist_ok=False)
+        if ask:
+            self._lock = RunLock(self.asks_dir)
         self._meta.update(
             started_at=_iso(_now()),
             limits=limits,
@@ -243,6 +270,9 @@ class RunRecorder:
             finished_at=_iso(_now()), exit_code=exit_code, stop_reason=stop_reason, error=error
         )
         self._write_meta()
+        # 終わり方を書いた後に放す（読む側が、異常に消えたと取り違えない）
+        if self._lock is not None:
+            self._lock.release()
         print(
             f"実行 ID: {self.run_id} 終了（exit_code={exit_code} stop_reason={stop_reason}）",
             flush=True,
@@ -253,7 +283,7 @@ class RunRecorder:
         return self._meta
 
     def _write_meta(self) -> None:
-        _write_json(self.run_dir / META_FILE, self._meta)
+        _replace_json(self.run_dir / META_FILE, self._meta)
 
     # --- 反復 ---
     def iteration_dir(self, iteration: int) -> Path:
@@ -405,6 +435,10 @@ class RunRecorder:
             elif event.kind == "tool_result":
                 line["output"] = event.data.get("output", "")
                 line["is_error"] = bool(event.data.get("is_error"))
+            elif event.kind in ("question", "answer"):  # 全文は asks/ にある
+                line["ask"] = event.data["question"].number
+                if event.kind == "answer":
+                    line["outcome"] = event.data["answer"].outcome
             with path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(line, ensure_ascii=False) + "\n")
             if on_event is not None:

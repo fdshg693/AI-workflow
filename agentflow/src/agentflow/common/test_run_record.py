@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from agentflow.common.ask import is_running
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.run_record import (
     RunContext,
@@ -405,3 +406,22 @@ def test_waiting_is_in_meta_only_while_waiting(tmp_path):
     recorder.start_waiting("overloaded", 1_800_000_000)
     recorder.finish(None, "cancelled")
     assert "waiting" not in read_json(path)
+
+
+def test_ask_lock_covers_the_run_and_outlives_the_final_meta(tmp_path, monkeypatch):
+    """run_id を見た人が、始まったばかりや終わった直後の実行を「異常に消えた」と取り違えない。"""
+    recorder = make_recorder(tmp_path)
+    seen = []
+    write_meta = RunRecorder._write_meta
+
+    def spy(self):
+        write_meta(self)
+        meta = read_json(self.run_dir / "meta.json")
+        seen.append((meta["stop_reason"], is_running(self.asks_dir)))
+
+    monkeypatch.setattr(RunRecorder, "_write_meta", spy)
+    recorder.start(ask=True)
+    recorder.finish(0, "all_done")
+    assert seen == [(None, True), ("all_done", True)]
+    assert not is_running(recorder.asks_dir)
+    assert not list(recorder.run_dir.glob(".*"))  # 置き換えの一時ファイルを残さない

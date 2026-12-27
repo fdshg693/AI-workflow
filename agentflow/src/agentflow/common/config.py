@@ -1,6 +1,6 @@
 """config.toml の読み込みと検証。
 
-共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]）はここで検証する。
+共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]・[ask]）はここで検証する。
 コア固有の部分（`[cores.<name>]`・`[providers.<p>]`・`limits.<core>`・`options.<core>`）は、
 登録表から引いたコアの parse_* に渡して検証させる。秘密キーの検出はそれより先に設定全体へかける。
 `[workflows.<name>]` の形は、呼び出し側が WorkflowSpec で渡す（コアは個々のワークフローを知らない）。
@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agentflow.common.ask import AskLimits
 from agentflow.common.git_step import DEFAULT_COMMIT_BRANCH_PREFIXES
 from agentflow.common.interface import Core
 from agentflow.common.paths import resolve_config_path
@@ -136,6 +137,9 @@ class Config:
     cores: dict[str, Core] = field(repr=False)
     # `--commit` を許すブランチ名の接頭辞（[git] commit_branch_prefixes）
     commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
+    ask: AskLimits = (
+        AskLimits()
+    )  # 質問を有効にしたときの上限（[ask]）。有効にするかは起動する人が選ぶ
 
     def workflow(self, name: str) -> WorkflowConfig:
         """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時に先に呼んで検査する。"""
@@ -215,7 +219,7 @@ def load_config(
     registry = registry or default_registry()
     c = Checker(path)
     c.no_secrets(data)
-    c.table(data, "config", {"models", "cores", "providers", "workflows", "git"})
+    c.table(data, "config", {"models", "cores", "providers", "workflows", "git", "ask"})
 
     # --- コア ---
     cores: dict[str, Core] = {}
@@ -332,7 +336,16 @@ def load_config(
     if "commit_branch_prefixes" in raw_git:  # 空の配列・空文字は拒む（全ブランチで動いてしまう）
         prefixes = c.string_list(raw_git["commit_branch_prefixes"], "git.commit_branch_prefixes")
 
-    return Config(path, catalog, result, core_configs, providers, cores, prefixes)
+    # --- [ask]（省略可） ---
+    raw_ask = c.table(data.get("ask", {}), "ask", {"timeout_minutes", "max_questions"})
+    ask = AskLimits(
+        **{
+            name: c.positive(value, f"ask.{name}", integer=name == "max_questions")
+            for name, value in raw_ask.items()
+        }
+    )
+
+    return Config(path, catalog, result, core_configs, providers, cores, prefixes, ask)
 
 
 def _component(

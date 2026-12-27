@@ -2,18 +2,20 @@
 
 使う側のパッケージ（`agentflow-workflows` など）と cores の両方から import される。common からどちらも import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`agentflow/AGENTS.md`](../../../AGENTS.md)。
 
-詳しい仕様: [実行記録](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)
+詳しい仕様: [実行記録](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)、[起動者への質問](docs/ask.md)
 
 ## ファイル
 
 - `interface.py` — `AgentRequest` / `AgentResult` / `AgentEvent` / `CoreCapabilities` / `Core`（全コアが継承する ABC。契約は docstring）、`check_core()`（登録時の検査）
 - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
 - `config.py` — `config.toml` の読み込み・検証（`[workflows.<name>]` の形は、使う側が `load_config(workflows=)` に `WorkflowSpec` で渡す。コアに個々のワークフロー名は書かない）、`Config.resolve_component()`、`allowed_catalog()`
-- `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
+- `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む。質問を使うときは、答えを待つ間タイムアウトを止める
 - `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断。引数は、起動する人が選ぶもの（`LoopOptions`。`resolve_loop_options()` が設定と指定から作る）と、ワークフローが渡す処理と文（`LoopHooks`）の 2 つにまとめる。項目ごとの説明はそれぞれの定義にある。実行全体の費用と時間の上限は、次の反復の記録と `prepare` を始める前に `budget.py` で判定する（`prepare` は引継ぎを消すことがあるため）。`--wait` のやり直しは `retry.py` で判定し、`prepare` を呼び直さず同じ反復の中で行う。`run_loop()` は組み合わせの検査と記録の開始・終了を受け持ち、反復の本体と、反復をまたぐ状態（停滞の回数・最後の検証・使った額）は内部クラス `_Loop` が持つ。使う側は `run_loop()` だけを呼ぶ
 - `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`。`resume_note` を渡すと続きにあたる前の実行を `resumed_from` に残す）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（許可した接頭辞のブランチ。既定 `dogfood/`・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
+- `ask.py` — 起動者への質問（`LoopOptions.ask`）の型、置き場 `asks/` の読み書き、実行が生きている印、`run_agent` の見張り、プロンプトに足す文
+- `ask_mcp.py` — 質問ツールを配る stdio の MCP サーバー。コアがエージェントの CLI に起動させる。標準ライブラリだけで書く
 - `env.py` — `.env` の最小ローダ（`paths.env_files()` を順に全部読む。既存の環境変数・先に読んだ値を優先）
 - `paths.py` — 設定・`.env`・ログの場所の解決（`project_root()`・`resolve_config_path()`・`env_files()`・`resolve_log_dir()`・`use_app_dir()`・`.agentflow/.gitignore` の作成・`core_home()`・`state_protected_paths()`）。解決順は[設定とログの場所](#設定とログの場所)
 - `process.py` — CLI を子孫ごと止める部品。新しいプロセスグループで起動する引数（`group_options`）と、グループへのシグナル（`terminate_group`・`kill_group`）。待つ順番と秒数はコアが決める。`verify.py` は同期の処理で、Windows では `taskkill` で木をたどるので使わない
@@ -39,6 +41,7 @@
 | 最後の検証の修正反復で何を頼むか                 | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
 | やり直し（`--wait`）の前に片付けるもの           | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
 | 書き換えさせないファイル（修正反復も同じ）       | 返す `IterationCall` の `protected_paths`                                                          |
+| 質問に答えるコマンドの案内                       | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |
 
 ## 設定とログの場所
 
@@ -69,7 +72,7 @@
 - `loop.py` を変えたら `test_loop_endings.py`（終わり方ごとの画面・終了コード・記録の全体）を流す。期待値が変わるなら、整理ではなく振る舞いの変更として扱う
 - 反復の選択肢を足すときに直すのは 3 か所: `agentflow-workflows` の `command.py`（コマンドラインの定義と `run_todo_loop()` の組み立て）、`LoopOptions` の項目と説明、使う処理。ランナーの `run()` は `LoopOptions` をそのまま渡すので直さない。選択肢どうしの矛盾は `LoopOptions.__post_init__` で断る
 - やり直しのテストは、`run_loop()` の `clock`・`sleep` を差し替えて実際には待たない
-- 実行記録のファイル・表示、`--commit` / `--verify` の挙動を変えたら `docs/` の該当文書を更新する
+- 実行記録のファイル・表示、`--commit` / `--verify`、質問の挙動を変えたら `docs/` の該当文書を更新する
 
 ## テスト
 

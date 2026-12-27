@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-verify-transport: done
-  02-ask-core: todo
+  02-ask-core: done
   03-cli: todo
   04-docs-and-trial: todo
   99-wrap-up: todo

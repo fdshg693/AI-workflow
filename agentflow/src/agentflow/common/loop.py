@@ -11,6 +11,13 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import anyio
 
+from agentflow.common.ask import (
+    AskChannel,
+    AskOptions,
+    ask_guidance,
+    history_prompt,
+    read_asks,
+)
 from agentflow.common.budget import Budget
 from agentflow.common.config import Config, Resolved
 from agentflow.common.git_step import (
@@ -127,6 +134,13 @@ class LoopOptions:
     コアが例外を投げた回はやり直さない。
     """
 
+    ask: AskOptions | None = None
+    """`--ask`。エージェントが起動者に質問し、答えを受け取って同じセッションで続けられるようにする（docs/ask.md）。
+
+    recorder が要る（質問は実行ディレクトリで受け渡す）。答えを待つ時間は 1 回の上限（timeout_seconds）に数えず、
+    max_total_minutes には数える。質問ツールを渡せないコアの回は ValueError になる。
+    """
+
     def __post_init__(self) -> None:
         if self.require_verify and not self.verify:
             raise ValueError("require_verify=True には verify が必要です")
@@ -228,6 +242,8 @@ async def run_loop(
     """
     if options.fix_final_verify and hooks.fix_call is None:
         raise ValueError("fix_final_verify=True には fix_call が必要です")
+    if options.ask is not None and recorder is None:
+        raise ValueError("ask には recorder が必要です")
     if options.commit:
         if recorder is None:
             raise ValueError("commit=True には recorder が必要です")
@@ -253,12 +269,15 @@ async def run_loop(
         "max_total_minutes": options.max_total_minutes,
     }
     recorder.start(
+        ask=options.ask is not None,
         max_iterations=options.max_iterations,
         max_stagnant=options.max_stagnant,
         **{name: value for name, value in totals.items() if value is not None},
     )
     outcome: tuple[int | None, StopReason, str | None] = (None, "error", None)
     try:
+        if options.ask is not None and options.ask.start_hint:
+            print(options.ask.start_hint.replace("{run_id}", recorder.run_id), flush=True)
         code, reason = await loop.run()
         outcome = (code, reason, None)
         return code
@@ -462,6 +481,10 @@ class _Loop(Generic[PostRun]):
     async def _call_agent(self, call: IterationCall, *, fix: bool) -> AgentResult:
         """エージェントを 1 回呼び、プロンプトと結果を記録する。"""
         recorder = self._recorder
+        channel = None
+        if self._options.ask is not None and recorder is not None:
+            channel = self._ask_channel(self._options.ask, recorder)
+            call = _with_ask_prompts(call, channel)
         if recorder is not None:
             recorder.save_call(
                 prompt=call.prompt,
@@ -482,11 +505,21 @@ class _Loop(Generic[PostRun]):
             on_event=self._on_event,
             log_file=self._log_file,
             run_context=recorder.context() if recorder is not None else None,
+            ask=channel,
         )
         self._count_cost(result)
         if recorder is not None:
             recorder.save_result(result)
         return result
+
+    def _ask_channel(self, ask: AskOptions, recorder: RunRecorder) -> AskChannel:
+        minutes = self._options.max_total_minutes
+        return AskChannel(
+            recorder.asks_dir,
+            ask.limits,
+            run_deadline=self._started + minutes * 60 if minutes is not None else None,
+            hint=ask.question_hint.replace("{run_id}", recorder.run_id),
+        )
 
     def _finish_call(self, result: AgentResult, *, fix: bool) -> PostRun | None:
         """最後の呼び出しの後の写しと after_run。写しは古いファイルを消さないので、やり直す前には取らない。
@@ -588,6 +621,17 @@ class _Loop(Generic[PostRun]):
         if remaining:
             print(remaining, flush=True)
         return _End(1, reason)
+
+
+def _with_ask_prompts(call: IterationCall, channel: AskChannel) -> IterationCall:
+    """質問ツールの案内と、この起動でのこれまでの質問と答えを足す。
+
+    セッションは毎回新しいので、答えは呼び出しのたびに渡し直す（同じ反復の中のやり直しも同じ）。
+    """
+    system_prompt = f"{(call.system_prompt or '').rstrip()}\n{ask_guidance(channel.limits)}\n"
+    history = history_prompt(read_asks(channel.asks_dir))
+    prompt = f"{call.prompt.rstrip()}\n\n{history}" if history else call.prompt
+    return replace(call, prompt=prompt, system_prompt=system_prompt.lstrip())
 
 
 def _failure_text(result: AgentResult) -> str:

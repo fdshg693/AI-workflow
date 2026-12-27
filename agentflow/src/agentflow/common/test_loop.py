@@ -1,13 +1,16 @@
 import json
+import time
 from dataclasses import fields, replace
 
 import anyio
 import pytest
 
+from agentflow.common.ask import AskOptions, is_running, read_asks
 from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.loop import (
+    RETRY_NOTE,
     IterationCall,
     LoopHooks,
     LoopOptions,
@@ -15,7 +18,9 @@ from agentflow.common.loop import (
     run_loop,
 )
 from agentflow.common.registry import Registry
-from agentflow.common.run_record import RunRecorder
+from agentflow.common.run import print_event
+from agentflow.common.run_record import RunRecorder, read_events
+from agentflow.common.test_ask import answer_next
 from agentflow.common.test_git_step import git, make_repo
 
 CONFIG = """
@@ -969,3 +974,80 @@ def test_recorder_keeps_limits_after_cli_override(tmp_path, loop_setup):
         for n in (1, 2)
     ]
     assert [r["limits"] for r in results] == [{"max_turns": 3}, {"max_turns": 9}]
+
+
+# --- 起動者への質問（ask） ---
+
+QUESTION = {"question": "色は", "options": [{"label": "赤"}, {"label": "青"}], "fallback": "赤"}
+
+
+def run_ask_loop(tmp_path, call, steps_core, *, answers=1, **overrides):
+    recorder = RunRecorder(
+        "test_loop", goal="g", workdir=tmp_path, state_files=(), log_file=tmp_path / "agent.jsonl"
+    )
+    thread = answer_next(recorder.asks_dir, answers, selected=[2])
+    options = {"ask": AskOptions(), "max_iterations": 2, **overrides}
+    code = run_test_loop(tmp_path, lambda _: call, recorder=recorder, **options)
+    thread.join(20)
+    return recorder, code
+
+
+def test_ask_answers_reach_the_next_iteration(tmp_path, loop_setup, capsys):
+    core, _, call = loop_setup
+    core.steps = [FakeStep(asks=[QUESTION]), FakeStep()]
+    hints = AskOptions(start_hint="wait {run_id}", question_hint="answer {run_id} {number}")
+    recorder, _ = run_ask_loop(tmp_path, call, core, ask=hints, on_event=print_event)
+    first, second = core.requests
+    assert first.prompt == "user" and "色は" in second.prompt and "答え: 青" in second.prompt
+    assert first.system_prompt.startswith("system\n") and "質問ツール" in first.system_prompt
+    saved = (recorder.iteration_dir(2) / "prompt.md").read_text(encoding="utf-8")
+    assert saved == second.prompt
+    out = capsys.readouterr().out
+    assert f"wait {recorder.run_id}\n" in out and f"answer {recorder.run_id} 1\n" in out
+    events = [e for e in read_events(recorder.run_dir) if e["kind"] in ("question", "answer")]
+    assert [(e["kind"], e["ask"], e.get("outcome")) for e in events] == [
+        ("question", 1, None),
+        ("answer", 1, "answered"),
+    ]
+    assert not is_running(recorder.asks_dir)
+
+
+def test_ask_answers_reach_the_retry(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    failed = AgentResult(status="failed", terminal_reason="x", error_kind="overloaded")
+    core.steps = [FakeStep(asks=[QUESTION], result=failed), FakeStep()]
+
+    async def no_sleep(_):
+        clock[0] += 3600
+
+    clock = [time.time()]
+    run_ask_loop(
+        tmp_path,
+        call,
+        core,
+        max_iterations=1,
+        wait=True,
+        max_total_minutes=600,
+        clock=lambda: clock[0],
+        sleep=no_sleep,
+    )
+    assert RETRY_NOTE in core.requests[1].prompt and "答え: 青" in core.requests[1].prompt
+
+
+def test_ask_deadline_is_capped_by_the_total_time(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps = [FakeStep(asks=[QUESTION])]
+    started = time.time()
+    recorder, _ = run_ask_loop(tmp_path, call, core, max_iterations=1, max_total_minutes=2)
+    [entry] = read_asks(recorder.asks_dir)
+    assert entry.question.deadline == pytest.approx(started + 120, abs=5)
+
+
+def test_ask_needs_recorder_and_is_off_by_default(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    with pytest.raises(ValueError, match="recorder"):
+        run_test_loop(tmp_path, lambda _: call, ask=AskOptions())
+    core.steps = [FakeStep()]
+    recorder, _ = run_ask_loop(tmp_path, call, core, answers=0, ask=None, max_iterations=1)
+    assert core.requests[0].ask is None and core.requests[0].system_prompt == "system"
+    assert not recorder.asks_dir.exists()

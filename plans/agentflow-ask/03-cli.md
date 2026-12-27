@@ -40,6 +40,12 @@ todo 系の 2 つのワークフローに `--ask` を足し、質問を待つ・
 
 ## 決定事項・注意点／落とし穴
 
+**Step 2 でできたもの（仕様は [ask.md](../../agentflow/src/agentflow/common/docs/ask.md)）**
+
+- `LoopOptions(ask=AskOptions(limits, start_hint, question_hint))` で有効になる。`limits` は `Config.ask`（`[ask]` の `timeout_minutes`・`max_questions`）。文の `{run_id}`・`{number}` はコアが置き換える。
+- 起動時の検査は `core.capabilities.ask` を見る。置き場は `RunRecorder.asks_dir`、読み書きは `read_asks()`・`submit_answer()`・`is_running()`・`format_question()`。
+- `asks/` があれば `--ask` 付きの実行。
+
 **起動側**
 
 - `--ask` で有効にし、`--ask-timeout-minutes` で待つ時間を上書きする（`--ask` が無ければ引数エラー）。

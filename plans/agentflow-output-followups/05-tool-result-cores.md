@@ -65,6 +65,7 @@ codex・cursor・copilot・copilot_cli・cline・agy で `tool_result` を流す
 
 - 結果を文字列にする処理が 5 つのコアで要るので、claude のコアにあったものを `common/tool_output.py` に移して共有した。いつ・何を渡すかを決めるのは、今までどおりコア。
 - copilot_cli は、並行した呼び出しが呼んだ順と違う順で終わった。結果にツール名は無いので、copilot と同じく ID で引く。
+- agy の実機の確認は 3 回になった（予定は 1 回）。最初の 2 回は作業ディレクトリの外のファイルを渡したため拒否され、失敗の表示だけを確かめた。3 回目で結果の行を確かめた。
 - codex のコマンドは、終了コードが 0 以外なら先頭に `exit code N` を付ける。
 
 ## ルール更新ポイント
@@ -78,7 +79,7 @@ codex・cursor・copilot・copilot_cli・cline・agy で `tool_result` を流す
 
 - [x] codex・cursor・copilot
 - [x] copilot_cli（先に標準出力の項目名を確かめる）
-- [ ] cline（ブリッジを含む）・agy、`--help` とスキルの断りを外す
+- [x] cline（ブリッジを含む）・agy、`--help` とスキルの断りを外す
 
 ## 進め方
 

@@ -17,6 +17,7 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import core_home, env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 from agentflow.cores.cline.bridge_client import BridgeClient, BridgeError, bridge_argv
 
@@ -278,6 +279,9 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             request.emit("text", text)
         elif kind == "tool":
             request.emit("tool", text, input=event.get("input"))
+        elif kind == "tool_result":  # 成功だけ。失敗は tool_error で届く
+            output = output_text(event.get("output"))
+            request.emit("tool_result", text or UNKNOWN_TOOL, output=output, is_error=False)
         elif kind == "tool_error":
             request.emit("tool", text)
         elif kind == "notice":  # プロバイダの一時エラーでのリトライなど

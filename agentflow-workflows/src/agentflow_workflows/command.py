@@ -163,7 +163,7 @@ def add_show_arg(parser: argparse.ArgumentParser) -> None:
             "エージェントの出力の見せ方。final: 呼び出しごとに最後の応答だけ"
             "（終わるまで何も出ない。失敗したときは原因を標準エラーに出す）、"
             "tools: 途中の発話・ツール名と入力の要約・終了の要約、"
-            "results: tools に加えて、ツールの結果（500 文字までの 1 行。今は claude コアだけ）"
+            "results: tools に加えて、ツールの結果（500 文字までの 1 行）"
             f"（既定: {DEFAULT_SHOW}）。ログに残す内容は変わらない"
         ),
     )

@@ -117,6 +117,28 @@ test("イベントを text / tool / notice に変換する", async () => {
   ])
 })
 
+test("ツールの結果は加工せずに流し、失敗は tool_error だけにする", async () => {
+  const { FakeAgent, state } = fakeAgentClass()
+  const events = []
+  const { promise } = startRun(baseRequest, { tools: [], AgentClass: FakeAgent, onEvent: (e) => events.push(e) })
+  const finished = (part, toolCall) => state.agent.emit({ type: "tool-finished", toolCall, message: { content: [{ type: "tool-result", ...part }] } })
+  finished({ toolName: "read_file", output: { path: "a", content: "body" } })
+  finished({ toolName: "write_file", isError: true, output: { error: "denied" } })
+  finished({ output: "x" }, { toolName: "grep_search" })
+  finished({ output: "x" })
+  finished({ toolName: "list_files" })
+  state.agent.emit({ type: "tool-finished" })
+  state.agent.finish({ status: "completed", outputText: "", usage: {}, iterations: 1 })
+  await promise
+  assert.deepEqual(events, [
+    { kind: "tool_result", text: "read_file", output: { path: "a", content: "body" } },
+    { kind: "tool_error", text: "write_file: denied" },
+    { kind: "tool_result", text: "grep_search", output: "x" }, // 結果に名前が無ければ、呼び出しから取る
+    { kind: "tool_result", text: "", output: "x" },
+    { kind: "tool_result", text: "list_files" },
+  ])
+})
+
 test("全文ログはセッション開始時に作られ、必要なイベントだけを追記する", async () => {
   const { FakeAgent, state } = fakeAgentClass()
   const dir = mkdtempSync(join(tmpdir(), "cline-log-"))
@@ -217,6 +239,8 @@ test("本物の Agent: ツールで書き、保護ファイルの拒否はエラ
   assert.deepEqual(events.filter((e) => e.kind === "tool_error"), [
     { kind: "tool_error", text: "write_file: access to this file is not allowed: todo.json" },
   ])
+  const okResults = events.filter((e) => e.kind === "tool_result")
+  assert.deepEqual(okResults.map((e) => [e.text, e.output.path]), [["write_file", "out.txt"]])
   assert.deepEqual(events.filter((e) => e.kind === "text").map((e) => e.text), ["all done"])
   assert.equal(result.usage.inputTokens + result.usage.outputTokens, 40)
 })

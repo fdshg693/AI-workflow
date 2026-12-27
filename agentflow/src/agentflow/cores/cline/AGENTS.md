@@ -18,15 +18,15 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 
 1 行 1 メッセージの JSON。stdout はプロトコル専用で、ブリッジは `console.*` を stderr に向ける（stderr は親の stderr にそのまま流れる）。
 
-| 向き    | type       | 中身                                                                                                                                                                                                                 |
-| ------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 子 → 親 | `ready`    | 起動直後に 1 回。`sdkVersion` / `startupMs`（Node の起動から SDK の import までの ms）/ `pid`                                                                                                                        |
-| 子 → 親 | `event`    | `id` / `kind`（`session` = 開始時の `sessionId`、`text` = assistant のメッセージ、`tool` = ツール名。入力があれば加工せずに `input` で付ける、`tool_error` = 失敗メッセージ、`notice` = `status-notice`）/ `text`    |
-| 子 → 親 | `result`   | `id` / `reason`（`completed` / `max_iterations` / `max_total_tokens` / `max_cost_usd` / `aborted` / `failed`）/ `sdkStatus` / `error` / `iterations` / `usage` / `cost` / `text` / `agentId` / `runId` / `sessionId` |
-| 子 → 親 | `error`    | `id`（壊れた行・未知の type には `null`）/ `message`。ブリッジは落ちずに次の行を読む                                                                                                                                 |
-| 親 → 子 | `run`      | `id` / `prompt` / `systemPrompt` / `workdir` / `access` / `providerId` / `modelId` / `apiKey` / `baseUrl` / `limits`（`maxIterations` / `maxTotalTokens` / `maxCostUsd`）/ `protectedPaths` / `sessionLogDir`        |
-| 親 → 子 | `abort`    | `id`。`run-started` より前でも覚えておき、`run-started` で改めて abort する（SDK はその前の abort を無視する）                                                                                                       |
-| 親 → 子 | `shutdown` | 実行中の run を abort し、最大 5 秒待って終わる。stdin が閉じたときも同じ                                                                                                                                            |
+| 向き    | type       | 中身                                                                                                                                                                                                                                                                                                                                |
+| ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 子 → 親 | `ready`    | 起動直後に 1 回。`sdkVersion` / `startupMs`（Node の起動から SDK の import までの ms）/ `pid`                                                                                                                                                                                                                                       |
+| 子 → 親 | `event`    | `id` / `kind`（`session` = 開始時の `sessionId`、`text` = assistant のメッセージ、`tool` = ツール名。入力があれば加工せずに `input` で付ける、`tool_result` = 成功したツールの名前（取れなければ空）。結果があれば加工せずに `output` で付ける、`tool_error` = 失敗メッセージ（ツール名入り）、`notice` = `status-notice`）/ `text` |
+| 子 → 親 | `result`   | `id` / `reason`（`completed` / `max_iterations` / `max_total_tokens` / `max_cost_usd` / `aborted` / `failed`）/ `sdkStatus` / `error` / `iterations` / `usage` / `cost` / `text` / `agentId` / `runId` / `sessionId`                                                                                                                |
+| 子 → 親 | `error`    | `id`（壊れた行・未知の type には `null`）/ `message`。ブリッジは落ちずに次の行を読む                                                                                                                                                                                                                                                |
+| 親 → 子 | `run`      | `id` / `prompt` / `systemPrompt` / `workdir` / `access` / `providerId` / `modelId` / `apiKey` / `baseUrl` / `limits`（`maxIterations` / `maxTotalTokens` / `maxCostUsd`）/ `protectedPaths` / `sessionLogDir`                                                                                                                       |
+| 親 → 子 | `abort`    | `id`。`run-started` より前でも覚えておき、`run-started` で改めて abort する（SDK はその前の abort を無視する）                                                                                                                                                                                                                      |
+| 親 → 子 | `shutdown` | 実行中の run を abort し、最大 5 秒待って終わる。stdin が閉じたときも同じ                                                                                                                                                                                                                                                           |
 
 - `id` は親が付ける。同じブリッジで複数の `run` を並べられる（常駐モード向け）。同じ `id` の重複は `error`
 - API キーは `run` の中だけで渡す（argv・子の環境変数には載せない）
@@ -39,7 +39,7 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 - システムプロンプトの指定がない場合、簡単な質問には直接答えるよう指示する。読み取り専用の `minimal_agent` には書き込みツールを渡さない
 - ツールはブリッジ内の自前ツールだけを `Agent` に渡す（read-only: `read_file` / `list_files` / `grep_search`、workspace-write: ＋`write_file` / `replace_in_file`）。シェルは無い。`toolPolicies` は渡さない（全ツール有効・自動承認で、承認待ちで止まらない）
 - 作業ディレクトリの外（絶対パス・`..`・シンボリックリンク経由も `realpath` で判定）と `protected_paths` へのアクセスは、ツールのエラー結果で事前に拒否する（`protection = pre-deny`）。`list_files` / `grep_search` の結果からも保護ファイルを外す。さらに共通層の事後検査が重なる
-- ツールの失敗は `[tool]` の進捗に表示し、実行結果の `extra.tool_errors` にツール名とエラーメッセージを残す。事前に拒否した操作では `violations` は空のまま
+- ツールの成功は `tool_result` で流す（自前ツールの結果は構造なので JSON になる）。失敗は `tool_result` にせず、`ツール名: エラー` の `tool` として `[tool]` の進捗に表示し、実行結果の `extra.tool_errors` にツール名とエラーメッセージを残す。事前に拒否した操作では `violations` は空のまま
 - `limits.cline`: `max_iterations`（SDK の `maxIterations`）/ `max_total_tokens`（`usage-updated` の入力＋出力の累計）が必須、`max_cost_usd` は任意。トークン・費用の上限を超えたら abort して `limit_exceeded`。`maxIterations` の超過は SDK のエラーメッセージで判別して `limit_exceeded`
 - 費用: SDK は未報告のコストを 0 として集計する。`cline-pass` はカタログ単価が 0 なので `cost_usd` は常に 0 で、`max_cost_usd` は効かない。上限はトークンに頼る
 - `completed` → `success`、`failed`・結果が来ない・ブリッジの異常終了 → `failed`。キャンセル時は遮蔽したスコープで `abort` を送り、最大 5 秒 `result` を待ってから stdin を閉じ、終わらなければ kill する

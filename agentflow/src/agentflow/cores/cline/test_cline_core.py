@@ -48,6 +48,8 @@ FAKE_BRIDGE = textwrap.dedent(
     send({"type": "error", "id": None, "message": "noise"})
     send({"type": "event", "id": "other", "kind": "text", "text": "not mine"})
     send({"type": "event", "id": rid, "kind": "tool", "text": "read_file", "input": {"path": "a.py"}})
+    send({"type": "event", "id": rid, "kind": "tool_result", "text": "read_file", "output": {"content": "body"}})
+    send({"type": "event", "id": rid, "kind": "tool_result", "text": ""})
     send({"type": "event", "id": rid, "kind": "notice", "text": "retrying", "noticeKind": "provider_error_retry"})
     send({"type": "event", "id": rid, "kind": "text", "text": "hello"})
     send({"type": "event", "id": rid, "kind": "tool_error", "text": "read_file: denied"})
@@ -212,11 +214,17 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     assert result.extra["agentId"] == "ag" and result.extra["runId"] == "rn"
     assert [(e.kind, e.text) for e in events if e.kind != "session"][:-1] == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
+        ("tool_result", "（不明なツール）"),
         ("text", "[cline] retrying"),
         ("text", "hello"),
         ("tool", "read_file: denied"),
     ]
     assert [e.data for e in events if e.kind == "tool"] == [{"input": {"path": "a.py"}}, {}]
+    assert [e.data for e in events if e.kind == "tool_result"] == [
+        {"output": '{"content": "body"}', "is_error": False},
+        {"output": "", "is_error": False},
+    ]
     assert events[-1].kind == "result" and events[-1].data == {"status": "success"}
 
     run_msg, eof = received()

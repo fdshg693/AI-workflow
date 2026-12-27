@@ -303,6 +303,7 @@ def test_success_events_settings_cleanup_and_long_line(tmp_path, fake_agy):
     ]
     assert [(e.kind, e.text) for e in events][:-1] == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
         ("tool", "write_file: Permission denied for write_file(todo.json)"),
         ("text", "hello world"),
     ]
@@ -497,7 +498,7 @@ def test_process_event_new_step_after_max_steps_stops_without_text_or_tool(tmp_p
     assert state.limit_reason == "max_steps"
     assert state.steps == 1
     assert state.text_buffers == {}
-    assert emitted == [("tool", "read_file")]
+    assert emitted == [("tool", "read_file"), ("tool_result", "read_file")]
 
 
 def test_process_event_at_max_steps_continues_counted_step_and_non_agent_step(tmp_path):
@@ -546,6 +547,7 @@ def test_process_event_tool_emitted_once_per_step_but_error_always(tmp_path):
     )
     assert emitted == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
         ("tool", "write_file"),
         ("tool", "write_file: denied"),
         ("tool", "tool: boom"),
@@ -561,7 +563,34 @@ def feed_tools(tmp_path, msgs):
     state = core_module.RunState()
     for msg in msgs:
         core_module._process_event(msg, request, AgyLimits(50, 1000), state)
-    return [(e.text, e.data.get("input")) for e in events], state
+    return [(e.text, e.data.get("input")) for e in events if e.kind == "tool"], state
+
+
+def test_tool_result_follows_the_held_call_once(tmp_path):
+    info = {"parameters": {"path": "a"}, "output": "1 lines, 40 bytes"}
+    done = step(1, "DONE", "tool", tool_name="read_file", tool_info=info)
+    events: list = []
+    request = make_request(tmp_path, events)
+    state = core_module.RunState()
+    for msg in [
+        step(1, "ACTIVE", "tool", tool_name="read_file"),
+        done,
+        done,
+        step(2, "DONE", "tool", tool_name="ls", tool_info={"output": {"files": 2}}),
+        step(3, "DONE", "tool", tool_name="touch"),
+        step(4, "ERROR", "tool", tool_name="rm", error="denied"),
+        step(4, "DONE", "tool", tool_name="rm"),  # 失敗を通知したら、結果は流さない
+    ]:
+        core_module._process_event(msg, request, AgyLimits(50, 1000), state)
+    assert [(e.kind, e.text) for e in events][:2] == [
+        ("tool", "read_file"),
+        ("tool_result", "read_file"),
+    ]
+    assert [(e.text, e.data) for e in events if e.kind == "tool_result"] == [
+        ("read_file", {"output": "1 lines, 40 bytes", "is_error": False}),
+        ("ls", {"output": '{"files": 2}', "is_error": False}),
+        ("touch", {"output": "", "is_error": False}),
+    ]
 
 
 def test_tool_input_in_active_is_emitted_immediately_and_once(tmp_path):

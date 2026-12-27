@@ -24,6 +24,7 @@ from anyio.abc import Process
 from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
+from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
 
 INSTALL_URL = "https://antigravity.google/docs/install"
@@ -185,6 +186,7 @@ class RunState:
     counted_usage_steps: set[int] = field(default_factory=set)
     seen_tools: set[int] = field(default_factory=set)
     failed_tools: set[int] = field(default_factory=set)
+    returned_tools: set[int] = field(default_factory=set)  # 結果を通知したツール
     pending_tools: dict[int, str] = field(default_factory=dict)  # 入力を待っているツールの名前
     text_buffers: dict[int, list[str]] = field(default_factory=dict)
     texts: list[str] = field(default_factory=list)
@@ -284,7 +286,7 @@ def _tool_failed(payload: dict[str, Any], step: _Step) -> bool:
 def _notify_tool(
     payload: dict[str, Any], step: _Step, request: AgentRequest, state: RunState
 ) -> None:
-    """ツールの通知は 1 ステップに 1 回。失敗は、呼び出しを通知した後でも別に 1 回出す。
+    """呼び出しの通知は 1 ステップに 1 回。その後に、成功なら結果を、失敗なら失敗を、別に 1 回出す。
 
     入力がまだ無ければ、入力が届くかステップが終わるまで保留する（残りは `_flush_pending_tools`）。
     `step_index` の無いイベントは別のツールと区別できないので、保留しない。
@@ -313,6 +315,13 @@ def _notify_tool(
         entry = f"{name}: {_extract_tool_error(payload)}"
         state.tool_errors.append(entry)
         request.emit("tool", entry)
+    elif step.state == "DONE" and (
+        step.key == -1 or step.key not in state.returned_tools | state.failed_tools
+    ):
+        state.returned_tools.add(step.key)
+        tool_info = payload.get("tool_info")
+        output = tool_info.get("output") if isinstance(tool_info, dict) else None
+        request.emit("tool_result", name, output=output_text(output), is_error=False)
 
 
 def _flush_pending_tools(request: AgentRequest, state: RunState) -> None:

@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-narrow-baseline: done
   02-skip-own-tests: done
-  03-combine-before-merge: todo
+  03-combine-before-merge: done
   04-small-fixes: todo
   05-measure: todo
   99-wrap-up: todo

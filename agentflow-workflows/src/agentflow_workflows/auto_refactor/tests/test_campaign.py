@@ -234,7 +234,7 @@ def test_both_kinds_are_adopted_and_reported(ws, start, tmp_path):
     core.script["review"] = _Reviews(core)
     state = start(core, max_cycles=2).run()
     assert outcomes(state) == [("metric", ADOPTED), ("design", ADOPTED)]
-    assert state.stop_reason == "max_cycles" and state.unchecked() == []
+    assert state.stop_reason == "max_cycles" and state.unchecked() == state.cycles
     log = git(ws.repo_dir("libs"), "log", "-2", "--format=%B%x00").split("\0")
     assert log[1].strip().startswith("refactor(shapes): untangle classify\n\nRules were nested.")
     for line in ("Campaign: t1", "Cycle: 1", "Model: fake-1", "Gate: passed", "Review: accepted"):
@@ -260,6 +260,9 @@ def test_both_kinds_are_adopted_and_reported(ws, start, tmp_path):
     assert f"テストが見逃した不具合 1 個: {CORE_PATH} の " in attention and "見逃" not in reasons
     assert "採用 2" in text and "untangle classify" in text and "サイクル数の上限" in text
     assert state.totals["after"]["excess"] < state.totals["before"]["excess"]
+    # 終わりには全テストを流さないので、取り込む前に要ることをはっきり書く。
+    assert "サイクル 1, 2 の採用はまだ通していない" in text and "未確認の採用なし" not in text
+    assert "just auto-refactor combine <新しい ID> t1" in text
     assert not (tmp_path / "shared.jsonl").exists()
     # レビューには、実装者の説明を渡さない。
     assert all("直した" not in prompt for prompt in core.asked("review"))
@@ -843,13 +846,13 @@ def test_checkpoint_blames_no_cycle_for_a_broken_environment(ws, start, tmp_path
 
     refactor = FakeStep(action=edit_and_break, result=step.result)
     core = accepting(spec=[answer(plan())], refactor=[refactor])
-    state = start(core, checkpoints=(command,), max_cycles=1).run()
+    state = start(core, checkpoints=(command,), max_cycles=1, checkpoint_every=1).run()
     assert outcomes(state) == [("metric", ADOPTED)]
     assert state.stop_reason == "checkpoint_failed" and "採用は外していない" in state.stop_detail
     assert state.good != state.heads
 
     outage.unlink()
-    state = start(accepting(), checkpoints=(command,), max_cycles=1).run()
+    state = start(accepting(), checkpoints=(command,), max_cycles=1, checkpoint_every=1).run()
     assert outcomes(state) == [("metric", ADOPTED)]
     assert state.stop_reason == "max_cycles" and state.good == state.heads
 
@@ -868,12 +871,29 @@ def test_checkpoint_removes_only_the_culprit(ws, start):
             edits(REPORT_PATH, REPORT_OLD, REPORT_NEW),
         ],
     )
-    state = start(core, checkpoints=(no_marker,), max_cycles=2).run()
+    state = start(core, checkpoints=(no_marker,), max_cycles=2, checkpoint_every=2).run()
     assert outcomes(state) == [("metric", REVERTED), ("design", ADOPTED)]
     assert "marker" in state.cycles[0].reason
     assert state.heads["libs"] == state.cycles[1].commits[-1] == ws.rev("libs")
     assert "_large_value" not in ws.read(CORE_PATH) and REPORT_NEW in ws.read(REPORT_PATH)
     assert state.good == state.heads and state.stop_reason == "max_cycles"
+
+
+def test_the_end_runs_no_checkpoint(start, tmp_path):
+    """件数に達していない採用は、終わりでも、再開しても流さない。前の版で止まった run も同じ。"""
+    ran = tmp_path / "ran"
+    code = f"open({str(ran)!r}, 'a').write('x')"
+    command = config.Command("count", ("{python}", "-c", code))
+    core = accepting(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)])
+    campaign = start(core, checkpoints=(command,), max_cycles=1)
+    state = campaign.run()
+    assert outcomes(state) == [("metric", ADOPTED)] and state.stop_reason == "max_cycles"
+    assert state.totals["after"] and len(state.unchecked()) == 1
+    measured = ran.read_text()  # 変更前の 1 回だけ
+    state.stop_reason = "checkpoint_failed"
+    campaign.store.save(state)
+    state = start(Script(), checkpoints=(command,), max_cycles=1).run()
+    assert state.stop_reason == "max_cycles" and ran.read_text() == measured == "x"
 
 
 def test_focused_campaign_measures_the_rest_only_at_a_checkpoint(
@@ -903,7 +923,7 @@ def test_focused_campaign_measures_the_rest_only_at_a_checkpoint(
     (tmp_path / "evidence").rename(tmp_path / "first")
 
     core = accepting(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)])
-    state = begin(core, max_cycles=1).run()
+    state = begin(core, max_cycles=1, checkpoint_every=1).run()
     assert outcomes(state) == [("metric", REVERTED)] and "test_marker" in state.cycles[0].reason
     assert OTHER in ran and state.good == state.heads
     ran.clear()
@@ -915,8 +935,11 @@ def test_focused_campaign_measures_the_rest_only_at_a_checkpoint(
     declared = config.Group(OTHER, OTHER, reads=("README.md",))
     grouped = dataclasses.replace(scope, groups=(declared,))
     core = accepting(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)])
-    state = begin(core, max_cycles=1).run()
+    state = begin(core, max_cycles=1, checkpoint_every=1).run()
     assert outcomes(state) == [("metric", ADOPTED)] and OTHER not in ran
+    # 途中の節目を通っていても、取り込む前の combine は要る。
+    assert not state.unchecked()
+    assert "取り込む前に combine が要る" in (tmp_path / "evidence/report.md").read_text()
     assert f"{OTHER}: 流していない" in (tmp_path / "evidence/report.md").read_text()
 
 
@@ -933,7 +956,7 @@ def test_damaged_clone_stops_the_checkpoint(ws, start, other_tests, scope, tmp_p
 
     core = accepting(spec=[answer(plan())], refactor=[FakeStep(action=damage, result=step.result)])
     for script in (core, Script()):
-        campaign = start(script, focus=Focus((PACKAGE,)), max_cycles=1)
+        campaign = start(script, focus=Focus((PACKAGE,)), max_cycles=1, checkpoint_every=1)
         campaign.scope = campaign.checkpoint.scope = campaign.runner.scope = grouped
         state = campaign.run()
         assert outcomes(state) == [("metric", ADOPTED)]

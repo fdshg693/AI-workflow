@@ -35,8 +35,9 @@ from agentflow_workflows.auto_refactor.state import (
 )
 from agentflow_workflows.auto_refactor.workspace import Workspace, WorkspaceError, fingerprint
 
-# AI を使わない最後の検査まで進めてよい終わり方。ほかは、途中の状態のまま残して再開を待つ。
-_SETTLE_ON_STOP = frozenset(
+# 終わりの解析（報告に載せる指標）まで進めてよい終わり方。ほかは、途中の状態のまま残して再開を待つ。
+# 未確認の採用が残っても、ここでは節目の検査を流さない。取り込みの前に combine で必ず流す。
+_MEASURE_ON_STOP = frozenset(
     {
         "max_cycles",
         "max_cost",
@@ -135,12 +136,10 @@ class Campaign:
     def _close(self, reason: str, detail: str) -> None:
         state = self.state
         try:
-            if reason in _SETTLE_ON_STOP:
+            if reason in _MEASURE_ON_STOP:
                 current = state.current
                 if current is not None:
                     current.notes.append(f"途中で止めた（{reason}）。再開すると最初からやり直す")
-                if state.unchecked() and not self._settle():
-                    reason, detail = "checkpoint_failed", state.stop_detail
                 self.ws.reset(state.heads)
                 state.totals["after"] = totals_of(measure.measure(self.ws, self.gate), self.gate)
         except Stop as stop:

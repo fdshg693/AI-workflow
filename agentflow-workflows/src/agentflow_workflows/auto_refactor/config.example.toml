@@ -18,7 +18,7 @@ max_cycles = 6                # 処理する候補の数（見送り・破棄も
 max_cost_usd = 10             # 費用の合計。次の呼び出しの上限（max_budget_usd）を足すと超える時点で止める
 max_minutes = 180             # 経過時間。利用上限を待つ時間も数える
 max_consecutive_discards = 5  # 続けて破棄したら止める（見送りは数えない）
-checkpoint_every = 5          # 何件採用するごとに、全テスト・全解析を流すか（終わるときにも必ず流す）
+checkpoint_every = 5          # 何件採用するごとに、全テスト・全解析を流すか（終わるときには流さない。取り込みの前に combine で必ず流す）
 
 # --- 役割ごとの上限。model を書くと、その役割だけモデルを替えられる ---
 #   limits.timeout_seconds : 1 回の呼び出しの秒数

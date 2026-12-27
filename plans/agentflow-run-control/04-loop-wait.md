@@ -92,7 +92,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `retries.jsonl` と `waiting` の記録と、`runs`・`core_views` での表示
+- [x] `retries.jsonl` と `waiting` の記録と、`runs`・`core_views` での表示
 - [ ] ループのやり直し、`--wait`、眠らせない処理、`RESULT.json` の片付けと、文書
 - [ ] スキル
 

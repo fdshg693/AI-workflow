@@ -18,12 +18,15 @@ import argparse
 import difflib
 import json
 import sys
+from collections import Counter
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from agentflow import core_views
 from agentflow.common.paths import log_file_in, resolve_log_dir
+from agentflow.common.retry import REASON_LABELS
 from agentflow.common.run import format_tool_result
 from agentflow.common.run_record import (
     PROMPT_FILE,
@@ -181,6 +184,42 @@ def _outcome_cell(it: IterationRecord) -> str:
     return "none"
 
 
+def _waiting(meta: dict[str, Any]) -> tuple[str, str] | None:
+    """やり直しを待っている実行の（理由, 再開の予定時刻）。待っていなければ None。
+
+    待っている間に強制終了した実行には waiting が残るので、予定の時刻を過ぎたものは待っているとみなさない。
+    """
+    waiting = meta.get("waiting")
+    if not waiting or meta.get("finished_at") is not None:
+        return None
+    until = datetime.fromisoformat(waiting["until"])
+    if until <= datetime.now(timezone.utc):
+        return None
+    return _reason_label(waiting.get("reason")), f"{until.astimezone():%m-%d %H:%M}"
+
+
+def _reason_label(reason: str | None) -> str:
+    return REASON_LABELS.get(reason or "", reason or "?")
+
+
+def _stop_cell(meta: dict[str, Any]) -> str:
+    """終わった理由。終わっていなければ、待機中か、実行中/中断（記録からは見分けられない）。"""
+    if meta.get("stop_reason"):
+        return meta["stop_reason"]
+    if waiting := _waiting(meta):
+        return f"待機中（〜{waiting[1]}）"
+    return "実行中/中断" if meta.get("finished_at") is None else "?"
+
+
+def _retries_text(retries: Sequence[dict[str, Any]]) -> str:
+    """やり直しの回数と、やり直す前の呼び出しの理由・費用。"""
+    reasons = Counter(_reason_label(r.get("retry_reason")) for r in retries)
+    costs = [r.get("cost_usd") for r in retries]
+    cost = None if None in costs else sum(costs)
+    names = "・".join(f"{name} {n}" for name, n in reasons.items())
+    return f"{len(retries)} 回（{names}、費用 {_cost(cost)}）"
+
+
 def _summary(run_dir: Path) -> dict[str, Any]:
     meta = read_meta(run_dir)
     return {
@@ -191,6 +230,7 @@ def _summary(run_dir: Path) -> dict[str, Any]:
         "iterations": len(read_iterations(run_dir)),
         "exit_code": meta.get("exit_code"),
         "stop_reason": meta.get("stop_reason"),
+        "waiting": meta.get("waiting"),
         "cost_usd": (meta.get("totals") or {}).get("cost_usd"),
         "goal": meta.get("goal"),
         "run_dir": str(run_dir),
@@ -215,7 +255,7 @@ def cmd_list(args: argparse.Namespace) -> None:
             s["workflow"] or "?",
             s["started_at"] or "?",
             str(s["iterations"]),
-            s["stop_reason"] or ("実行中/中断" if s["finished_at"] is None else "?"),
+            _stop_cell(s),
             _cost(s["cost_usd"]),
             cut(s["goal"], GOAL_WIDTH),
         ]
@@ -244,6 +284,8 @@ def _print_run_header(
         f"exit_code: {meta.get('exit_code')}  stop_reason: {meta.get('stop_reason')}"
         + (f"  error: {cut(meta.get('error'), 120)}" if meta.get("error") else "")
     )
+    if waiting := _waiting(meta):
+        print(f"待機中: {waiting[0]}のため {waiting[1]} まで待ち、同じ反復をやり直す")
     print(
         f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
         f"  トークン {core_views.run_tokens(iterations).text()}"
@@ -310,7 +352,10 @@ def _print_iteration_warnings(
     iterations: list[IterationRecord],
     newly_done: dict[int, list[str] | None],
 ) -> None:
-    """反復の表の下に出す行（ツールの失敗・まとめて done・最後の検証失敗）。"""
+    """反復の表の下に出す行（やり直し・ツールの失敗・まとめて done・最後の検証失敗）。"""
+    for it in iterations:
+        if it.retries:
+            print(f"やり直し: 反復 {it.number:02d} で {_retries_text(it.retries)}")
     failed = [
         f"反復 {it.number:02d} で {core_views.failures_text(*failures)}"
         for it in iterations
@@ -340,6 +385,7 @@ def _iteration_data(it: IterationRecord, titles: list[str] | None) -> dict[str, 
         "has_commit_file": it.has_commit_file,
         "verify": it.verify,
         "stop": it.stop,
+        "retries": it.retries,
         "newly_done": titles,
     }
 
@@ -383,7 +429,10 @@ def cmd_show(args: argparse.Namespace) -> None:
     git = meta.get("git") or {}
     commits = find_commits(run_id, git.get("common_dir"))
     transcripts = [
-        t for it in iterations if (t := core_views.transcript(it.result, args.log_file.parent))
+        t
+        for it in iterations
+        for result in (*it.retries, it.result)
+        if (t := core_views.transcript(result, args.log_file.parent))
     ]
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
@@ -498,6 +547,23 @@ def _print_usage(r: dict[str, Any]) -> None:
     )
 
 
+def _print_retries(it: IterationRecord, transcripts: list[dict[str, Any] | None]) -> None:
+    """やり直す前に失敗した呼び出しを表示する。無ければ何も出さない。"""
+    if not it.retries:
+        return
+    print(f"やり直し: {_retries_text(it.retries)}")
+    for number, (r, transcript) in enumerate(zip(it.retries, transcripts, strict=True), 1):
+        print(
+            f"  {number}: {r.get('status')} ({r.get('terminal_reason')})"
+            f"  {_reason_label(r.get('retry_reason'))}  {r.get('wait_seconds')} 秒待った"
+            f"  コスト {_cost(r.get('cost_usd'))}"
+        )
+        if r.get("violations"):
+            print(f"     違反: {', '.join(map(str, r['violations']))}")
+        if transcript and (how := transcript["command"] or transcript["path"]):
+            print(f"     セッションの全文: {how}")
+
+
 def _print_commit(it: IterationRecord) -> None:
     """反復のコミットを表示する。"""
     print(f"コミット: {_commit_cell(it)}")
@@ -565,6 +631,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
     transcript = core_views.transcript(it.result, args.log_file.parent)
+    retry_transcripts = [core_views.transcript(r, args.log_file.parent) for r in it.retries]
 
     if args.json:
         data = {
@@ -576,11 +643,13 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             "has_commit_file": it.has_commit_file,
             "verify": it.verify,
             "stop": it.stop,
+            "retries": it.retries,
             "state_diffs": diffs,
             "events": events,
             "prompt": prompt,
             "system_prompt": system_prompt,
             "transcript": transcript,
+            "retry_transcripts": retry_transcripts,
         }
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
@@ -588,6 +657,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     print(f"実行 ID: {meta.get('run_id', run_dir.name)}  反復 {it.number:02d}")
     print(f"記録: {it.path}")
     _print_result(it)
+    _print_retries(it, retry_transcripts)
     _print_commit(it)
     _print_verify(it)
     if transcript:

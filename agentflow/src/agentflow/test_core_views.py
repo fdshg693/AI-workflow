@@ -1,11 +1,14 @@
 """コアごとの記録の読み方（core_views.py）のテスト。"""
 
 import shlex
+from dataclasses import replace
 
 import pytest
 
 from agentflow import core_views
 from agentflow.common.registry import CORE_MODULES
+from agentflow.common.run_record import IterationRecord
+from agentflow.core_views import run_tokens
 
 
 def test_copilot_cli_transcript_paths(tmp_path):
@@ -115,3 +118,14 @@ CLINE_USAGE = {
 )
 def test_tokens_split_per_core(core, usage, expected):
     assert core_views.tokens({"core": core, "usage": usage}) == expected
+
+
+def test_run_tokens_include_failed_calls_before_retry(tmp_path):
+    call = {"core": "cline", "usage": CLINE_USAGE}
+    once = IterationRecord(1, tmp_path, call, None, None, False)
+    retried = replace(once, retries=(call,))
+    one, two = run_tokens([once]), run_tokens([retried])
+    assert two.total == one.total * 2
+    assert two.split == tuple(n * 2 for n in one.split)
+    # やり直した呼び出しが結果を残さなかった回も、前の分は数える
+    assert run_tokens([replace(retried, result=None)]) == one

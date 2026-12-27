@@ -1,5 +1,7 @@
 import json
 import shutil
+import time
+from datetime import datetime
 
 import pytest
 
@@ -626,3 +628,71 @@ def test_state_diffs_compare_after_even_if_agent_dir_is_missing(tmp_path, capsys
     diffs = _state_diffs(tmp_path, capsys, snapshots)
     assert [(d["from"], d["to"]) for d in diffs] == [("agent", "after")]
     assert diffs[0]["diff"].startswith("--- /dev/null\n+++ after/todo.json\n")
+
+
+# --- やり直し（--wait） ---
+def test_show_retries(tmp_path, capsys):
+    """やり直す前の呼び出しも、回数・理由・費用・トークン・セッションに出る。"""
+
+    def result(status, session_id, cost):
+        usage = {
+            "input_tokens": 1,
+            "cache_creation_input_tokens": 2,
+            "cache_read_input_tokens": 3,
+            "output_tokens": 4,
+        }
+        return AgentResult(
+            status=status, terminal_reason="why", session_id=session_id, usage=usage, cost_usd=cost
+        )
+
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    recorder = RunRecorder(
+        "todo_runner", goal="goal", workdir=tmp_path, state_files=(), log_file=log_file
+    )
+    recorder.start()
+    add_iteration(recorder, 1, "claude", result("failed", "first-session", 0.25))
+    recorder.save_retry("usage_limit", 3600)
+    recorder.save_result(result("failed", "second-session", 0.5))
+    recorder.save_retry("overloaded", 30)
+    recorder.save_result(result("success", "third-session", 1.0))
+    recorder.finish(0, "all_done")
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    assert "合計: 反復 1  コスト $1.7500  トークン 30（" in out
+    assert "やり直し: 反復 01 で 2 回（利用上限 1・過負荷 1、費用 $0.7500）" in out
+    sessions = [line for line in out.splitlines() if "agent-logs show claude:" in line]
+    assert [s.rpartition(":")[2] for s in sessions] == [
+        "first-session",
+        "second-session",
+        "third-session",
+    ]
+
+    args = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file))
+    _, out, _ = run_cli(capsys, *args)
+    assert "  1: failed (why)  利用上限  3600 秒待った  コスト $0.2500" in out
+    assert "agent-logs show claude:first-session" in out
+    _, out, _ = run_cli(capsys, *args, "--json")
+    data = json.loads(out)
+    assert [r["wait_seconds"] for r in data["retries"]] == [3600, 30]
+    assert len(data["retry_transcripts"]) == 2
+
+
+@pytest.mark.parametrize("minutes, waiting", [(90, True), (-1, False)])
+def test_waiting_run_is_shown_until_the_planned_time(tmp_path, capsys, minutes, waiting):
+    """強制終了で waiting が残っても、予定の時刻を過ぎれば待機中とは出さない。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    recorder = RunRecorder(
+        "todo_runner", goal="goal", workdir=tmp_path, state_files=(), log_file=log_file
+    )
+    recorder.start()
+    until = time.time() + minutes * 60
+    recorder.start_waiting("usage_limit", until)
+    capsys.readouterr()
+
+    clock = f"{datetime.fromtimestamp(until):%m-%d %H:%M}"
+    _, out, _ = run_cli(capsys, "list", "--log-file", str(log_file))
+    assert (f"待機中（〜{clock}）" in out) is waiting
+    assert ("実行中/中断" in out) is not waiting
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
+    assert (f"待機中: 利用上限のため {clock} まで" in out) is waiting

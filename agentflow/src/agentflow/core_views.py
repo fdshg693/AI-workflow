@@ -196,11 +196,12 @@ def tokens(result: dict[str, Any]) -> Tokens:
 
 
 def run_tokens(iterations: list[IterationRecord]) -> Tokens:
-    """実行全体のトークン。内訳の分からない反復が混じれば合計だけにする。
+    """実行全体のトークン（やり直す前に失敗した呼び出しも足す）。内訳の分からないものが混じれば合計だけにする。
 
     meta.json の totals.usage は、コアが混在するとキーの意味が混ざるので使わない。
     """
-    parts = [tokens(it.result) for it in iterations if it.result is not None]
+    calls = [r for it in iterations for r in (*it.retries, it.result) if r is not None]
+    parts = [tokens(r) for r in calls]
     totals = [p.total for p in parts if p.total is not None]
     if not totals:
         return Tokens(None)

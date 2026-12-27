@@ -361,3 +361,47 @@ def test_find_commits_by_trailer(tmp_path):
     assert {c["subject"] for c in found} == {"dogfood: iter 1", "feat: 取り込み表示"}
     assert find_commits("r1", tmp_path / "missing") == []
     assert find_commits("r1", None) == []
+
+
+# --- やり直し（--wait） ---
+def test_retry_moves_the_failed_result_and_counts_one_iteration(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    recorder.save_call(prompt="p", system_prompt=None, component="worker", alias="m", core="fake")
+    failed = AgentResult(
+        status="failed", session_id="s1", usage={"total_tokens": 3}, cost_usd=0.5, violations=("x",)
+    )
+    recorder.save_result(failed)
+    recorder.save_retry("overloaded", 30.0)
+    result_path = recorder.iteration_dir(1) / "result.json"
+    assert not result_path.exists()
+
+    recorder.save_result(AgentResult(status="success", usage={"total_tokens": 4}, cost_usd=1.0))
+    recorder.finish(0, "all_done")
+
+    (record,) = read_iterations(recorder.run_dir)
+    (retry,) = record.retries
+    assert (retry["status"], retry["session_id"], retry["component"]) == ("failed", "s1", "worker")
+    assert (retry["retry_reason"], retry["wait_seconds"]) == ("overloaded", 30)
+    assert retry["violations"] == ["x"]
+    assert record.result["status"] == "success"
+    totals = read_json(recorder.run_dir / "meta.json")["totals"]
+    assert totals == {"iterations": 1, "cost_usd": 1.5, "usage": {"total_tokens": 7}}
+
+
+def test_waiting_is_in_meta_only_while_waiting(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    path = recorder.run_dir / "meta.json"
+    assert "waiting" not in read_json(path)
+    recorder.start_waiting("usage_limit", 1_800_000_000)
+    assert read_json(path)["waiting"] == {
+        "reason": "usage_limit",
+        "until": "2027-01-15T08:00:00+00:00",
+    }
+    recorder.stop_waiting()
+    assert "waiting" not in read_json(path)
+    recorder.start_waiting("overloaded", 1_800_000_000)
+    recorder.finish(None, "cancelled")
+    assert "waiting" not in read_json(path)

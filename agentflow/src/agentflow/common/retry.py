@@ -18,6 +18,15 @@ RESET_MARGIN = 60
 
 FailureReason = Literal["call_limit", "auth", "usage_limit", "overloaded", "unknown"]
 
+# 画面と記録の表示に使う、理由の呼び名
+REASON_LABELS: dict[str, str] = {
+    "call_limit": "1 回の上限",
+    "auth": "認証",
+    "usage_limit": "利用上限",
+    "overloaded": "過負荷",
+    "unknown": "理由の分からない失敗",
+}
+
 
 @dataclass(frozen=True)
 class RetryDecision:

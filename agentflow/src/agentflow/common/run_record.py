@@ -3,12 +3,13 @@
 起動ごとに run_id を振り、`<log_file の親>/runs/<run_id>/` に次を残す。
 
 - meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限・続きにあたる前の run_id）と
-  終わり方（exit_code・stop_reason・合計）
+  終わり方（exit_code・stop_reason・合計）。やり直しを待っている間だけ waiting（理由と再開の予定時刻）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text。
   入力のあるツール呼び出しには、その要約の input も。ツールの結果には、縮めた output と is_error も）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
   prompt.md・system_prompt.md・result.json（`--fix-final-verify` の修正反復なら `fix_final_verify: true`）、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
-  prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）
+  prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）、
+  `--wait` でやり直した回は retries.jsonl（やり直す前に失敗した呼び出し。result.json と prompt.md は最後の呼び出しだけ）
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
 """
@@ -59,6 +60,7 @@ COMMIT_FILE = "commit.json"  # Step3（--commit）で書く
 VERIFY_FILE = "verify.json"  # --verify のときだけ。要約（ok・コマンドごとの終了コード・出力の末尾）
 VERIFY_LOG_FILE = "verify.log"  # --verify のときだけ。全出力
 STOP_FILE = "stop.json"  # prepare が 0/1 を返して止めた回だけ。{"reason": ...}
+RETRIES_FILE = "retries.jsonl"  # --wait でやり直した回だけ。1 行が、やり直す前の呼び出し 1 回の結果
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,8 @@ class RunRecorder:
         }
         self._iteration: int | None = None
         self._last_call: dict[str, Any] = {}
+        self._last_result: dict[str, Any] = {}
+        self._counted: int | None = None  # 合計の反復数に入れた最後の反復
         self._cost_known = True
 
     # --- 起動と終了 ---
@@ -234,6 +238,7 @@ class RunRecorder:
     def finish(
         self, exit_code: int | None, stop_reason: StopReason, error: str | None = None
     ) -> None:
+        self._meta.pop("waiting", None)  # 待っている間に止められた実行
         self._meta.update(
             finished_at=_iso(_now()), exit_code=exit_code, stop_reason=stop_reason, error=error
         )
@@ -302,7 +307,10 @@ class RunRecorder:
             self._last_call["limits"] = _limits_record(limits)
 
     def save_result(self, result: AgentResult) -> None:
-        """result.json を書き、合計に足す。"""
+        """result.json を書き、合計に足す。
+
+        同じ反復でやり直した呼び出し（save_retry の後）も額とトークンは足し、反復の数だけは増やさない。
+        """
         assert self._iteration is not None, "begin_iteration の前には呼べません"
         summary = {
             **self._last_call,
@@ -319,9 +327,12 @@ class RunRecorder:
             "retry_at": result.retry_at,
         }
         _write_json(self.iteration_dir(self._iteration) / RESULT_FILE, summary)
+        self._last_result = summary
 
         totals = self._meta["totals"]
-        totals["iterations"] += 1
+        if self._counted != self._iteration:
+            totals["iterations"] += 1
+            self._counted = self._iteration
         for key, value in result.usage.items():
             totals["usage"][key] = totals["usage"].get(key, 0) + value
         if result.cost_usd is None:
@@ -329,6 +340,31 @@ class RunRecorder:
         totals["cost_usd"] = (
             round((totals["cost_usd"] or 0) + result.cost_usd, 6) if self._cost_known else None
         )
+
+    def start_waiting(self, reason: str, until: float) -> None:
+        """やり直しを待つ前に呼ぶ。理由と再開の予定時刻（Unix 秒）を meta.json の waiting に入れる。"""
+        self._meta["waiting"] = {
+            "reason": reason,
+            "until": _iso(datetime.fromtimestamp(until, timezone.utc)),
+        }
+        self._write_meta()
+
+    def stop_waiting(self) -> None:
+        """待ち終わったら呼ぶ。"""
+        self._meta.pop("waiting", None)
+        self._write_meta()
+
+    def save_retry(self, reason: str, wait_seconds: float) -> None:
+        """やり直す直前に呼ぶ。保存済みの失敗した結果を、理由と待った秒数を足して retries.jsonl へ移す。
+
+        やり直した呼び出しが結果を返さずに終わったとき、前の結果がその回のものに見えないよう result.json は消す。
+        """
+        assert self._iteration is not None, "begin_iteration の前には呼べません"
+        directory = self.iteration_dir(self._iteration)
+        line = {**self._last_result, "retry_reason": reason, "wait_seconds": round(wait_seconds)}
+        with (directory / RETRIES_FILE).open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
+        (directory / RESULT_FILE).unlink()
 
     def save_commit(self, commit: dict[str, Any] | None) -> None:
         """commit.json を書く（`--commit` のときだけ）。差分が無かった回は null。"""
@@ -400,6 +436,7 @@ class IterationRecord:
     verify: dict[str, Any] | None
     has_commit_file: bool  # commit.json があるか（中身が null = 差分なし、と区別する）
     stop: dict[str, Any] | None = None  # stop.json（prepare で止まった回）。古い記録には無い
+    retries: tuple[dict[str, Any], ...] = ()  # retries.jsonl（やり直す前に失敗した呼び出し）
 
 
 def _read_json(path: Path) -> Any:
@@ -483,6 +520,7 @@ def read_iterations(run_dir: Path) -> list[IterationRecord]:
                 verify=opt(VERIFY_FILE),
                 has_commit_file=(d / COMMIT_FILE).is_file(),
                 stop=opt(STOP_FILE),
+                retries=tuple(_read_jsonl(d / RETRIES_FILE)),
             )
         )
     return sorted(records, key=lambda r: r.number)

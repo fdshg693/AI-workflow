@@ -5,7 +5,7 @@ steps: # 上から実行順
   01-stop-agy-children: done
   02-shared-parts: done
   03-loop-budget: done
-  04-loop-wait: in-progress
+  04-loop-wait: done
   99-wrap-up: todo
 ---
 

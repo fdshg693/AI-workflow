@@ -101,7 +101,7 @@ type: Plan Step
 
 - [x] `retries.jsonl` と `waiting` の記録と、`runs`・`core_views` での表示
 - [x] ループのやり直し、`--wait`、眠らせない処理、`RESULT.json` の片付けと、文書
-- [ ] スキル
+- [x] スキル
 
 確認:
 

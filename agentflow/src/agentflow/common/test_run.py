@@ -162,6 +162,55 @@ def test_writable_paths_need_a_supporting_core(tmp_path):
     assert core.requests == []
 
 
+NARROW = CoreCapabilities(can_disable_shell=True, protection="pre-deny", system_prompt="native")
+
+
+@pytest.mark.parametrize(
+    ("kw", "message"),
+    [({"access": "full"}, "full"), ({"answer_schema": {"type": "object"}}, "answer_schema")],
+)
+def test_unsupported_core_is_rejected(tmp_path, kw, message):
+    """黙って狭い権限や自由文で動かさない。"""
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep()], capabilities=NARROW)
+    with pytest.raises(ValueError, match=message):
+        go(resolved, workdir, log, **kw)
+    assert core.requests == [] and not log.exists()
+
+
+def test_full_access_cannot_limit_writes(tmp_path):
+    caps = dataclasses.replace(NARROW, full_access=True, write_scope=True)
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep()], capabilities=caps)
+    with pytest.raises(ValueError, match="writable_paths"):
+        go(resolved, workdir, log, access="full", writable_paths=(workdir,))
+    assert core.requests == []
+
+
+def test_full_access_and_answer_are_passed(tmp_path):
+    schema = {"type": "object"}
+    answered = AgentResult(status="success", answer={"ok": True})
+    core, resolved, workdir, log = setup(
+        tmp_path, [FakeStep(result=answered), FakeStep(), FakeStep()]
+    )
+    got = go(
+        resolved,
+        workdir,
+        log,
+        access="full",
+        answer_schema=schema,
+        denied_commands=(("tool", "x"),),
+    )
+    req = core.requests[0]
+    assert (req.access, req.answer_schema, req.denied_commands) == (
+        "full",
+        schema,
+        (("tool", "x"),),
+    )
+    assert got.answer == {"ok": True} and got.answer_error is None
+    missing = go(resolved, workdir, log, answer_schema=schema)
+    assert missing.status == "success" and "ありません" in missing.answer_error
+    assert go(resolved, workdir, log).answer_error is None
+
+
 def test_timeout(tmp_path):
     core, resolved, workdir, log = setup(tmp_path, [FakeStep(delay=5)], timeout=0.05)
     got = go(resolved, workdir, log)

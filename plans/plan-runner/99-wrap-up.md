@@ -9,5 +9,6 @@ type: Plan Step
 ## 報告事項
 
 - [ ] claude 以外のコアでも `full` を使えるようにする（プラン作成時に対象外にした）。codex は、作業先の外にある `.git` への書き込みとネットワークの扱いを先に決める
+- [ ] `full` の実行では、呼び出しのたびに利用者の通知のフック（`~/.claude/hooks/notify.py` など）が動く。うるさければ、フックの側（`agent-compat`）で `CLAUDE_CODE_ENTRYPOINT` が `sdk-` で始まる起動を外す
 
 ## 完了記録

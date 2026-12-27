@@ -479,3 +479,98 @@ def test_missing_sdk_message(tmp_path, monkeypatch):
 
 def test_registry_lazy(tmp_path):
     assert Registry().get("claude") is CORE
+
+
+# --- full（普段の Claude Code と同じ道具と設定） ---
+
+
+def hook_reason(options, tool_name, tool_input) -> str | None:
+    """matcher に合うフックを順に呼び、最初の拒否の理由を返す。"""
+    for matcher in options.hooks["PreToolUse"]:
+        if tool_name in matcher.matcher.split("|"):
+            for hook in matcher.hooks:
+                out = asyncio.run(
+                    hook({"tool_name": tool_name, "tool_input": tool_input}, None, {})
+                )
+                if out:
+                    return out["hookSpecificOutput"]["permissionDecisionReason"]
+    return None
+
+
+def test_full_access_options(tmp_path):
+    options = CORE.build_options(request(tmp_path, access="full"), sdk)
+    assert {"Bash", "Skill", "Agent", "WebFetch", "WebSearch", "Edit"} <= set(options.tools)
+    assert "AskUserQuestion" not in options.tools and options.allowed_tools == options.tools
+    assert options.permission_mode == "dontAsk"
+    assert options.setting_sources == ["user", "project", "local"] and options.strict_mcp_config
+    assert options.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "sys"}
+    bare = CORE.build_options(request(tmp_path, access="full", system_prompt=None), sdk)
+    assert bare.system_prompt == {"type": "preset", "preset": "claude_code"}
+
+
+@pytest.mark.parametrize("access", ["read-only", "workspace-write"])
+def test_other_access_reads_no_settings(tmp_path, access):
+    options = CORE.build_options(request(tmp_path, access=access), sdk)
+    assert options.setting_sources == [] and "Bash" not in options.tools
+    assert options.permission_mode == "acceptEdits" and options.system_prompt == "sys"
+
+
+def test_full_access_denies_commands(tmp_path):
+    options = CORE.build_options(
+        request(tmp_path, access="full", denied_commands=(("mytool", "answer"),)), sdk
+    )
+    assert "git push" in hook_reason(options, "Bash", {"command": "cd x && git push"})
+    assert "mytool answer" in hook_reason(options, "Bash", {"command": "mytool answer 1"})
+    assert hook_reason(options, "Bash", {"command": "echo 'git push'"}) is None
+    assert hook_reason(options, "Bash", {}) is None
+
+
+def test_full_access_protects_only_the_same_path(tmp_path):
+    root = tmp_path.resolve()
+    protected = (root / ".agentflow/.gitignore",)
+    options = CORE.build_options(request(root, access="full", protected_paths=protected), sdk)
+    assert hook_reason(options, "Edit", {"file_path": ".agentflow/.gitignore"})
+    assert hook_reason(options, "Edit", {"file_path": ".AGENTFLOW/x/../.gitignore"})
+    assert hook_reason(options, "Edit", {"file_path": ".gitignore"}) is None
+    assert hook_reason(options, "Grep", {"pattern": "x", "glob": ".git*"}) is None
+    assert "Read(./.agentflow/.gitignore)" in options.disallowed_tools
+    narrow = CORE.build_options(request(root, protected_paths=protected), sdk)
+    assert hook_reason(narrow, "Edit", {"file_path": ".gitignore"})
+
+
+# --- 構造化した答え ---
+
+SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+
+
+@pytest.mark.parametrize(
+    ("message", "status", "answer", "error"),
+    [
+        ({"structured_output": {"ok": True}}, "success", {"ok": True}, None),
+        ({}, "success", None, "ありません"),
+        (
+            {"subtype": "error_max_structured_output_retries", "is_error": True},
+            "success",
+            None,
+            "形になりません",
+        ),
+        ({"subtype": "error_max_turns", "is_error": True}, "limit_exceeded", None, "max_turns"),
+        ({"is_error": True, "structured_output": {"ok": True}}, "failed", None, "最後まで"),
+    ],
+)
+def test_structured_answer(tmp_path, monkeypatch, message, status, answer, error):
+    captured: dict = {}
+    monkeypatch.setattr(sdk, "query", stub_query([result_message(**message)], captured))
+    result = asyncio.run(CORE.run(request(tmp_path, answer_schema=SCHEMA)))
+    assert captured["options"].output_format == {"type": "json_schema", "schema": SCHEMA}
+    assert (result.status, result.answer) == (status, answer)
+    assert result.answer_error is None if error is None else error in result.answer_error
+
+
+def test_answer_is_ignored_when_not_requested(tmp_path, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(sdk, "query", stub_query([result_message()], captured))
+    result = asyncio.run(CORE.run(request(tmp_path)))
+    assert captured["options"].output_format is None
+    assert result.answer is None and result.answer_error is None

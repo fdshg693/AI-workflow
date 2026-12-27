@@ -115,7 +115,8 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 # コア固有の設定。キーは各コアが検証する（未知のキーはエラー）。テーブルを省略すると空として扱う。
 # ---------------------------------------------------------------------------
 [cores.claude]
-# claude: キーは無い（setting_sources は再現性のため常に [] で、ユーザー・プロジェクトの設定やフックを読まない）
+# claude: キーは無い。ユーザー・プロジェクトの設定やフックは再現性のため読まない。読むのは、ワークフローがコードで
+#         権限 full を選んだときだけで、設定では変えられない
 # [cores.codex]
 # codex: キーは無い。専用 home の config.toml のフック・アプリ・プラグイン・画像生成・Web 検索などは常に切る（再現性のため）。
 #        モデルの既定・承認・サンドボックスもコアが決める（承認は deny_all、書き込みは作業ディレクトリだけ）
@@ -188,7 +189,8 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 #       cursor / copilot は実 API での使用量が未測定
 #     コンポーネントの model と allowed_models のモデルが使うコアすべてに必要（無ければ起動時にエラー）
 #   components.<c>.options.<core> : 省略可。コアごとの追加設定（キーは各コアが検証する）
-#       claude: effort（low / medium / high / xhigh / max）
+#       claude: effort（low / medium / high / xhigh / max）。権限 full のコンポーネントで省略すると、~/.claude/settings.json の
+#               effortLevel が効く
 #       codex : effort（none / minimal / low / medium / high / xhigh / max / ultra）
 #       cursor: variant（SDK へ渡す名前と文字列値の表。利用できる値はモデルによる）
 #       agy   : effort（low / medium / high / xhigh / max。ベーススラッグ専用。

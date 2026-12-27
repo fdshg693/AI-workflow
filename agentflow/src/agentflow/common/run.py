@@ -204,6 +204,8 @@ async def run_agent(
     log_file: Path | None = None,
     run_context: RunContext | None = None,
     ask: AskChannel | None = None,
+    answer_schema: Mapping[str, Any] | None = None,
+    denied_commands: tuple[tuple[str, ...], ...] = (),
 ) -> AgentResult:
     """resolved（Config.resolve_component の戻り値）のコアで 1 回実行する。
 
@@ -216,8 +218,25 @@ async def run_agent(
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     - ask を渡すと、エージェントが起動者に質問できる（docs/ask.md）。答えを待つ間はタイムアウトに数えない。
       質問ツールを渡せないコア（capabilities.ask が False）では ValueError にする
+    - access="full" は、シェルと利用者の設定を渡す。対応しないコア（capabilities.full_access が False）では、黙って
+      狭い権限で動かさず ValueError にする。シェルからの書き込みは範囲に限れないので、writable_paths とは併用できない。
+      protected_paths も、シェルからの読み書きは事前に止まらず、事後に元へ戻すだけになる
+    - denied_commands は、access="full" で追加して拒否するコマンド（語の並び。AgentRequest を参照）
+    - answer_schema（JSON Schema）を渡すと、最後の答えをその形で AgentResult.answer に入れる。得られなければ
+      answer_error に理由を入れるだけで、聞き直さない。対応しないコアでは ValueError にする
     """
     core = resolved.core
+    if access == "full":
+        if not core.capabilities.full_access:
+            raise ValueError(
+                f'コア {core.name} はスキルとシェルを使う権限（access="full"）に対応していません'
+            )
+        if writable_paths is not None:
+            raise ValueError(
+                'access="full" ではシェルから書き込めるので、writable_paths で範囲を限れません'
+            )
+    if answer_schema is not None and not core.capabilities.answer_schema:
+        raise ValueError(f"コア {core.name} は構造化した答え（answer_schema）に対応していません")
     if writable_paths is not None and not core.capabilities.write_scope:
         raise ValueError(
             f"コア {core.name} は書き込み範囲の制限（writable_paths）に対応していません"
@@ -275,6 +294,8 @@ async def run_agent(
         on_event=handle_event,
         log_dir=log_file.parent,
         ask=watcher.tool if watcher is not None else None,
+        answer_schema=answer_schema,
+        denied_commands=denied_commands,
     )
     record = run_log.build_record(
         workflow=resolved.workflow,
@@ -313,6 +334,8 @@ async def run_agent(
         violations = [str(p) for p in protect.restore_changes(snap)]
         if result is not None:
             result = dataclasses.replace(result, violations=tuple(violations))
+            if answer_schema is not None and result.answer is None and not result.answer_error:
+                result = dataclasses.replace(result, answer_error="構造化した答えがありません")
             run_log.apply_result(record, result)
         record["violations"] = violations
         record["duration_ms"] = int((time.monotonic() - started) * 1000)

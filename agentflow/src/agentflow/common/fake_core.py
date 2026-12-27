@@ -62,7 +62,12 @@ class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, An
     ):
         self.name = name
         self.capabilities = capabilities or CoreCapabilities(
-            can_disable_shell=True, protection="post-check", system_prompt="native", ask=True
+            can_disable_shell=True,
+            protection="post-check",
+            system_prompt="native",
+            ask=True,
+            full_access=True,
+            answer_schema=True,
         )
         self.steps = list(steps or [])
         self.limit_keys = dict(limit_keys if limit_keys is not None else {"max_turns": "int"})

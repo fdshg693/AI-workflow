@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +54,10 @@ class IterationCall:
     system_prompt: str | None
     access: Access
     protected_paths: tuple[Path, ...] = ()
+    answer_schema: Mapping[str, Any] | None = None
+    """最後の答えの形（JSON Schema）。答えは after_run に渡る AgentResult の answer / answer_error で受け取る。"""
+    denied_commands: tuple[tuple[str, ...], ...] = ()
+    """access="full" で、コアの決まりに加えて拒否するコマンド（run_agent の同名の引数）。"""
 
 
 @dataclass(frozen=True)
@@ -506,6 +510,8 @@ class _Loop(Generic[PostRun]):
             log_file=self._log_file,
             run_context=recorder.context() if recorder is not None else None,
             ask=channel,
+            answer_schema=call.answer_schema,
+            denied_commands=call.denied_commands,
         )
         self._count_cost(result)
         if recorder is not None:

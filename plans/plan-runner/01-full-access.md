@@ -17,7 +17,16 @@ agentflow の `access` に `full` を足し、claude コアで、普段の Claud
 - PreToolUse フックでのコマンドの拒否。ただし文字列で探すと、`echo 'git push'` まで止まった
 - JSON Schema を渡した、構造化した答え（`output_format`）
 
-まだ確かめていない: `user` の設定（`~/.claude/` のスキルと `CLAUDE.md`）、プロジェクトのフック、作業先の外（アンブレラ）への編集、質問ツールとの併用、サブエージェントの実行、Web の検索と取得。
+残っていた項目（`user` の設定、プロジェクトのフック、作業先の外への編集、質問ツールとの併用、サブエージェント、Web）も、実装後に実 API で確かめ、すべて動いた。結果と守れないことは `cores/claude/AGENTS.md` の `full` の節。
+
+## 計画との差分
+
+- `agentflow-workflows asks answer` はコアに書かない（コアは使う側を知らない決まり）。`IterationCall` / `run_agent()` の `denied_commands` に、使う側が語の並びで渡す。
+- 構造化した答えは、`full` とは別の能力（`capabilities.answer_schema`）にした。`review`（`read-only`）でも使うため。
+- 答えの形が最後まで合わなかった回は `status = "success"` のまま、`answer_error` に理由を入れる。`failed` だとループが中断し、使う側が扱いを決められない。
+- `full` のシステムプロンプトは、Claude Code の既定の文に足す形にした。道具の使い方や環境の説明が要るため。
+- 通知のフックは、agentflow の側では消さない。環境変数 `CLAUDE_CODE_ENTRYPOINT` で判別できるので、消すならフックの側で行う（99 の報告事項）。
+- 触ったファイルに `cores/claude/shell_guard.py`（新規）と、`result.json` に答えを残すための `common/run_record.py`・`docs/run-records.md` を足した。
 
 ## 読むべきファイル・実行推奨Grep
 
@@ -68,9 +77,9 @@ agentflow の `access` に `full` を足し、claude コアで、普段の Claud
 
 ## 作業単位
 
-- [ ] 共通層: `full` と構造化した答え、対応しないコアの拒否
-- [ ] claude コア: `full` の設定と禁止コマンドのフック
-- [ ] 実 API で 1 回通し、「まだ確かめていない」項目を埋めて文書に反映する
+- [x] 共通層: `full` と構造化した答え、対応しないコアの拒否
+- [x] claude コア: `full` の設定と禁止コマンドのフック
+- [x] 実 API で 1 回通し、「まだ確かめていない」項目を埋めて文書に反映する
 
 ## 進め方
 

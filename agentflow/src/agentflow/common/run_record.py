@@ -355,6 +355,8 @@ class RunRecorder:
             "violations": list(result.violations),
             "error_kind": result.error_kind,
             "retry_at": result.retry_at,
+            "answer": result.answer,
+            "answer_error": result.answer_error,
         }
         _write_json(self.iteration_dir(self._iteration) / RESULT_FILE, summary)
         self._last_result = summary

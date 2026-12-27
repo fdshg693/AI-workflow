@@ -29,7 +29,7 @@
   - `agent/` — エージェントの直後の state ファイル（`after_run` が消すファイルも、ここに残る）
   - `after/` — `after_run` の後（異常終了の回は `run_agent` の後）の state ファイル
   - `prompt.md` / `system_prompt.md` — 実際に渡したプロンプト
-  - `result.json` — `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）。`limits` はその回に使ったコアの上限（`--max-turns` の上書き後の値。省略した任意の上限は入らない。0.2.31 以前の記録には無い）。`--fix-final-verify` の修正反復だけ `fix_final_verify: true`
+  - `result.json` — `AgentResult` の要約（コンポーネント・エイリアス・コア・status・terminal_reason・model・session_id・num_turns・usage・cost_usd・violations・extra）。`answer` は構造化した答え（`answer_schema` を渡した回だけ。ほかは `null`）、`answer_error` はそれが得られなかった理由。`limits` はその回に使ったコアの上限（`--max-turns` の上書き後の値。省略した任意の上限は入らない。0.2.31 以前の記録には無い）。`--fix-final-verify` の修正反復だけ `fix_final_verify: true`
   - `commit.json` — `--commit` のときだけ。`hash` / `subject` / `files_changed` / `insertions` / `deletions`。差分が無かった回は `null`
   - `verify.json` / `verify.log` — `--verify` のときだけ。`verify.json` は `ok`・`timeout_s`・`duration_s`・コマンドごとの `command` / `exit_code` / `duration_s` / `timed_out` / `error`・`tail`（失敗したコマンドの出力の末尾 60 行・4000 文字）。`verify.log` は全出力
   - `retries.jsonl` — `--wait` でやり直した回だけ。やり直す前に失敗した呼び出しを 1 行ずつ、`result.json` と同じ項目に `retry_reason`（`usage_limit` / `overloaded` / `unknown`）と `wait_seconds`（待った秒数）を足して残す。`result.json`・`prompt.md`・`agent/`・`after/` は最後の呼び出しの分だけ。`meta.json` の合計は、費用とトークンは全部の呼び出しを足し、反復は 1 と数える

@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 if TYPE_CHECKING:
     from agentflow.common.validate import Checker
 
-Access = Literal["read-only", "workspace-write"]
+# full は、そのマシンの利用者と同じ道具と設定（シェル、スキル、利用者とプロジェクトの設定）を渡す。使うかどうかは
+# 呼び出すワークフローがコードで決め、設定ファイルやコマンドラインからは広げられないようにする。
+Access = Literal["read-only", "workspace-write", "full"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
 EventKind = Literal[
     "text", "tool", "tool_result", "result", "session", "final", "question", "answer"
@@ -80,6 +82,9 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - log_dir: ログディレクトリ（agent.jsonl の親）。コアが専用 home など自分の記録を置くときはこの下に置く
       （common.paths.core_home(request.log_dir, "<name>_home")）。None なら既定のログディレクトリ
     - ask: 起動者に質問するツール。None なら渡さない。capabilities.ask が True のコアにだけ渡る
+    - answer_schema: 最後の答えの形（JSON Schema）。None なら自由文。capabilities.answer_schema が True のコアにだけ渡る
+    - denied_commands: access="full" のシェルで、コアが決めた禁止コマンドに加えて拒否するコマンド。語の並び
+      （例: ("mytool", "answer")）で、並びの先頭がコマンド名、残りが引数の中に続けて現れたら拒否する
     """
 
     prompt: str
@@ -98,6 +103,8 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     on_event: Callable[[AgentEvent], None] | None = None
     log_dir: Path | None = None
     ask: AskTool | None = None
+    answer_schema: Mapping[str, Any] | None = None
+    denied_commands: tuple[tuple[str, ...], ...] = ()
 
     def emit(self, kind: EventKind, text: str, **data: Any) -> None:
         if self.on_event is not None:
@@ -117,6 +124,9 @@ class AgentResult:
       （待てば直る。request.limits の超過は status="limit_exceeded" で、これとは別）、overloaded は過負荷
       （間隔を空けてやり直す）、auth は認証（待っても直らない）。見分けられないコアは None のまま
     - retry_at: usage_limit が解ける時刻（Unix 秒）。分からなければ None
+    - answer: request.answer_schema の形に合うと確かめられた答え。求めていない・得られなかったなら None
+    - answer_error: 答えを求めたのに得られなかった理由。status とは別で、作業が終わっていれば status は "success" のまま。
+      聞き直すか失敗にするかは使う側が決める（書き込む役で聞き直すと、作業が二重になることがある）
     """
 
     status: Status
@@ -131,6 +141,8 @@ class AgentResult:
     violations: tuple[str, ...] = ()
     error_kind: ErrorKind | None = None
     retry_at: int | None = None
+    answer: Any = None
+    answer_error: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in STATUSES:
@@ -147,6 +159,8 @@ class CoreCapabilities:
     - write_scope: request.writable_paths の外への書き込みを事前に拒否できるか。False のコアに指定すると共通層がエラーにする
     - tool_guidance: ワークフローがプロンプトに足してよい、そのコア向けのツールの使い方（1〜2 行。空でもよい）
     - ask: request.ask の MCP サーバーをエージェントに渡せるか。False のコアに指定すると共通層がエラーにする
+    - full_access: access="full" に対応するか。False のコアに指定すると、黙って狭い権限で動かさず共通層がエラーにする
+    - answer_schema: request.answer_schema の形で答えさせられるか。False のコアに指定すると共通層がエラーにする
     """
 
     can_disable_shell: bool
@@ -155,6 +169,8 @@ class CoreCapabilities:
     tool_guidance: str = ""
     write_scope: bool = False
     ask: bool = False
+    full_access: bool = False
+    answer_schema: bool = False
 
 
 # 契約のメソッド。サブクラスが上書きするとき、引数の名前・種類はここと同じでなければならない。
@@ -202,6 +218,11 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - SDK は run() の中で遅延 import し、無ければ extra 名を添えた RuntimeError にする（モジュールの import で SDK を要求しない）
     - 1 回の呼び出しは常に新しいセッション・スレッドで実行する（resume しない）
     - request.access を守る（read-only なら書き込みツールを渡さない・拒否する）。シェルを外せないなら capabilities に出す
+    - capabilities.full_access なら、access="full" でシェル・スキル・サブエージェント・Web と、利用者とプロジェクトの設定を
+      使わせる。確認待ちで止まらせず、許可していないツールは拒否する。push など外へ書き込むコマンドと
+      request.denied_commands を拒否する（うっかりを防ぐもので、安全の境界ではない）
+    - capabilities.answer_schema なら request.answer_schema の形で答えさせ、合うものだけを AgentResult.answer に入れる。
+      得られなければ answer_error に理由を入れ、それだけを理由に status を failed にしない
     - capabilities.protection == "pre-deny" なら request.protected_paths へのアクセスを事前に拒否する
     - capabilities.write_scope なら request.writable_paths の外への書き込みを事前に拒否する（読み取りは許す）
     - capabilities.ask なら request.ask の MCP サーバーを渡し、呼び出しを ask.timeout_seconds まで待つ。

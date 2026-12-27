@@ -41,6 +41,16 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 - 許可するのは質問ツールだけにし、ほかのツールの権限や承認の方針は変えない
 - 待っている間に、モデルが動いたりコアの上限を消費したりしないことを実 API で確かめる
 
+権限 `full`（`access="full"`。普段そのマシンで使うのと同じ道具と設定）に対応するコアは `capabilities.full_access = True` にし、次を守る。今は claude だけで、ほかのコアに渡すと `run_agent()` が `ValueError` にする。
+
+- スキル、シェル、サブエージェント、Web と、利用者とプロジェクトの設定（指示のファイルとフック）を使わせる
+- 確認待ちで止まらせず、許可していないものは拒否する。確認をすべて飛ばすモードは使わない
+- `git push`・`--no-verify`・`gh` の書き込みと `request.denied_commands` を、サブエージェントの分も含めて拒否する。語で判定し、引用符の中の文字列では止めない
+- 質問は `request.ask` のツールに一本化し、コア自身の質問ツールは渡さない
+- 守れないこと（シェルからの保護ファイルの読み書きなど）を、コアの AGENTS.md に書く
+
+構造化した答え（`request.answer_schema`）に対応するコアは `capabilities.answer_schema = True` にし、形に合うものだけを `AgentResult.answer` に入れる。得られなければ `answer_error` に理由を入れ、それだけを理由に `status` を `failed` にしない。聞き直すかは使う側が決める。今は claude だけ。
+
 コアが守ること（parse_* の戻り値と検証、run() の権限・保護・上限・キャンセル・結果）は [`common/interface.py`](../common/interface.py) の `Core` の docstring が正。3 段で破れを検出する。
 
 | いつ                      | 何を                                                                                                                                                                                                  | どこで                                           |

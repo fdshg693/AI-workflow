@@ -1051,3 +1051,18 @@ def test_ask_needs_recorder_and_is_off_by_default(tmp_path, loop_setup):
     recorder, _ = run_ask_loop(tmp_path, call, core, answers=0, ask=None, max_iterations=1)
     assert core.requests[0].ask is None and core.requests[0].system_prompt == "system"
     assert not recorder.asks_dir.exists()
+
+
+def test_answer_schema_and_denied_commands_reach_the_agent(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps = [FakeStep(result=AgentResult(status="success", answer={"n": 1})), FakeStep()]
+    call = replace(call, access="full", answer_schema={"type": "object"}, denied_commands=(("t",),))
+    recorder = make_recorder(tmp_path)
+    seen = []
+    run_test_loop(
+        tmp_path, lambda _: call, after_run=seen.append, max_iterations=2, recorder=recorder
+    )
+    assert core.requests[0].access == "full" and core.requests[0].denied_commands == (("t",),)
+    assert seen[0].answer == {"n": 1} and seen[1].answer_error
+    saved = json.loads((recorder.iteration_dir(1) / "result.json").read_text(encoding="utf-8"))
+    assert saved["answer"] == {"n": 1} and saved["answer_error"] is None

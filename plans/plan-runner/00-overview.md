@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-full-access: todo
+  01-full-access: done
   02-approval: todo
   03-plan-runner: todo
   04-dogfood-refactor: todo
@@ -70,6 +70,7 @@ flowchart TD
 
 - `agentflow-workflows/src/agentflow_workflows/plan_runner/`
 - `agentflow-workflows/dogfood/findings/`（ドッグフーディングの結果）
+- `agentflow/src/agentflow/cores/claude/shell_guard.py`（`full` の禁止コマンドの判定）
 
 ### 変更
 

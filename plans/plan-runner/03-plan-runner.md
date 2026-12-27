@@ -59,6 +59,10 @@ agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で
 | `finish`  | `full`                       | 報告事項の行き先を決め、完了記録を書く。承認の後に削除する                                                        | `sonnet`     |
 
 - どの役も、結果（`done` / `blocked`）、要約、後のステップへの影響を、構造化した答えで返す。
+- 答えは `IterationCall(answer_schema=)` で求め、`after_run` で `AgentResult.answer` / `answer_error` を読む。得られなくても `status` は `success` のことがある。
+- `full` の役には、`denied_commands` で `agentflow-workflows` の `asks answer` と `asks reply` を渡す（コアは使う側のコマンドを知らない）。
+- `full` の役には、見本の設定で `options.claude.effort` を書く。省略すると利用者の `effortLevel` が効き、費用が変わる。
+- `workflow/` を作業先にすると、アンブレラの `.claude/settings.json` のフック（生成物の保護など）は読まれない。
 - 答えの形が違ったとき、`propose` と `review` は 1 回だけ聞き直す。書き込む役は聞き直さず、プランとコミットを見て判定する。
 - 最後の `review` には、アプリが、開始コミットから今までの `git diff` を渡す。`execute` がコミットするので、作業ツリーの差分は空になる。引き取ったプランでは、引き取った時点を開始とし、それより前は見ていないと報告に書く。アンブレラ側の変更は、`execute` が答えに書いたコミットだけを足す。
 

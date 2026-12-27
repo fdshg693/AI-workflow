@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 import anyio
 
@@ -24,10 +26,69 @@ def prepend_system_prompt(system_prompt: str, prompt: str) -> str:
     return f"<system_instructions>\n{system_prompt.strip()}\n</system_instructions>\n\n{prompt}"
 
 
+# ツールの入力の要約の長さ。全体が収まらないときだけ、項目ごとの上限を順に狭める。
+INPUT_CHARS = 200
+INPUT_VALUE_CHARS = (160, 80, 40)
+
+
+def _clip(text: str, limit: int) -> str:
+    """1 行にし、長ければ中ほどを省く（パスのファイル名やコマンドの末尾が残るように）。"""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    tail = (limit - 1) // 2
+    return f"{text[: limit - 1 - tail]}…{text[-tail:]}"
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def summarize_input(value: Any) -> str | None:
+    """ツールの入力を INPUT_CHARS 以内の 1 行にする。入力が無い・空なら None。
+
+    先頭から切るだけだと、本文がパスより前にある入力で対象のファイルが消えるので、先に項目ごとの値を縮める。
+    """
+    if value is None or value in ("", {}, [], ()):
+        return None
+    if isinstance(value, str):
+        return _clip(value, INPUT_CHARS) or None
+
+    def shorten(item: Any, limit: int) -> Any:
+        if isinstance(item, str):
+            return _clip(item, limit)
+        text = _dump(item)
+        return item if len(text) <= limit else _clip(text, limit)
+
+    text = ""
+    for limit in INPUT_VALUE_CHARS:
+        if isinstance(value, Mapping):
+            text = _dump({str(k): shorten(v, limit) for k, v in value.items()})
+        elif isinstance(value, (list, tuple)):
+            text = _dump([shorten(v, limit) for v in value])
+        else:
+            text = _dump(value)
+        if len(text) <= INPUT_CHARS:
+            return text
+    return text[: INPUT_CHARS - 1] + "…"
+
+
+def _with_input_summary(event: AgentEvent) -> AgentEvent:
+    """コアが渡した生の入力を要約に置き換える。入力が無ければ項目ごと外す。"""
+    if "input" not in event.data:
+        return event
+    data = {k: v for k, v in event.data.items() if k != "input"}
+    summary = summarize_input(event.data["input"])
+    if summary is not None:
+        data["input"] = summary
+    return dataclasses.replace(event, data=data)
+
+
 def print_event(event: AgentEvent) -> None:
-    """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示と同じ形）。"""
+    """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示に、ツールの入力の要約を足した形）。"""
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
-    print(f"{label}{event.text}", flush=True)
+    tool_input = event.data.get("input") if event.kind == "tool" else None
+    print(f"{label}{event.text}" + (f" {tool_input}" if tool_input else ""), flush=True)
 
 
 async def run_agent(
@@ -81,7 +142,7 @@ async def run_agent(
                 if isinstance(home, str) and home:
                     session_extra[key] = home
         elif on_event is not None:
-            on_event(event)
+            on_event(_with_input_summary(event) if event.kind == "tool" else event)
 
     request = AgentRequest(
         prompt=prompt,

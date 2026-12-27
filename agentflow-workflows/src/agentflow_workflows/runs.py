@@ -529,7 +529,8 @@ def _print_events(events: list[dict[str, Any]]) -> None:
     """イベントを表示する。"""
     print(f"\nイベント（{len(events)} 件）:")
     for e in events:
-        print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}")
+        tool_input = f" {e['input']}" if e.get("input") else ""
+        print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}{tool_input}")
 
 
 def _print_prompts(system_prompt: str | None, prompt: str | None) -> None:

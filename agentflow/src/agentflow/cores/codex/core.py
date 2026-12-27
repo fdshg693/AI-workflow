@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
@@ -105,12 +104,6 @@ def _value(obj: Any) -> Any:
     return getattr(obj, "value", obj)
 
 
-def _summarize(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    text = text.replace("\n", " ")
-    return text if len(text) <= 120 else text[:117] + "..."
-
-
 def normalize_usage(total: Any) -> dict[str, int]:
     """TokenUsageBreakdown（pydantic）か dict から、int の値だけを取る。"""
     data = total.model_dump(mode="json") if hasattr(total, "model_dump") else dict(total or {})
@@ -129,10 +122,11 @@ def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
                 state.final_text = text
             request.emit("text", text)
     elif kind == "commandExecution":
-        request.emit("tool", "exec", input=_summarize(getattr(item, "command", "")))
+        request.emit("tool", "exec", input=getattr(item, "command", None))
     elif kind == "fileChange":
         paths = [getattr(c, "path", str(c)) for c in getattr(item, "changes", None) or []]
-        request.emit("tool", "apply_patch", input=_summarize(paths))
+        # changes には差分の本文も入っているので、パスだけを渡す
+        request.emit("tool", "apply_patch", input=paths)
     elif kind in ("mcpToolCall", "dynamicToolCall", "collabAgentToolCall"):
         name = getattr(item, "tool", None) or getattr(item, "name", None) or kind
         request.emit("tool", str(name))

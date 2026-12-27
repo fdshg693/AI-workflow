@@ -138,13 +138,17 @@ def test_events_are_recorded_even_without_display(tmp_path):
 
     recorder.wrap_on_event(None)(AgentEvent("text", "hello"))
     recorder.wrap_on_event(shown.append)(AgentEvent("tool", "Write"))
+    recorder.wrap_on_event(None)(AgentEvent("tool", "Read", {"input": "a.py", "id": 1}))
 
     lines = (recorder.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
     events = [json.loads(line) for line in lines]
     assert [(e["iteration"], e["kind"], e["text"]) for e in events] == [
         (1, "text", "hello"),
         (1, "tool", "Write"),
+        (1, "tool", "Read"),
     ]
+    assert [e.get("input") for e in events] == [None, None, "a.py"]
+    assert "input" not in events[1] and "id" not in events[2]
     assert shown == [AgentEvent("tool", "Write")]
 
 

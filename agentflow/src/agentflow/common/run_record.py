@@ -4,7 +4,8 @@
 
 - meta.json: 起動条件（目標・argv・workdir・設定のハッシュ・Git の位置・上限・続きにあたる前の run_id）と
   終わり方（exit_code・stop_reason・合計）
-- events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text）
+- events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text。
+  入力のあるツール呼び出しには、その要約の input も）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
   prompt.md・system_prompt.md・result.json（`--fix-final-verify` の修正反復なら `fix_final_verify: true`）、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
   prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）
@@ -361,6 +362,8 @@ class RunRecorder:
                 "kind": event.kind,
                 "text": event.text,
             }
+            if event.kind == "tool" and event.data.get("input"):
+                line["input"] = event.data["input"]
             with path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(line, ensure_ascii=False) + "\n")
             if on_event is not None:

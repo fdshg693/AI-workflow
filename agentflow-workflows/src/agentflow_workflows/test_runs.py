@@ -3,7 +3,7 @@ import shutil
 
 import pytest
 
-from agentflow.common.interface import AgentResult
+from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.run_record import (
     COMMIT_FILE,
     VERIFY_FILE,
@@ -280,6 +280,23 @@ def test_show_iteration_detail(tmp_path, capsys):
 
     code, _, err = run_cli(capsys, "show", recorder.run_id, "-i", "9", "--log-file", str(log_file))
     assert code == 1 and "反復 9" in err
+
+
+def test_show_events_with_tool_input(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    record = recorder.wrap_on_event(None)
+    record(AgentEvent("tool", "Read", {"input": '{"file_path": "a.py"}'}))
+    record(AgentEvent("tool", "Read: failed"))
+    capsys.readouterr()
+
+    show = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file))
+    _, out, _ = run_cli(capsys, *show, "--events")
+    lines = out.splitlines()
+    assert any(line.endswith('[tool] Read {"file_path": "a.py"}') for line in lines)
+    assert any(line.endswith("[tool] Read: failed") for line in lines)
+
+    _, out, _ = run_cli(capsys, *show, "--json")
+    assert json.loads(out)["events"][1]["input"] == '{"file_path": "a.py"}'
 
 
 def test_events_requires_iteration(tmp_path, capsys):

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -187,11 +186,6 @@ def deny_rules(workdir: Path, protected: tuple[Path, ...]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _summarize(tool_input: Any) -> str:
-    text = json.dumps(tool_input, ensure_ascii=False, default=str)
-    return text if len(text) <= 120 else text[:117] + "..."
-
-
 def normalize_usage(usage: dict | None) -> dict[str, int]:
     """ResultMessage.usage からトークン数（int のもの）だけを取り、total を足す。"""
     out = {
@@ -360,7 +354,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                             texts.append(block.text)
                             request.emit("text", block.text)
                         elif isinstance(block, sdk.ToolUseBlock):
-                            request.emit("tool", block.name, input=_summarize(block.input))
+                            request.emit("tool", block.name, input=block.input)
                 elif isinstance(message, sdk.RateLimitEvent):
                     info = message.rate_limit_info
                     rejected = info if info.status == "rejected" else None

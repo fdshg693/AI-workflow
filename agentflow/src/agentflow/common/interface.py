@@ -29,7 +29,11 @@ OptionsT = TypeVar("OptionsT")
 
 @dataclass(frozen=True)
 class AgentEvent:
-    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、result は終了の要約。"""
+    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、result は終了の要約。
+
+    tool の data["input"] は何に対して呼んだか。コアは受け取った入力を加工せずに渡し、共通層が 1 行の短い
+    要約（文字列）にしてから先へ流す。入力が無い・空なら、共通層から先のイベントには "input" が無い。
+    """
 
     kind: EventKind
     text: str
@@ -163,6 +167,8 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
     - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う
     - 進捗は request.emit で流す（発話は "text"、ツール呼び出しは "tool" でツール名、終了の要約を流すなら "result"）
+    - "tool" にはツールの入力を加工せずに input= で付ける（要約は共通層がする。無ければ None か省略）。
+      ただしファイルの差分の本文など、対象を表さない大きな中身しか無いときは、対象（パスなど）だけを渡す
     - session ID が分かれば request.emit("session", "", session_id=ID) で通知する（任意、変更時は再通知）
     - AgentResult.violations は設定しない（共通層が事後検査で入れる）。SDK 固有の情報は terminal_reason / extra に入れる
     - SDK の異常（結果が来ないなど）は status="failed" で返す。設定・認証の不備は例外でよい

@@ -292,6 +292,7 @@ def test_run_converts_messages(tmp_path, monkeypatch):
         ("text", "hello"),
         ("tool", "Read"),
     ]
+    assert [e.data["input"] for e in events if e.kind == "tool"] == [{"file_path": "a"}]
     assert events[-1].kind == "result"
     assert result.status == "success" and result.terminal_reason == "completed"
     assert result.model == "claude-haiku-4-5-20251001" and result.session_id == "sess"

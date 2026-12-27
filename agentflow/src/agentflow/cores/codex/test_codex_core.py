@@ -165,7 +165,7 @@ def test_thread_config():
 
 def test_monitor_events_and_success(tmp_path):
     cmd = NS(type="commandExecution", command="/bin/zsh -lc 'cat a.txt'")
-    patch = NS(type="fileChange", changes=[NS(path=str(tmp_path / "b.txt"))])
+    patch = NS(type="fileChange", changes=[NS(path=str(tmp_path / "b.txt"), diff="+body")])
     events_seen = []
     handle = FakeHandle(
         [
@@ -187,6 +187,10 @@ def test_monitor_events_and_success(tmp_path):
         ("tool", "exec"),
         ("tool", "apply_patch"),
         ("text", "answer"),
+    ]
+    assert [e.data["input"] for e in events_seen if e.kind == "tool"] == [
+        "/bin/zsh -lc 'cat a.txt'",
+        [str(tmp_path / "b.txt")],
     ]
     r = finish(state, tmp_path)
     assert (r.status, r.terminal_reason, r.model, r.session_id) == (

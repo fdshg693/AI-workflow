@@ -1,14 +1,15 @@
 import json
+from pathlib import PurePosixPath
 
 import anyio
 import pytest
 
 from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
-from agentflow.common.interface import AgentResult, CoreCapabilities
+from agentflow.common.interface import AgentEvent, AgentResult, CoreCapabilities
 from agentflow.common.protect import restore_changes, snapshot
 from agentflow.common.registry import Registry
-from agentflow.common.run import run_agent
+from agentflow.common.run import INPUT_CHARS, print_event, run_agent, summarize_input
 from agentflow.common.run_record import RunContext
 
 CONFIG = """
@@ -264,6 +265,68 @@ def test_timeout_preserves_latest_session_and_hides_internal_events(tmp_path):
     assert got.extra == {"copilot_home": "/custom/home"}
     assert rows(log)[0]["session_id"] == "second"
     assert [(e.kind, e.text) for e in events] == [("text", "progress")]
+
+
+# --- ツールの入力の要約 ---
+@pytest.mark.parametrize("value", [None, "", {}, [], " \n "])
+def test_empty_input_has_no_summary(value):
+    assert summarize_input(value) is None
+
+
+def test_short_input_is_kept_on_one_line():
+    assert summarize_input({"file_path": "a.py", "limit": 3}) == '{"file_path": "a.py", "limit": 3}'
+    assert summarize_input("cat a\n  b") == "cat a b"
+    assert summarize_input(["日本語.md"]) == '["日本語.md"]'
+    assert summarize_input({"path": PurePosixPath("a")}) == '{"path": "a"}'
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"content": "x\n" * 5000, "file_path": "/work/src/target.py"},
+        {"old_string": "a" * 500, "new_string": "b" * 500, "file_path": "/w" * 60 + "/target.py"},
+        {"edits": [{"old": "a" * 500, "new": "b"}] * 9, "path": "src/target.py"},
+        ["/w" * 60 + "/target.py", "b" * 300],
+        "cat " + "/w" * 200 + "/target.py",
+    ],
+)
+def test_long_input_keeps_the_target(value):
+    summary = summarize_input(value)
+    assert len(summary) <= INPUT_CHARS and "\n" not in summary
+    assert "target.py" in summary
+
+
+def test_input_with_many_items_is_cut_to_the_limit():
+    summary = summarize_input({f"key{i}": "v" * 50 for i in range(50)})
+    assert len(summary) == INPUT_CHARS and summary.endswith("…")
+
+
+def test_tool_input_is_summarized_before_it_leaves_run_agent(tmp_path):
+    def act(request):
+        request.emit("tool", "Write", input={"content": "x" * 5000, "file_path": "a.py"}, id=1)
+        request.emit("tool", "Ls", input={})
+        request.emit("tool", "Ls: failed")
+
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(action=act)])
+    events = []
+    go(resolved, workdir, log, on_event=events.append)
+    write, *rest = events
+    assert len(write.data["input"]) <= INPUT_CHARS and "a.py" in write.data["input"]
+    assert write.data["id"] == 1
+    assert rest == [AgentEvent("tool", "Ls"), AgentEvent("tool", "Ls: failed")]
+
+
+def test_print_event(capsys):
+    print_event(AgentEvent("text", "hi"))
+    print_event(AgentEvent("tool", "Read", {"input": '{"path": "a"}'}))
+    print_event(AgentEvent("tool", "Read"))
+    print_event(AgentEvent("result", "done", {"status": "success"}))
+    assert capsys.readouterr().out.splitlines() == [
+        "  agent: hi",
+        '  [tool] Read {"path": "a"}',
+        "  [tool] Read",
+        "  result: done",
+    ]
 
 
 # --- 作業先の .agentflow/（common/paths.py） ---

@@ -43,4 +43,4 @@ Playwright MCP ではなく playwright-cli を採用している。MCPは閉じ�
 ## 文書の更新
 
 - 機能を足したら `FEATURES.md`、未対応を見つけたら `NEXT.md`、サブシステムの実装詳細が変わったら `docs/vertical-slice-runner.md`・`docs/session-server.md` を更新する。
-- 新しい大きな作業はアンブレラの `plans/` の運用で計画する（移設元の `.claude/plan/` の書式は使わない）。
+- 新しい大きな作業はリポジトリ直下の [plans/](../plans/AGENTS.md) の運用で計画する（移設元の `.claude/plan/` の書式は使わない）。

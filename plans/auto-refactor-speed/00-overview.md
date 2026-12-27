@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-skip-own-tests: done
   03-combine-before-merge: done
   04-small-fixes: done
-  05-measure: todo
+  05-measure: in-progress
   99-wrap-up: todo
 ---
 

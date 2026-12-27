@@ -57,6 +57,7 @@ just auto-refactor combine m1 --recheck              # m1 のクローンに手�
 - 落ちたら、原因の採用を外し、元の `run` の台帳にも書く。取り込んでよいのは、`temp/auto-refactor/m1/report.md` に「未確認の採用なし」と出たあとの、ブランチ `auto-refactor/m1` だけ。
 - 採用がぶつかって積めないときは、何も流さずに止まり、`run` と番号を示す。順番を変えるか `--exclude` で外して、同じ ID でやり直す。
 - `--recheck` は、足したコミットが原因で落ちても採用を外さない。環境を直したあとのやり直しにも使える。未コミットの変更があれば止まる。
+- かかる時間は、落ちなければ 6 分ほど（2 件で 1 回の実測）。落ちると原因を探して流し直すので延びる（6 件のうち 4 件が落ちた例で 16 分）。
 - 元の `run` のクローンは読むだけだが、終わるまで消さない。途中で強制終了したら、`remove` してから同じコマンドで作り直す。
 - 終了コードは、全部が通れば 0、外した採用があるか通らなければ 1、指定の誤り・積めないときは 2。`resume` はできない。
 
@@ -100,7 +101,7 @@ just auto-refactor combine m1 --recheck              # m1 のクローンに手�
 ## クローンとゲートだけを使う
 
 ```sh
-just auto-refactor create demo              # クローンを作り、依存を入れる（約 25 秒）
+just auto-refactor create demo              # クローンを作り、依存を入れる（10〜20 秒）
 just auto-refactor test demo                # クローンの中で全テスト（グループ名で絞れる）
 just auto-refactor test demo workflow/agentflow-workflows --undeclared   # scope.toml の reads の外で開いたファイルを挙げる
 just auto-refactor gate demo --spec spec.json --out result.json

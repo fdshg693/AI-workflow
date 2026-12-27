@@ -90,6 +90,19 @@ def test_default_show_prints_the_progress(run_main, capsys):
     assert capsys.readouterr().out == "  agent: 読みます\n  [tool] Read\n"
 
 
+def test_show_results_adds_only_the_result_lines(run_main, capsys):
+    def act(request):
+        request.emit("tool", "Read", input={"path": "a"})
+        request.emit("tool_result", "Read", output="1 行目\n2 行目", is_error=False)
+
+    lines = {}
+    for show in ("tools", "results"):
+        assert run_main(FakeStep(action=act), "--show", show) == 0
+        lines[show] = capsys.readouterr().out.splitlines()
+    assert lines["tools"] == ['  [tool] Read {"path": "a"}']
+    assert lines["results"] == [*lines["tools"], "  [tool_result] Read: 1 行目 2 行目"]
+
+
 def test_failure_is_reported_on_stderr(run_main, capsys):
     failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
     assert run_main(failed, "--show", "final") == 1

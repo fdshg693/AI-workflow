@@ -14,6 +14,7 @@ from agentflow.common.run import (
     OUTPUT_CHARS,
     print_event,
     print_final,
+    print_results,
     run_agent,
     summarize_input,
 )
@@ -373,6 +374,24 @@ def test_print_event(capsys):
         "  agent: hi",
         '  [tool] Read {"path": "a"}',
         "  [tool] Read",
+        "  result: done",
+    ]
+
+
+def test_print_results_adds_the_results_to_print_event(capsys):
+    print_results(AgentEvent("final", "text と同じ文なので出さない"))
+    print_results(AgentEvent("text", "hi"))
+    print_results(AgentEvent("tool", "Read", {"input": "a.py"}))
+    print_results(AgentEvent("tool_result", "Read", {"output": "中身", "is_error": False}))
+    print_results(AgentEvent("tool_result", "Read", {"output": "無い", "is_error": True}))
+    print_results(AgentEvent("tool_result", "Write", {"output": "", "is_error": False}))
+    print_results(AgentEvent("result", "done", {"status": "success"}))
+    assert capsys.readouterr().out.splitlines() == [
+        "  agent: hi",
+        "  [tool] Read a.py",
+        "  [tool_result] Read: 中身",
+        "  [tool_result] Read（失敗）: 無い",
+        "  [tool_result] Write: （空）",
         "  result: done",
     ]
 

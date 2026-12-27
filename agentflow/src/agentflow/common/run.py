@@ -94,7 +94,7 @@ def _with_short_output(event: AgentEvent) -> AgentEvent:
     return dataclasses.replace(event, data={**event.data, "output": output, "is_error": is_error})
 
 
-def format_tool_result(name: str, output: str | None, is_error: bool) -> str:
+def format_tool_result(name: str, output: str | None, is_error: bool | None) -> str:
     """ツールの結果の 1 行（画面と `runs show` で共有する）。"""
     return f"{name}{'（失敗）' if is_error else ''}: {output or '（空）'}"
 
@@ -109,6 +109,15 @@ def print_event(event: AgentEvent) -> None:
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
     tool_input = event.data.get("input") if event.kind == "tool" else None
     print(f"{label}{event.text}" + (f" {tool_input}" if tool_input else ""), flush=True)
+
+
+def print_results(event: AgentEvent) -> None:
+    """print_event の表示に、ツールの結果の行を足したもの。"""
+    if event.kind == "tool_result":
+        line = format_tool_result(event.text, event.data.get("output"), event.data.get("is_error"))
+        print(f"  [tool_result] {line}", flush=True)
+    else:
+        print_event(event)
 
 
 def print_final(event: AgentEvent) -> None:

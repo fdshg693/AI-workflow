@@ -1,11 +1,12 @@
 """一回限りのクエリを送る最小動作確認（読み取り専用）。コンポーネントは `agent`。
 
 使い方:
-    agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--show final|tools]
+    agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--show final|tools|results]
         [--config PATH] [--log-dir DIR]
     python -m agentflow_workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
 
 設定の行と失敗の知らせは標準エラーに出す。`--show final` の標準出力は答えだけになる。
+`--show results` は、既定の表示にツールの結果の行を足す（今は claude コアだけ）。
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 import pytest
 
 from agentflow.common import paths as paths_module
-from agentflow.common.run import print_event, print_final
+from agentflow.common.run import print_event, print_final, print_results
 from agentflow_workflows import command
 from agentflow_workflows.command import (
     PACKAGE_ROOT,
@@ -91,7 +91,12 @@ def test_package_folder_is_searched_last_and_named_in_core_errors(tmp_path, monk
 
 @pytest.mark.parametrize(
     "options, printer",
-    [([], print_event), (["--show", "tools"], print_event), (["--show", "final"], print_final)],
+    [
+        ([], print_event),
+        (["--show", "tools"], print_event),
+        (["--show", "final"], print_final),
+        (["--show", "results"], print_results),
+    ],
 )
 def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
     monkeypatch.chdir(tmp_path)

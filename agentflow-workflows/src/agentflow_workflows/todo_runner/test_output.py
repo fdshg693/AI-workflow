@@ -2,7 +2,7 @@
 
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
-from agentflow.common.run import print_final
+from agentflow.common.run import print_final, print_results
 from agentflow_workflows.todo_runner.todo_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
@@ -111,6 +111,20 @@ def test_failure_output(run_workflow, capture_stdout):
 実行 ID: <run_id> 終了（exit_code=1 stop_reason=agent_failed）
 """
     )
+
+
+def test_show_results_output(run_workflow, capture_stdout):
+    """ツールの結果は、呼び出しの行の下に 1 行で出る。"""
+
+    def act(request):
+        request.emit("tool", "Read", input="a.py")
+        request.emit("tool_result", "Read", output="無い", is_error=True)
+
+    step = FakeStep(writes=_FINISH_TASK.writes, action=act)
+    code, _ = run_workflow("todo_runner", run, [step], goal="goal", on_event=print_results)
+
+    assert code == 0
+    assert "\n  [tool] Read a.py\n  [tool_result] Read（失敗）: 無い\n" in capture_stdout()
 
 
 def test_show_final_output(run_workflow, capture_stdout):

@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.2
+  version: 1.3.3
 ---
 
 # agentflow-workflows CLI の使い方
@@ -80,6 +80,9 @@ agentflow-workflows todo_runner "<目標>" --workdir <作業フォルダ> --mode
 - 起動時に表示される設定・ログの場所と `run_id` を控える。`run_id` は後で記録を引くのに使う
 - 結果だけ要るなら `--show final` を付ける（0.3.12 以降）。画面に出るのは各回の最後の応答と、反復の見出し・検証・終了の行だけになり、読む量が減る。終わるまで何も出ない時間が長いが、止まったわけではない。途中の発話とツール呼び出しは記録に残るので、後から `runs show <run_id> --iteration N --events` で読める
   - `minimal_agent` は途中経過を記録しない。途中も見たいなら既定の `--show tools` で動かす。`--show final` の標準出力は答えだけなので（設定の行と失敗の知らせは標準エラー）、ほかのコマンドやファイルへそのまま渡せる
+- ツールが何を返したかも見たいなら `--show results` を付ける（0.3.24 以降）。既定の表示に、ツールの結果（失敗かどうかと、500 文字までの 1 行）の行が増える。読む量が増えるので、ツールの失敗や、読めているはずのファイルを読めていない原因を調べるときだけ使う
+  - 結果が出るのは、今は claude コアだけ。ほかのコアで行が無くても、ツールが何も返さなかったという意味ではない
+  - 反復ワークフローでは、付け忘れても走らせ直さない。結果はどの `--show` でも記録され、`runs show <run_id> --iteration N --events` で読める。読んだファイルの一部が記録に残ることになる
 
 ### `--verify` と `--commit`
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 
@@ -16,11 +17,18 @@ from agentflow_workflows.auto_refactor.agents import (
     last_json,
     without_connectors,
 )
-from agentflow_workflows.auto_refactor.config import PROJECT_DIR, ConfigError
+from agentflow_workflows.auto_refactor.config import (
+    PROJECT_DIR,
+    ConfigError,
+    Exclusion,
+    Generator,
+    Spec,
+)
 from agentflow_workflows.auto_refactor.measure import Measurement
 from agentflow_workflows.auto_refactor.plan import (
     commit_message,
     direct_uses,
+    follow_up,
     parse_plan,
     parse_review,
 )
@@ -323,6 +331,79 @@ def test_contradicting_reviews_are_rejections(ws):
     assert not parse_review(ws, review(claim_holds=False), 0).accepted
     result = parse_review(ws, {**review(), "checks": [failed]}, 1)
     assert not result.accepted and "意味が無い" in result.feedback()
+
+
+def _issue(path: str, severity: str = "blocker", what: str = "一覧に\n無い") -> dict:
+    return {"severity": severity, "path": path, "line": 3, "what": what, "why": "古い"}
+
+
+def _follow(ws, scope, notes=(), files=(CORE_PATH,), **raw):
+    data = {**review(False), "claim_holds": True, "issues": [], **raw}
+    spec = Spec("design", "libs", tuple(files))
+    found = follow_up(ws, scope, spec, parse_review(ws, data, len(notes)), notes)
+    return found, found.widen(spec)
+
+
+def test_rejections_become_questions_for_the_next_review(ws, scope):
+    checks = [{"item": 2, "ok": False, "why": "要らない"}, {"item": 1, "ok": True, "why": "y"}]
+    issues = [_issue(CORE_PATH), _issue(CORE_PATH, "minor", "名前")]
+    found, _ = _follow(ws, scope, ("関数 a", "関数 b"), checks=checks, issues=issues)
+    # 番号は回ごとに変わるので文で渡す。番号付きの一覧に並べるので 1 行にする。
+    assert found.notes == (
+        f"前の回の指摘（blocker）: {CORE_PATH}:3 一覧に 無い（古い）",
+        "前の回で満たされなかった確認事項: 関数 b（理由: 要らない）",
+    )
+    assert found.hints == (f"前の回の指摘（minor）: {CORE_PATH}:3 名前（古い）",)
+    found, _ = _follow(ws, scope, claim_holds=False, summary="害が残る")
+    assert len(found.notes) == 1 and "主張した改善が起きていない" in found.notes[0]
+    assert "害が残る" in found.notes[0]
+
+
+def test_a_rejection_with_only_a_reason_still_has_to_be_answered(ws, scope):
+    found, _ = _follow(ws, scope, issues=[_issue("a", "minor", "名前")], summary="層が増えた")
+    assert found.notes[0] == "前の回の不採用の理由: 層が増えた"
+    assert "名前" in found.notes[1] and found.hints == ()
+
+
+def test_only_existing_documents_are_added_to_the_scope(ws, scope):
+    readme = f"{PACKAGE}/README.md"
+    extra = {name: "x\n" for name in ("tests/AGENTS.md", "frozen.md", "made.md", "docs/a.md")}
+    write(ws.root / PACKAGE, extra)
+    (ws.root / PACKAGE / "link.md").symlink_to("README.md")
+    ws.stage("libs")
+    ws.commit("libs", "docs: add\n")
+    write(ws.root / PACKAGE, {"untracked.md": "x\n"})
+    scope = dataclasses.replace(
+        scope,
+        exclusions=(Exclusion(("*/frozen.md",), "対象外"),),
+        generators=(Generator(("*.py",), ("*/made.md",), ("true",)),),
+    )
+    refused = [
+        "README.md",  # 別のリポジトリ
+        REPORT_PATH,  # コード
+        "",
+        "../x.md",
+        str(ws.root / readme),
+        *(
+            f"{PACKAGE}/{name}"
+            for name in (
+                "tests/AGENTS.md",
+                "frozen.md",
+                "made.md",
+                "link.md",
+                "untracked.md",
+                "none.md",
+            )
+        ),
+    ]
+    added = [readme, readme, f"{PACKAGE}/docs/a.md"]
+    issues = [_issue(path) for path in (*refused, *added)]
+    found, spec = _follow(ws, scope, issues=issues)
+    assert found.docs == (readme, f"{PACKAGE}/docs/a.md")
+    assert spec.files == (CORE_PATH, *found.docs)
+    assert len(found.notes) == len(issues)  # 足せない文書への指摘にも答えさせる
+    assert _follow(ws, scope, issues=[_issue(readme, "minor")])[0].docs == ()
+    assert _follow(ws, scope, files=(readme,), issues=[_issue(readme)])[0].docs == ()
 
 
 def test_accepting_reviews_need_checkable_evidence(ws):

@@ -490,6 +490,93 @@ class _Rejecting(list):
         return answer({**review(False), "checks": data["checks"]})
 
 
+README_PATH = f"{PACKAGE}/README.md"
+STALE = {
+    "severity": "blocker",
+    "path": README_PATH,
+    "line": 1,
+    "what": "説明が古い",
+    "why": "_large_value が無い",
+}
+
+
+class _FollowUp(list):
+    """1 回目は README の指摘で不採用、2 回目は前の回の指摘に ok と why で答える。"""
+
+    def __init__(self, inner: _Reviews, ok: bool, why: str):
+        super().__init__([None])
+        self.inner, self.ok, self.why = inner, ok, why
+
+    def pop(self, index=0):
+        step = self.inner.pop()
+        data = json.loads(step.result.text.split("```json\n")[1].split("\n```")[0])
+        if len(self.inner.core.asked("review")) == 1:
+            minor = {**STALE, "severity": "minor", "what": "名前が長い"}
+            rejected = {**review(False), "claim_holds": True, "issues": [STALE, minor]}
+            return answer({**rejected, "checks": data["checks"]})
+        data["checks"][-1] |= {"ok": self.ok, "why": self.why}  # ゲートの確認事項の後ろに並ぶ
+        return answer(data)
+
+
+FIX_README = edits(README_PATH, "classify", "classify, _large_value")
+TOUCH_CODE = edits(CORE_PATH, "項目を大きさで分ける。", "項目を、大きさで分ける。")
+
+
+@pytest.mark.parametrize(
+    ("fix", "ok", "why"),
+    [
+        (FIX_README, True, "README に足してある"),
+        (TOUCH_CODE, False, "README は古いまま"),
+        (TOUCH_CODE, True, "指摘が誤り: README は関数を挙げない"),
+    ],
+    ids=["fixed", "ignored", "mistaken"],
+)
+def test_the_next_review_answers_the_previous_findings(start, tmp_path, fix, ok, why):
+    core = Script(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY), fix])
+    core.script["review"] = _FollowUp(_Reviews(core), ok, why)
+    state = start(core, max_cycles=1).run()
+    (cycle,) = state.cycles
+    assert cycle.outcome == (ADOPTED if ok else DISCARDED)
+    first, second = core.asked("review")
+    asked = second.split("## 確認事項")[1].split("\n## ")[0]
+    assert "前の回" not in first and "前の回の指摘（blocker）" in asked and "説明が古い" in asked
+    assert "名前が長い" not in asked and "名前が長い" in second  # 軽微な指摘は見せるだけ
+    assert f"足した文書\n\n- {README_PATH}" in second
+    assert "直した" not in second  # 直す役の答えは、やり直しでも見せない
+    assert README_PATH in core.asked("refactor")[1].split("## 書いてよいファイル")[1]
+    text = (tmp_path / "evidence/report.md").read_text()
+    if ok:
+        reasons = text.split("## 採用した変更の根拠")[1].split("\n## ")[0]
+        assert "前の回の指摘（blocker）" in reasons and f"— 答え: {why}" in reasons
+    else:
+        part = text.split("## 途中の不合格")[1].split("\n## ")[0]
+        assert f"満たされない: {why}（確認事項: 前の回の指摘" in part
+
+
+def test_previous_findings_survive_a_gate_failure(start):
+    """レビューの後の手直しがゲートで落ちても、指摘と足した範囲を持ち越す。"""
+    core = Script(
+        spec=[answer(plan())],
+        refactor=[
+            edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY),
+            edits(CORE_PATH, "item > limit * 10", "item > limit * 11"),
+            FakeStep(
+                action=lambda request: (
+                    edits(CORE_PATH, "limit * 11", "limit * 10").action(request),
+                    FIX_README.action(request),
+                ),
+                result=AgentResult("success", text="直した", cost_usd=0.1),
+            ),
+        ],
+    )
+    core.script["review"] = _FollowUp(_Reviews(core), True, "足してある")
+    state = start(core, max_cycles=1).run()
+    assert outcomes(state) == [("metric", ADOPTED)]
+    third = core.asked("refactor")[2]
+    assert "説明が古い" in third and "機械判定の不合格の理由" in third
+    assert "説明が古い" in core.asked("review")[1]
+
+
 UNGUARDED_TESTS = """\
 from shapes.core import unguarded
 

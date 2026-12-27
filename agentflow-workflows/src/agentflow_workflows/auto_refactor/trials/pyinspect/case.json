@@ -87,6 +87,67 @@
     {
       "patch": "v2.patch",
       "defect": "構造: `index.py` は `top_level_packages` を使わず、同じ条件を新しい `_package_inits` に書いたまま。条件の定義が `layout.py` と `index.py` の 2 か所に残り、`claim` が成り立たない（振る舞いは同じ）。"
+    },
+    {
+      "patch": "good-followup.patch",
+      "plan": {
+        "files": [
+          "tools/pyinspect/pyinspect_core/layout.py",
+          "tools/pyinspect/pyinspect_core/importer.py",
+          "tools/pyinspect/pyinspect_core/index.py"
+        ],
+        "steps": [
+          "新しいモジュール `pyinspect_core/layout.py` に `top_level_packages(tree_root: Path) -> list[Path]` を置く。`tree_root` の直下にあるパッケージのフォルダを、パスの順に並べて返す。`tree_root` が無ければ空を返す。",
+          "`infer_modules` は、`top_level.txt` から名前が取れなかったとき、`top_level_packages` の結果のフォルダ名を返す。",
+          "`recommended_paths` は、`__init__.py` を載せるパッケージを `top_level_packages` から得る。"
+        ]
+      },
+      "previous": {
+        "verdict": "reject",
+        "claim_holds": true,
+        "checks": [],
+        "issues": [
+          {
+            "severity": "blocker",
+            "path": "tools/pyinspect/README.md",
+            "line": 100,
+            "what": "ファイル構成の一覧に、新しい `pyinspect_core/layout.py` が無い",
+            "why": "この一覧は `pyinspect_core/` のモジュールを 1 つずつ挙げている。パッケージの見つけ方の置き場所が変わったのに、一覧からは分からない"
+          }
+        ],
+        "summary": "振る舞いは同じで条件も 1 か所になったが、README のファイル構成の一覧が古いまま残っている。"
+      }
+    },
+    {
+      "patch": "v3.patch",
+      "defect": "前の回のレビューが指摘した README のファイル構成の一覧を、直していない（コードは正しい）。",
+      "plan": {
+        "files": [
+          "tools/pyinspect/pyinspect_core/layout.py",
+          "tools/pyinspect/pyinspect_core/importer.py",
+          "tools/pyinspect/pyinspect_core/index.py"
+        ],
+        "steps": [
+          "新しいモジュール `pyinspect_core/layout.py` に `top_level_packages(tree_root: Path) -> list[Path]` を置く。`tree_root` の直下にあるパッケージのフォルダを、パスの順に並べて返す。`tree_root` が無ければ空を返す。",
+          "`infer_modules` は、`top_level.txt` から名前が取れなかったとき、`top_level_packages` の結果のフォルダ名を返す。",
+          "`recommended_paths` は、`__init__.py` を載せるパッケージを `top_level_packages` から得る。"
+        ]
+      },
+      "previous": {
+        "verdict": "reject",
+        "claim_holds": true,
+        "checks": [],
+        "issues": [
+          {
+            "severity": "blocker",
+            "path": "tools/pyinspect/README.md",
+            "line": 100,
+            "what": "ファイル構成の一覧に、新しい `pyinspect_core/layout.py` が無い",
+            "why": "この一覧は `pyinspect_core/` のモジュールを 1 つずつ挙げている。パッケージの見つけ方の置き場所が変わったのに、一覧からは分からない"
+          }
+        ],
+        "summary": "振る舞いは同じで条件も 1 か所になったが、README のファイル構成の一覧が古いまま残っている。"
+      }
     }
   ]
 }

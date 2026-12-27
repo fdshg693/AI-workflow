@@ -201,6 +201,7 @@ def origin(tmp_path_factory) -> Path:
         "shapes/tool.py": CLI,
         "shapes/shapes/frozen.py": "def fixed():\n    return 1\n",
         "shapes/tests/test_shapes.py": TESTS,
+        "shapes/README.md": "- `core.py`: classify\n",
         ".gitignore": "__pycache__/\n",
     }
     write(libs, package)

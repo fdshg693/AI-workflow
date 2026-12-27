@@ -6,13 +6,13 @@ import ast
 import re
 import textwrap
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 
 from agentflow_workflows.auto_refactor.agents import OutputError
 from agentflow_workflows.auto_refactor.candidates import _text, _texts
-from agentflow_workflows.auto_refactor.config import Scope, Spec, Target, is_test_path
+from agentflow_workflows.auto_refactor.config import Scope, Spec, Target, is_test_path, matches
 from agentflow_workflows.auto_refactor.guard import functions_of
 from agentflow_workflows.auto_refactor.measure import Ranges, overlapping
 from agentflow_workflows.auto_refactor.testing import load_groups, package_dir
@@ -224,6 +224,71 @@ class Review:
 
     def feedback(self) -> str:
         return "\n".join(f"- {problem}" for problem in self.problems())
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """前の回のレビューが不採用にした理由。直ったかを、次のレビューに答えさせる。"""
+
+    notes: tuple[str, ...] = ()  # ゲートの確認事項の後ろに並べ、1 つずつ答えさせる
+    hints: tuple[str, ...] = ()  # 答えなくてよい軽微な指摘
+    docs: tuple[str, ...] = ()  # 指摘を直すために、編集してよい範囲に足した文書
+
+    def widen(self, spec: Spec) -> Spec:
+        return replace(spec, files=(*spec.files, *self.docs))
+
+
+def follow_up(
+    ws: Workspace, scope: Scope, spec: Spec, review: Review, notes: Sequence[str]
+) -> FollowUp:
+    """不採用のレビューから作る。notes は、そのレビューに渡した確認事項の文。
+
+    確認事項の番号は回ごとに変わるので、番号ではなく文で渡す。
+    """
+
+    def lines(severity: str) -> list[str]:
+        return [
+            f"前の回の指摘（{severity}）: {i['path']}:{i['line']} {i['what']}（{i['why']}）"
+            for i in review.issues
+            if i["severity"] == severity
+        ]
+
+    must, minor = lines("blocker"), lines("minor")
+    must += [
+        f"前の回で満たされなかった確認事項: {notes[c['item'] - 1]}（理由: {c['why']}）"
+        for c in review.checks
+        if not c["ok"]
+    ]
+    if not review.claim_holds:
+        must.append(f"前の回で、仕様が主張した改善が起きていないとされた: {review.summary}")
+    if not must:
+        # 理由の文だけの不採用もある。何も答えさせないと、直さないまま採用されうる。
+        must, minor = [f"前の回の不採用の理由: {review.summary}", *minor], []
+    paths = dict.fromkeys(i["path"] for i in review.issues if i["severity"] == "blocker")
+    docs = tuple(p for p in paths if p not in spec.files and _can_add(ws, scope, spec.repo, p))
+    return FollowUp(_one_line(must), _one_line(minor), docs)
+
+
+def _one_line(items: list[str]) -> tuple[str, ...]:
+    return tuple(" ".join(item.split()) for item in items)
+
+
+def _can_add(ws: Workspace, scope: Scope, repo: str, path: str) -> bool:
+    """レビューが挙げたパスを、編集してよい範囲に足せるか。足せるのは、既存の文書だけ。
+
+    コードを足すと、守りの強さを測っていない関数を変えられてしまう。
+    """
+    try:
+        _check_file(ws, scope, repo, path)
+    except OutputError:
+        return False
+    return (
+        path.endswith(".md")
+        and not is_test_path(path)  # 直しても、ゲートの tests で必ず落ちる
+        and not any(matches(path, generator.outputs) for generator in scope.generators)
+        and (ws.root / path).resolve() == ws.root.resolve() / path  # リンクの先は変えさせない
+        and ws.read_at(repo, "HEAD", path) is not None
+    )
 
 
 def parse_evidence(ws: Workspace, raw: Any) -> dict[str, list[str]]:

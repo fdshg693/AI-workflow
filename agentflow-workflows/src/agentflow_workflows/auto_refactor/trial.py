@@ -5,7 +5,9 @@
 
 - ``case.json`` — ``candidate``（候補）・``plan``（仕様役の答え）・``variants``
 - ``tests.patch`` — 先に足すテスト（無くてもよい）
-- ``variants`` の ``patch`` — 変更。``defect`` があれば欠陥入りで、その説明。``plan`` は仕様の上書き
+- ``variants`` の ``patch`` — 変更。``defect`` があれば欠陥入りで、その説明。``plan`` は仕様の上書き。
+  ``previous`` は前の回の不採用のレビュー（``review`` 役の答えの形。``checks`` は空）で、本番のやり直しと
+  同じように、指摘に答えさせ、指摘された文書を範囲に足す
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from agentflow_workflows.auto_refactor.agents import Agents, CycleFailed
 from agentflow_workflows.auto_refactor.config import PROJECT_DIR, ConfigError, GateConfig, Scope
 from agentflow_workflows.auto_refactor.cycle import Runner
 from agentflow_workflows.auto_refactor.gate import Gate
-from agentflow_workflows.auto_refactor.plan import parse_plan
+from agentflow_workflows.auto_refactor.plan import FollowUp, follow_up, parse_plan, parse_review
 from agentflow_workflows.auto_refactor.proc import run
 from agentflow_workflows.auto_refactor.settings import Settings
 from agentflow_workflows.auto_refactor.state import Cycle, State, Store, write_json
@@ -36,6 +38,7 @@ class Variant:
     plan: dict
     patch: str
     defect: str  # 空なら正しい差分
+    previous: dict | None = None  # 前の回の不採用のレビュー
 
     @property
     def name(self) -> str:
@@ -60,7 +63,13 @@ def load_cases(names: list[str], trials: Path = TRIALS) -> list[Variant]:
             defect = item.get("defect", "")
             found.append(
                 Variant(
-                    file.parent.name, file.parent, data["candidate"], plan, item["patch"], defect
+                    file.parent.name,
+                    file.parent,
+                    data["candidate"],
+                    plan,
+                    item["patch"],
+                    defect,
+                    item.get("previous"),
                 )
             )
     return found
@@ -111,7 +120,12 @@ class Trial:
         self._apply(variant.directory / variant.patch, repo)
         ws.stage(repo)
         checks.regenerate(ws, self.scope, [change.path for change in ws.changes(repo, "HEAD")])
-        gate = Gate(ws, plan.spec(variant.candidate), self.scope, self.gate).run()
+        spec, previous = plan.spec(variant.candidate), FollowUp()
+        if variant.previous:
+            rejected = parse_review(ws, variant.previous, 0)
+            previous = follow_up(ws, self.scope, spec, rejected, ())
+            spec = previous.widen(spec)
+        gate = Gate(ws, spec, self.scope, self.gate).run()
         folder = self.store.cycle_dir(cycle.number)
         write_json(folder / "gate.json", gate.to_dict())
         if not gate.passed:
@@ -120,7 +134,7 @@ class Trial:
         if not review:
             return {"accepted": True, "stopped_by": "", "why": "ゲートを通った（レビューは未実施）"}
         try:
-            verdict = runner.review(cycle, plan, gate, ws.diff(repo), tests_diff)
+            verdict = runner.review(cycle, plan, gate, ws.diff(repo), tests_diff, previous)
         except CycleFailed as exc:
             return {"accepted": False, "stopped_by": "review", "why": str(exc)}
         write_json(folder / "review.json", asdict(verdict))

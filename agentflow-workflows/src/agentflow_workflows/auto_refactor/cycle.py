@@ -13,10 +13,12 @@ from agentflow_workflows.auto_refactor.agents import Agents, CycleFailed
 from agentflow_workflows.auto_refactor.config import GateConfig, Scope, Spec, is_test_path
 from agentflow_workflows.auto_refactor.gate import CheckResult, Gate, GateResult, Protection
 from agentflow_workflows.auto_refactor.plan import (
+    FollowUp,
     Plan,
     Review,
     commit_message,
     direct_uses,
+    follow_up,
     parse_plan,
     parse_review,
 )
@@ -98,7 +100,7 @@ class Runner:
             return
         cycle.title = plan.subject
         tests_diff, protection = self._protect(cycle, plan)
-        diff, gate, review = self._refactor(cycle, plan, tests_diff, protection)
+        diff, gate, review, notes = self._refactor(cycle, plan, tests_diff, protection)
         cycle.commits.append(self._commit(cycle, plan, "refactor"))
         cycle.metrics = gate.check("metrics").details
         cycle.outcome, cycle.reason = ADOPTED, review.summary
@@ -108,7 +110,6 @@ class Runner:
             for i in review.issues
             if i["severity"] == "minor"
         ]
-        notes = _notes(gate)
         if missed := [n.removeprefix(SURVIVOR) for n in notes if n.startswith(SURVIVOR)]:
             cycle.attention.append(f"テストが見逃した不具合 {len(missed)} 個: {_places(missed)}")
         answers = {check["item"]: check["why"] for check in review.checks}
@@ -242,33 +243,47 @@ class Runner:
     # --- 変更 ---
     def _refactor(
         self, cycle: Cycle, plan: Plan, tests_diff: str, protection: Protection | None
-    ) -> tuple[str, GateResult, Review]:
-        """ゲートとレビューを通るまで。やり直しは、それぞれ 1 回だけ。"""
-        spec, retries, feedback, attempt = plan.spec(cycle.candidate), {"gate", "review"}, "", 0
+    ) -> tuple[str, GateResult, Review, list[str]]:
+        """ゲートとレビューを通るまで。やり直しは、それぞれ 1 回だけ。
+
+        最後に返すのは、採用したレビューに答えさせた確認事項の文。
+        """
+        spec, retries, attempt = plan.spec(cycle.candidate), {"gate", "review"}, 0
+        # レビューの指摘は、その後の手直しがゲートで落ちても持ち越す。
+        previous, asked, failed = FollowUp(), "", ""
         while True:
             attempt += 1
-            answer = self._edit(cycle, plan, spec, feedback)
+            answer = self._edit(cycle, plan, spec, asked + failed)
             result = self._judge(cycle, spec, attempt, protection)
             if not result.passed:
                 self._failed(cycle, "変更", attempt, _problems(result), answer)
                 if "gate" not in retries:
                     raise CycleFailed(f"ゲートが不合格: {result.stopped_by}: {_first(result)}")
                 retries.discard("gate")
-                feedback = section("機械判定の不合格の理由", _describe(result.checks))
+                failed = section("機械判定の不合格の理由", _describe(result.checks))
                 continue
+            failed = ""
             diff = self.ws.diff(cycle.repo, exclude=result.checks[0].details["generated"])
             write_atomic(self.store.cycle_dir(cycle.number) / "diff.patch", diff)
             if len(diff) > MAX_DIFF:
                 raise CycleFailed(f"差分が大きすぎてレビューできない（{len(diff)} 文字）")
-            review = self.review(cycle, plan, result, diff, tests_diff)
+            review = self.review(cycle, plan, result, diff, tests_diff, previous)
+            notes = [*_notes(result), *previous.notes]
             self._write(cycle, f"review-{attempt}.json", asdict(review))
             if review.accepted:
-                return diff, result, review
-            self._failed(cycle, "レビュー", attempt, review.problems(_notes(result)))
+                return diff, result, review, notes
+            self._failed(cycle, "レビュー", attempt, review.problems(notes))
             if "review" not in retries:
                 raise CycleFailed(f"レビューが不採用: {review.feedback()}")
             retries.discard("review")
-            feedback = section("レビューの指摘", review.feedback())
+            previous = follow_up(self.ws, self.scope, spec, review, notes)
+            spec = previous.widen(spec)
+            asked = section("レビューの指摘", review.feedback())
+            if previous.docs:
+                asked += section(
+                    "指摘を直すために書いてよい範囲に足した文書（仕様に無くても直す）",
+                    _bullets(previous.docs),
+                )
 
     def _edit(self, cycle: Cycle, plan: Plan, spec: Spec, feedback: str) -> str:
         """直す役の最後の答えを返す。レビューには渡さない。"""
@@ -313,9 +328,16 @@ class Runner:
 
     # --- レビュー ---
     def review(
-        self, cycle: Cycle, plan: Plan, gate: GateResult, diff: str, tests_diff: str
+        self,
+        cycle: Cycle,
+        plan: Plan,
+        gate: GateResult,
+        diff: str,
+        tests_diff: str,
+        previous: FollowUp = FollowUp(),
     ) -> Review:
-        notes = _notes(gate)
+        """previous は前の回のレビューの指摘。直した側の説明は、ここにも入れない。"""
+        notes = [*_notes(gate), *previous.notes]
         numbered = "\n".join(f"{i}. {note}" for i, note in enumerate(notes, 1))
         details = gate.check("metrics").details
         metrics = {k: details.get(k) for k in ("before", "after", "fixed", "new")}
@@ -330,8 +352,16 @@ class Runner:
                 + as_json(metrics),
             ),
             section("確認事項（checks で全部に答える）", numbered or "（なし）"),
-            section("差分", material("diff", diff)),
         ]
+        if previous.hints:
+            parts.append(
+                section("前の回の軽微な指摘（参考。答えは要らない）", _bullets(previous.hints))
+            )
+        if previous.docs:
+            parts.append(
+                section("前の回の指摘を直すために、仕様の範囲に足した文書", _bullets(previous.docs))
+            )
+        parts.append(section("差分", material("diff", diff)))
         if tests_diff:
             parts.append(
                 section("先に足したテストの差分", material("tests", tests_diff[:MAX_DIFF]))

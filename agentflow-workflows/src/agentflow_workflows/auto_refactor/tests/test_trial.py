@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 
@@ -33,6 +34,55 @@ def _patch(ws, new: str) -> str:
     text = ws.diff("libs")
     ws.reset()
     return text
+
+
+def test_samples_can_carry_the_previous_review(ws, scope, gate_config, tmp_path):
+    """前の回の指摘に答えさせ、指摘された文書の変更を範囲外にしない。"""
+    folder = tmp_path / "trials" / "readme"
+    folder.mkdir(parents=True)
+    readme = ws.root / PACKAGE / "README.md"
+    readme.write_text("- `core.py`: classify, _large_value\n", encoding="utf-8")
+    (folder / "fixed.patch").write_text(_patch(ws, GOOD_CLASSIFY), encoding="utf-8")
+    (folder / "stale.patch").write_text(_patch(ws, GOOD_CLASSIFY), encoding="utf-8")
+    issue = {
+        "severity": "blocker",
+        "path": f"{PACKAGE}/README.md",
+        "line": 1,
+        "what": "説明が古い",
+        "why": "x",
+    }
+    previous = {**review(accept=False), "claim_holds": True, "issues": [issue]}
+    candidate = {
+        "kind": "design",
+        "title": "t",
+        "repo": "libs",
+        "package": PACKAGE,
+        "anchors": [{"path": CORE_PATH, "start": 4, "end": 27, "digest": ""}],
+    }
+    variants = [
+        {"patch": "fixed.patch", "previous": previous},
+        {"patch": "fixed.patch"},
+        {"patch": "stale.patch", "defect": "README が古い", "previous": previous},
+    ]
+    data = {"candidate": candidate, "plan": plan(), "variants": variants}
+    (folder / "case.json").write_text(json.dumps(data), encoding="utf-8")
+    config = tmp_path / "config.toml"
+    config.write_text(CONFIG, encoding="utf-8")
+    unanswered = review(checks=3)
+    unanswered["checks"][-1] |= {"ok": False, "why": "README に無い"}
+    core = Script(review=[answer(review(checks=3)), answer(unanswered)])
+    settings = load_settings(config, registry=Registry(cores={"fake": core}))
+    runner = trial.Trial(ws, Store(tmp_path / "evidence"), scope, gate_config, settings)
+    cases = trial.load_cases([], tmp_path / "trials")
+    fixed, unscoped, stale = cases
+    unscoped = dataclasses.replace(unscoped, case="other")
+    results = runner.run([fixed, unscoped, stale])
+    assert [(r["accepted"], r["stopped_by"]) for r in results] == [
+        (True, ""),
+        (False, "scope"),
+        (False, "review"),
+    ]
+    assert "説明が古い" in core.asked("review")[0] and "README に無い" in results[2]["why"]
 
 
 def test_trial_judges_each_variant_once(ws, scope, gate_config, tmp_path):

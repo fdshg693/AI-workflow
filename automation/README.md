@@ -34,6 +34,33 @@ uv run --locked automation timer list "$jobs"                        # 最後の
 - 履歴を残す前の版で登録した Windows と Linux のジョブは、再同期するまでスケジューラーの起動も「手動」と記録される。macOS は再同期が要らない。
 - 設定 YAML を読めない回は記録されない。終了コードは 1 で、理由は OS 側のログ（macOS は `~/Library/Logs/automation/`、Linux は journald）に出る。動かなかった回（電源オフなど）も記録されないので、「最後の成功」からの日数で気づく。
 
+## 失敗と復旧を知らせる
+
+YAML のトップレベルに `on_change` を書くと、ジョブが失敗に変わったときと、失敗から直ったときに、そのコマンドを 1 回起動する。全ジョブ共通で、失敗が続いている間は繰り返さない。条件と渡せる値は [AGENTS.md](AGENTS.md#状態が変わったときの起動on_change) を参照する。macOS で通知を出す例:
+
+```yaml
+on_change:
+  command:
+    - /usr/bin/osascript
+    - -e
+    - on run argv
+    - -e
+    - display notification (item 2 of argv) & " (終了コード " & (item 3 of argv) & ")" with title "automation timer" subtitle (item 1 of argv)
+    - -e
+    - end run
+    - --
+    - { trigger: job_name }
+    - { trigger: event }
+    - { trigger: exit_code }
+```
+
+- 書き足したら `automation timer list "$jobs"` で読めることを確かめる。`on_change` の書き間違いは設定全体のエラーになり、全ジョブが動かなくなる。再同期は要らない。
+- 試すときは、必ず失敗するジョブ（例: `command: [/bin/sh, -c, "exit 3"]`）だけを書いた別の YAML に同じ `on_change` を入れ、`automation timer run` で起動する。その YAML で `sync` はしない（既存のジョブが消える）。2 回目からは失敗が続いている扱いになり、起動しない。
+- macOS の通知が出ないときは、システム設定の「通知」で「スクリプトエディタ」の許可と、集中モードを確かめる。`osascript` は通知が表示されなくても成功で終わることがある。
+- コマンドが失敗したら次の回で再送する。理由は `timer run` の標準エラー（スケジューラーからなら OS 側のログ）に出る。
+- 手動の `timer run` でも知らせる。手動では成功し、スケジューラーからは失敗するジョブでは、`recovery` の後に次の回で `failure` がまた届く。
+- 動かなかった回（電源オフなど）と、YAML を読めない回は知らせない。
+
 ## Windows で登録する
 
 対象ジョブの実行とタスクの登録に必要な権限を持つユーザーで実行する。アンブレラのルートで上の `$jobs` を設定し、次の順に実行する。

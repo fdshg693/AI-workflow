@@ -28,6 +28,8 @@
 ```yaml
 history_dir: ../data/timer # 省略可。既定は timer-history。相対パスは YAML のフォルダ基準
 keep_runs: 100 # 省略可。ジョブごとに残す回数
+on_change: # 省略可。ジョブが失敗に変わったときと直ったときに起動する（CommandSpec）
+  command: ["/path/to/notify", { trigger: job_name }, { trigger: event }]
 jobs:
   - name: example-daily-job # パス区切り文字不可、jobs 内で一意
     enabled: true # false にすると次の sync で登録解除
@@ -61,25 +63,45 @@ jobs:
 
 - 結果は 5 種類。`success`（終了コード 0）、`failed`（それ以外の終了）、`timeout`、`launch_error`（起動できない）、`stopped`（LaunchAgent の停止要求で止めた。ジョブの失敗とは分ける）。
 - 開始を先に書き、終了時に同じ行を更新する。終了の無い行は「終了の記録なし（実行中か中断）」と表示する。
-- `runs` は回ごとの記録で、ジョブごとに新しい `keep_runs` 回だけ残し、古い回はログと一緒に消す。`jobs` はジョブごとの最後の成功で、古い回を消しても残る。
+- `runs` は回ごとの記録で、ジョブごとに新しい `keep_runs` 回だけ残し、古い回はログと一緒に消す。`jobs` はジョブごとの最後の成功と最後に知らせた状態で、古い回を消しても残る。
 - 起動元（スケジューラーか手動か）は、macOS は `--launch-agent`、Windows は `--scheduled`、Linux は `.service` の環境変数 `AUTOMATION_TIMER_SCHEDULED` で見分ける。launchd と systemd は起動引数を管理形式として照合するので、引数を足すと既存の登録がエラーになる。環境変数は `run` が読んですぐ消し、子に渡さない。
 - 履歴やログを書けなくても、ジョブは実行し、終了コードも変えない。失敗は標準エラーに出す。
 - 設定を読めない回と、無効・削除済みでスキップした回は記録しない。
 - `list` と `history` は読むだけで、フォルダや DB を作らない。`history_dir` を新しく作るときは、中に `*` だけの `.gitignore` も作る。既にあるフォルダには作らない。
 
+### 状態が変わったときの起動（`on_change`）
+
+全ジョブ共通のコマンドを、ジョブの後に同期で起動する。前回の結果ではなく「最後に知らせた状態」と比べる。
+
+| 最後に知らせた状態     | 今回の結果                          | 動き                    |
+| ---------------------- | ----------------------------------- | ----------------------- |
+| 失敗以外（初回を含む） | `failed`・`timeout`・`launch_error` | `event=failure` で起動  |
+| 失敗                   | 失敗                                | 何もしない              |
+| 失敗                   | `success`                           | `event=recovery` で起動 |
+| 失敗以外（初回を含む） | `success`                           | 何もしない              |
+| どちらでも             | `stopped`、終了の記録なし           | 何もしない              |
+
+- 公開するトリガー値は `job_name`・`started_at`・`event`・`result`（上の「実行履歴」の結果）・`exit_code`・`log_file`（その回のログの絶対パス。残せなかったら空文字）。
+- `timeout_seconds` の既定は 60 秒。`cwd` の扱いは `CommandSpec` と同じ。
+- コマンドが終了コード 0 で終わったときだけ「知らせた」と記録する。失敗したら、理由と出力を標準エラーに出し、同じ状態が続く次の回で再送する。ジョブの終了コードは変えない。
+- 手動の `run` でも同じ条件で起動する。
+- `on_change` が無い間は状態も更新しない。後から足すと、失敗が続いているジョブを次の回で知らせる。
+- 履歴を読み書きできない回は前の状態が分からないので、失敗なら毎回起動し、成功なら何もしない。
+
 ### ファイルの分担
 
-| ファイル               | 責務                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `config.py`            | `Schedule`・`TimerJob`（`CommandSpec` を継承）・`TimerConfig` の読み込み         |
-| `fire.py`              | 1 ジョブを探し、トリガー値を作って runner へ渡す。終了コードの変換、履歴への記録 |
-| `history.py`           | 実行履歴の記録・読み出し・古い回の削除                                           |
-| `sync.py`              | OS の振り分け、望ましい状態と登録の差分計算（作成・更新・修復・削除）、適用      |
-| `backends/__init__.py` | バックエンドの共通の型（`Change`・`Registered`・`Backend`）                      |
-| `backends/schtasks.py` | Windows のタスクの登録・照会・削除                                               |
-| `backends/launchd.py`  | macOS の plist 生成・検証と launchctl 操作                                       |
-| `backends/systemd.py`  | Linux のユニットファイル生成・検証と `systemctl --user` 操作                     |
-| `cli.py`               | `sync`・`list`・`run`・`history` の引数処理と表示                                |
+| ファイル               | 責務                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `config.py`            | `Schedule`・`TimerJob`（`CommandSpec` を継承）・`OnChange`・`TimerConfig` の読み込み |
+| `fire.py`              | 1 ジョブを探し、トリガー値を作って runner へ渡す。終了コードの変換、履歴への記録     |
+| `history.py`           | 実行履歴の記録・読み出し・古い回の削除                                               |
+| `notify.py`            | `on_change` を起動するかの判定と起動、知らせた状態の記録                             |
+| `sync.py`              | OS の振り分け、望ましい状態と登録の差分計算（作成・更新・修復・削除）、適用          |
+| `backends/__init__.py` | バックエンドの共通の型（`Change`・`Registered`・`Backend`）                          |
+| `backends/schtasks.py` | Windows のタスクの登録・照会・削除                                                   |
+| `backends/launchd.py`  | macOS の plist 生成・検証と launchctl 操作                                           |
+| `backends/systemd.py`  | Linux のユニットファイル生成・検証と `systemctl --user` 操作                         |
+| `cli.py`               | `sync`・`list`・`run`・`history` の引数処理と表示                                    |
 
 OS のバックエンドは「今の登録一覧（`registrations`）」と「1 件の作成・更新・修復・削除（`apply`）」だけを持ち、差分は `sync.plan` が決める。
 

@@ -11,6 +11,23 @@ history_dir: ../data/timer
 # ジョブごとに残す回数。古い回はログも一緒に消える。省略時は 100。
 keep_runs: 100
 
+# ジョブが失敗に変わったときと、失敗から直ったときに 1 回起動するコマンド。全ジョブ共通。省略すると何も起動しない。
+# 使えるトリガー値: job_name・started_at・event（failure / recovery）・result・exit_code・log_file
+# timeout_seconds の省略時は 60。次は macOS の通知の例。値はスクリプトに埋め込まず、引数で渡す。
+# on_change:
+#   command:
+#     - /usr/bin/osascript
+#     - -e
+#     - on run argv
+#     - -e
+#     - display notification (item 2 of argv) & " (終了コード " & (item 3 of argv) & ")" with title "automation timer" subtitle (item 1 of argv)
+#     - -e
+#     - end run
+#     - --
+#     - {trigger: job_name}
+#     - {trigger: event}
+#     - {trigger: exit_code}
+
 jobs:
   - name: example-daily-job
     enabled: false

@@ -134,7 +134,14 @@ class CoreCapabilities:
 
 
 # 契約のメソッド。サブクラスが上書きするとき、引数の名前・種類はここと同じでなければならない。
-_CONTRACT_METHODS = ("parse_config", "parse_provider", "parse_limits", "parse_options", "run")
+_CONTRACT_METHODS = (
+    "parse_config",
+    "parse_provider",
+    "parse_limits",
+    "parse_options",
+    "call_cost_cap",
+    "run",
+)
 
 
 class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
@@ -162,6 +169,10 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - parse_limits: コンポーネントの `limits.<name>`。暴走を止める上限なので必須（空なら checker.fail）。
       キー名と単位はコアが決め、`config.example.toml` のコメントに書く
     - parse_options: コンポーネントの `options.<name>`
+
+    call_cost_cap()（任意）
+    - 1 回の呼び出しの費用の上限（USD）を、parse_limits の戻り値から返す。複数の呼び出しを合わせた上限を守るのに使う
+    - 上限で必ず止まり、かかった額を `AgentResult.cost_usd` で返すコアだけが上書きする。既定は None（分からない）
 
     run()
     - SDK は run() の中で遅延 import し、無ければ extra 名を添えた RuntimeError にする（モジュールの import で SDK を要求しない）
@@ -230,6 +241,11 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
 
     @abstractmethod
     def parse_options(self, raw: dict, checker: Checker, key: str) -> OptionsT: ...
+
+    def call_cost_cap(self, limits: LimitsT) -> float | None:
+        """1 回の呼び出しの費用の上限（USD）。None は分からない。"""
+        del limits
+        return None
 
     @abstractmethod
     async def run(

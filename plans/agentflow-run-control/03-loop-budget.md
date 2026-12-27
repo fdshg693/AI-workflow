@@ -75,7 +75,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] コアの新しいメソッドと、`auto_refactor` の `call_cap` の載せ替え
+- [x] コアの新しいメソッドと、`auto_refactor` の `call_cap` の載せ替え
 - [ ] ループの判定・2 つの引数・起動時に断る処理と、文書
 - [ ] スキルと backlog
 

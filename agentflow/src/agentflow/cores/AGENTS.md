@@ -54,6 +54,7 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 - extra のコアは、`Core.missing_dependency()` を使って使う側が起動時に（`agentflow-workflows` なら `command.py` の `check_core_dependencies`）欠けた extra を再インストールのコマンド付きで知らせる。ほかの 2 種類は `sdk_module` / `sdk_extra` を `None` のままにし、`run()` の中で確かめる
 - CLI のコアは [`common/process.py`](../common/process.py) で新しいプロセスグループとして起動し、終わるときは最後に `kill_group()` を呼んで子孫を残さない（copilot_cli が呼ぶのは上限・キャンセルのときだけで、正常終了では呼ばない。Windows で止まるのは直接の子だけ。cline の Node のブリッジは対象外）
 - CLI のコアのテストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
+- 1 回の費用の上限（USD）で必ず止まり、かかった額を `cost_usd` で返すコアは、`call_cost_cap()` でその上限を返す。使う側は、これが分からないコアでは実行全体の費用の上限（`--max-total-cost-usd`・`auto_refactor`）を断る。今返すのは claude だけ。cursor などには 1 回の費用の上限が無く、cline は上限（`max_cost_usd`）があっても、額が分からないときに 0 を返すので当てにできない
 - `provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
 
 型引数（`Core[Config, Provider, Limits, Options]`）は parse_* の戻り値の型で、同じ値が `AgentRequest[...]` の同名フィールドで run() に届く。プロバイダに対応しないコアは Provider を `NoReturn` にし、parse_provider で `checker.fail` する。

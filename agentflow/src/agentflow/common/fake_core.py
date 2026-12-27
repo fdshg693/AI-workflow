@@ -40,7 +40,10 @@ class FakeStep:
 
 
 class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]):
-    """limit_keys は `limits.<name>` に許すキーと型（"int" / "float"）。全部必須として検証する。"""
+    """limit_keys は `limits.<name>` に許すキーと型（"int" / "float"）。全部必須として検証する。
+
+    `max_budget_usd` を入れると、1 回の費用の上限を持つコア（claude と同じ）として振る舞う。
+    """
 
     def __init__(
         self,
@@ -80,6 +83,9 @@ class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, An
 
     def parse_options(self, raw: dict, checker: Checker, key: str) -> dict[str, Any]:
         return dict(checker.table(raw, key, self.option_keys))
+
+    def call_cost_cap(self, limits: dict[str, Any]) -> float | None:
+        return limits.get("max_budget_usd")
 
     # --- 実行 ---
     async def run(self, request: AgentRequest) -> AgentResult:

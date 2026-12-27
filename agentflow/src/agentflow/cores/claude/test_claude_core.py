@@ -120,6 +120,10 @@ def test_parse_limits_and_unknown_keys(tmp_path):
     assert CORE.parse_provider({}, c, "p") == ClaudeProvider()
 
 
+def test_call_cost_cap_is_the_budget():
+    assert CORE.call_cost_cap(ClaudeLimits(2, 1.5)) == 1.5
+
+
 def test_registered_in_default_registry(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")

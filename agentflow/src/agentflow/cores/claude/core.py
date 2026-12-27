@@ -281,6 +281,9 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             checker.fail(f"{key}.effort", f"{' / '.join(EFFORTS)} のいずれかが必要です")
         return ClaudeOptions(effort=effort)
 
+    def call_cost_cap(self, limits: ClaudeLimits) -> float | None:
+        return limits.max_budget_usd
+
     # --- 実行 ---
     def build_options(self, request: AgentRequest, sdk: Any) -> Any:
         limits: ClaudeLimits = request.limits

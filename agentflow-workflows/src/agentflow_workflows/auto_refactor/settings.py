@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from agentflow.common.config import Config, Resolved, WorkflowSpec, load_config
 from agentflow.common.registry import Registry
@@ -43,18 +42,13 @@ class Settings:
 
 def call_cap(resolved: Resolved) -> float:
     """1 回の呼び出しの費用の上限。合計の上限は、これが分からないと守れない。"""
-    limits: Any = resolved.limits
-    value = (
-        limits.get("max_budget_usd")
-        if isinstance(limits, dict)
-        else getattr(limits, "max_budget_usd", None)
-    )
+    value = resolved.core.call_cost_cap(resolved.limits)
     if value is None:
         raise ConfigError(
             f"{resolved.component}: コア {resolved.core.name} は 1 回の費用の上限"
             "（max_budget_usd）を持たないので使えません"
         )
-    return float(value)
+    return value
 
 
 def load_settings(path: Path | None = None, *, registry: Registry | None = None) -> Settings:

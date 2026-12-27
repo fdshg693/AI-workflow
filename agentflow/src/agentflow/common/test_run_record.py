@@ -152,6 +152,23 @@ def test_events_are_recorded_even_without_display(tmp_path):
     assert shown == [AgentEvent("tool", "Write")]
 
 
+def test_tool_results_are_recorded_even_when_empty(tmp_path):
+    recorder = make_recorder(tmp_path)
+    recorder.start()
+    recorder.begin_iteration(1)
+    record = recorder.wrap_on_event(None)
+    record(AgentEvent("tool_result", "Read", {"output": "無い", "is_error": True, "id": 1}))
+    record(AgentEvent("tool_result", "Write", {"output": "", "is_error": False}))
+
+    lines = (recorder.run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [{k: v for k, v in json.loads(line).items() if k != "ts"} for line in lines]
+    base = {"iteration": 1, "kind": "tool_result"}
+    assert events == [
+        {**base, "text": "Read", "output": "無い", "is_error": True},
+        {**base, "text": "Write", "output": "", "is_error": False},
+    ]
+
+
 def test_git_info(tmp_path):
     assert git_info(tmp_path) is None
     subprocess.run(["git", "init", "-q", "-b", "dogfood/x", str(tmp_path)], check=True)

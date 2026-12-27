@@ -22,5 +22,5 @@ agentflow-workflows runs show <run_id> --iteration N [--events] [--prompt]  # st
 - `stop_reason` が `all_done` で、最後に検証した反復の検証が失敗していれば、表の下に「警告: 最後の検証（反復 NN）が失敗したまま全タスクが完了しました」と出す
 - `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
 - `--iteration` は、エージェントの最後の応答を「最後の応答」として全文出す（`final` イベント。無い回と古い記録では出さない）
-- `--events` は記録したイベントを 1 件 1 行で出す。ツール呼び出しには、入力の要約があれば添える（`[tool] Read {"file_path": "a.py"}`）
+- `--events` は記録したイベントを 1 件 1 行で出す。ツール呼び出しには、入力の要約があれば添える（`[tool] Read {"file_path": "a.py"}`）。ツールの結果は `[tool_result] Read: <結果>`、失敗なら `[tool_result] Read（失敗）: <結果>` と出す（空なら `（空）`。500 文字までに縮めてある）
 - 表の OUTCOME が `stop: <reason>` の回は `prepare` がエージェントを呼ばずに止めた回（`stop.json`）。`none` の回は `result.json` も `stop.json` も無い回（コアが例外を投げた、またはこの機能より前の記録で `prepare` が止めた回）

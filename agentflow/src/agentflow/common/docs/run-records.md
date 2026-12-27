@@ -18,8 +18,9 @@
   - 続き: `resumed_from`（続きにあたる前の `run_id`。無ければ null）
   - 結果: 開始/終了時刻・`exit_code`・`error`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `commit_failed` / `cancelled` / `error`）・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null）
 - `events.jsonl` — エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`。`kind` が `tool` の行には、入力があれば `input`（何に対して呼んだかの 1 行の要約。長い値を縮めて 200 文字まで。古い記録には無い）
+  - `kind` が `tool_result` の行はツールの結果。`text` にツール名、`output` に結果（1 行にし、中ほどを省いて 500 文字まで。空なら空文字列）、`is_error` に失敗したか。`--show` の値によらず記録する。結果を流さないコアと古い記録には無い
   - `kind` が `final` の行は最後の応答（`AgentResult.text`）。エージェントの呼び出しごとに 1 行で、応答が空の回・例外の回・古い記録には無い。同じ文が `text` の行にもある。上限や異常で SDK の最終結果が無い回は、途中の発話の連結になるコアがある（claude・codex・cursor・agy）
-  - 要約にも、コマンドに直接書かれた秘密情報は残りうる（伏せ字にはしない。セッションの全文にも残る）
+  - `output` には、エージェントが読んだファイルの一部が残る。入力の要約と結果には、コマンドに直接書かれた、またはファイルにあった秘密情報も残りうる（伏せ字にはしない。セッションの全文にも残る）
 - `iterations/NN/` — 反復ごと
   - `before/` — `prepare` の前の state ファイル（`prepare` が消すファイルも、その前の中身が残る）
   - `agent/` — エージェントの直後の state ファイル（`after_run` が消すファイルも、ここに残る）

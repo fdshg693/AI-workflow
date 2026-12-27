@@ -24,6 +24,7 @@ from typing import Any
 
 from agentflow import core_views
 from agentflow.common.paths import log_file_in, resolve_log_dir
+from agentflow.common.run import format_tool_result
 from agentflow.common.run_record import (
     PROMPT_FILE,
     SNAPSHOTS,
@@ -537,8 +538,12 @@ def _print_events(events: list[dict[str, Any]]) -> None:
     """イベントを表示する。"""
     print(f"\nイベント（{len(events)} 件）:")
     for e in events:
-        tool_input = f" {e['input']}" if e.get("input") else ""
-        print(f"  {e.get('ts')} [{e.get('kind')}] {e.get('text')}{tool_input}")
+        text = e.get("text")
+        if e.get("kind") == "tool_result":
+            text = format_tool_result(str(text), e.get("output"), bool(e.get("is_error")))
+        elif e.get("input"):
+            text = f"{text} {e['input']}"
+        print(f"  {e.get('ts')} [{e.get('kind')}] {text}")
 
 
 def _print_prompts(system_prompt: str | None, prompt: str | None) -> None:

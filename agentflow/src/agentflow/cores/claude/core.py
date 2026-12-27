@@ -48,6 +48,19 @@ DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
 # アカウントに繋いだ claude.ai のコネクタ（Gmail など）を外す。setting_sources=[] では外れない。
 NO_CONNECTORS = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
+# 対応する呼び出しが見つからない結果に付けるツール名
+UNKNOWN_TOOL = "（不明なツール）"
+
+
+def result_text(content: str | list[dict[str, Any]] | None) -> str:
+    """ツールの結果を 1 つの文字列にする。画像など文字でないブロックは種類名に置き換える。"""
+    if content is None or isinstance(content, str):
+        return content or ""
+    return "\n".join(
+        str(block.get("text") or "") if block.get("type") == "text" else f"[{block.get('type')}]"
+        for block in content
+    )
+
 
 @dataclass(frozen=True)
 class ClaudeLimits:
@@ -340,6 +353,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         assistant_model: str | None = None
         session_id: str | None = None
         texts: list[str] = []
+        # 結果のブロックには ID しか無いので、呼び出しから名前を引く
+        tool_names: dict[str, str] = {}
         result_msg = None
         rejected: Any = None  # 利用上限に達したという通知（RateLimitInfo）
         try:
@@ -356,7 +371,18 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                             texts.append(block.text)
                             request.emit("text", block.text)
                         elif isinstance(block, sdk.ToolUseBlock):
+                            tool_names[block.id] = block.name
                             request.emit("tool", block.name, input=block.input)
+                elif isinstance(message, sdk.UserMessage):
+                    # 文字列の content はツールの結果ではない
+                    for block in message.content if isinstance(message.content, list) else ():
+                        if isinstance(block, sdk.ToolResultBlock):
+                            request.emit(
+                                "tool_result",
+                                tool_names.get(block.tool_use_id, UNKNOWN_TOOL),
+                                output=result_text(block.content),
+                                is_error=bool(block.is_error),
+                            )
                 elif isinstance(message, sdk.RateLimitEvent):
                     info = message.rate_limit_info
                     rejected = info if info.status == "rejected" else None

@@ -30,6 +30,8 @@ def prepend_system_prompt(system_prompt: str, prompt: str) -> str:
 # ツールの入力の要約の長さ。全体が収まらないときだけ、項目ごとの上限を順に狭める。
 INPUT_CHARS = 200
 INPUT_VALUE_CHARS = (160, 80, 40)
+# ツールの結果の長さ。エラーの原因は末尾に出ることが多いので、入力より長くし、中ほどを省く。
+OUTPUT_CHARS = 500
 
 
 def _clip(text: str, limit: int) -> str:
@@ -85,12 +87,24 @@ def _with_input_summary(event: AgentEvent) -> AgentEvent:
     return dataclasses.replace(event, data=data)
 
 
+def _with_short_output(event: AgentEvent) -> AgentEvent:
+    """コアが渡した結果の文字列を OUTPUT_CHARS 以内の 1 行に縮める。空でも項目は残す。"""
+    output = _clip(event.data.get("output") or "", OUTPUT_CHARS)
+    is_error = bool(event.data.get("is_error"))
+    return dataclasses.replace(event, data={**event.data, "output": output, "is_error": is_error})
+
+
+def format_tool_result(name: str, output: str | None, is_error: bool) -> str:
+    """ツールの結果の 1 行（画面と `runs show` で共有する）。"""
+    return f"{name}{'（失敗）' if is_error else ''}: {output or '（空）'}"
+
+
 def print_event(event: AgentEvent) -> None:
     """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示に、ツールの入力の要約を足した形）。
 
-    final（最後の応答）は、同じ文を text として表示済みなので出さない。
+    final（最後の応答）は、同じ文を text として表示済みなので出さない。ツールの結果も出さない（print_results が出す）。
     """
-    if event.kind == "final":
+    if event.kind in ("final", "tool_result"):
         return
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
     tool_input = event.data.get("input") if event.kind == "tool" else None
@@ -160,7 +174,11 @@ async def run_agent(
                 if isinstance(home, str) and home:
                     session_extra[key] = home
         elif on_event is not None:
-            on_event(_with_input_summary(event) if event.kind == "tool" else event)
+            if event.kind == "tool":
+                event = _with_input_summary(event)
+            elif event.kind == "tool_result":
+                event = _with_short_output(event)
+            on_event(event)
 
     request = AgentRequest(
         prompt=prompt,

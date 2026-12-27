@@ -299,6 +299,20 @@ def test_show_events_with_tool_input(tmp_path, capsys):
     assert json.loads(out)["events"][1]["input"] == '{"file_path": "a.py"}'
 
 
+def test_show_events_with_tool_result(tmp_path, capsys):
+    recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
+    record = recorder.wrap_on_event(None)
+    record(AgentEvent("tool_result", "Read", {"output": "無い", "is_error": True}))
+    record(AgentEvent("tool_result", "Write", {"output": "", "is_error": False}))
+    capsys.readouterr()
+
+    show = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file), "--events")
+    _, out, _ = run_cli(capsys, *show)
+    lines = out.splitlines()
+    assert any(line.endswith("[tool_result] Read（失敗）: 無い") for line in lines)
+    assert any(line.endswith("[tool_result] Write: （空）") for line in lines)
+
+
 def test_show_iteration_final_answer(tmp_path, capsys):
     recorder, log_file = make_run(tmp_path, "20261201T000000Z-todo_runner-aaaa")
     show = ("show", recorder.run_id, "-i", "1", "--log-file", str(log_file))

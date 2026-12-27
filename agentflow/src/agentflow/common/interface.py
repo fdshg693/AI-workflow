@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
-EventKind = Literal["text", "tool", "result", "session", "final"]
+EventKind = Literal["text", "tool", "tool_result", "result", "session", "final"]
 # 指示や上限ではなく、サービス側の都合で失敗したときの種類。呼び出し側が「待つ・止める」を決めるのに使う。
 ErrorKind = Literal["usage_limit", "overloaded", "auth"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
@@ -29,10 +29,13 @@ OptionsT = TypeVar("OptionsT")
 
 @dataclass(frozen=True)
 class AgentEvent:
-    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、result は終了の要約。
+    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、tool_result はその結果
+    （text にツール名）、result は終了の要約。
 
     tool の data["input"] は何に対して呼んだか。コアは受け取った入力を加工せずに渡し、共通層が 1 行の短い
     要約（文字列）にしてから先へ流す。入力が無い・空なら、共通層から先のイベントには "input" が無い。
+    tool_result の data は "output"（結果の文字列。空のこともある）と "is_error"（失敗したか）。コアが文字列にして
+    渡し、共通層が短い 1 行に縮めてから先へ流す。結果が空でも流す（届いていないことと見分けるため）。
     result の data["status"] は AgentResult.status と同じ値。
     final は最後の応答（AgentResult.text）。共通層が run() の後に、空でなければ 1 回だけ流す（コアは流さない）。
     同じ文が text としても流れているので、両方を表示すると重複する。
@@ -173,6 +176,9 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - "result" には status=（返す AgentResult.status と同じ値）を付ける。"final" は共通層が流すので、コアは流さない
     - "tool" にはツールの入力を加工せずに input= で付ける（要約は共通層がする。無ければ None か省略）。
       ただしファイルの差分の本文など、対象を表さない大きな中身しか無いときは、対象（パスなど）だけを渡す
+    - ツールの結果が届いたら "tool_result" をツール名で流し、output=（結果を 1 つの文字列にしたもの）と is_error= を
+      付ける。空でも流す。文字の部分をつなぎ、画像などは種類名（`[image]`）に置き換え、構造しか無い結果は JSON にする。
+      長さは縮めない（共通層がする）
     - session ID が分かれば request.emit("session", "", session_id=ID) で通知する（任意、変更時は再通知）
     - AgentResult.violations は設定しない（共通層が事後検査で入れる）。SDK 固有の情報は terminal_reason / extra に入れる
     - SDK の異常（結果が来ないなど）は status="failed" で返す。設定・認証の不備は例外でよい

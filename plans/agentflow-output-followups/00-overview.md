@@ -5,7 +5,7 @@ steps: # 上から実行順
   01-minimal-agent-limit: done
   02-agy-input: done
   03-copilot-text: done
-  04-tool-result: todo
+  04-tool-result: in-progress
   05-tool-result-cores: todo
   99-wrap-up: todo
 ---

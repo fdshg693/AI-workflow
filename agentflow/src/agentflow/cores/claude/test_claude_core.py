@@ -23,6 +23,7 @@ from agentflow.cores.claude.core import (  # noqa: E402
     ClaudeLimits,
     ClaudeOptions,
     ClaudeProvider,
+    UNKNOWN_TOOL,
     deny_rules,
     error_kind_of,
     make_protect_hook,
@@ -304,6 +305,36 @@ def test_run_converts_messages(tmp_path, monkeypatch):
     assert result.usage["total_tokens"] == 18 and result.cost_usd == 0.01 and result.text == "done"
     assert result.extra["canonicalModel"] == ["claude-haiku-4-5"]
     assert result.extra["init_model"] == "claude-haiku-4-5"
+
+
+def test_run_emits_tool_results(tmp_path, monkeypatch):
+    """結果は並行した呼び出しと順番が違ってもよく、ツール名は ID から引く。"""
+    calls = [sdk.ToolUseBlock("t1", "Read", {}), sdk.ToolUseBlock("t2", "Grep", {})]
+    image = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+    messages = [
+        sdk.UserMessage(content="ツールの結果ではない文字列"),
+        sdk.AssistantMessage(content=calls, model="m"),
+        sdk.UserMessage(content=[sdk.ToolResultBlock("t2", "見つからない", True)]),
+        sdk.UserMessage(
+            content=[
+                sdk.TextBlock("結果ではないブロック"),
+                sdk.ToolResultBlock("t1", [{"type": "text", "text": "1 行目"}, image]),
+                sdk.ToolResultBlock("t1", None),
+                sdk.ToolResultBlock("other", "x"),
+            ]
+        ),
+        result_message(),
+    ]
+    monkeypatch.setattr(sdk, "query", stub_query(messages))
+    events = []
+    asyncio.run(CORE.run(request(tmp_path, on_event=events.append)))
+    assert [(e.text, e.data) for e in events if e.kind == "tool_result"] == [
+        ("Grep", {"output": "見つからない", "is_error": True}),
+        ("Read", {"output": "1 行目\n[image]", "is_error": False}),
+        ("Read", {"output": "", "is_error": False}),
+        (UNKNOWN_TOOL, {"output": "x", "is_error": False}),
+    ]
+    assert not [e for e in events if e.kind == "text"]
 
 
 def test_run_limit_and_no_result(tmp_path, monkeypatch):

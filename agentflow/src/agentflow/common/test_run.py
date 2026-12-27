@@ -11,6 +11,7 @@ from agentflow.common.protect import restore_changes, snapshot
 from agentflow.common.registry import Registry
 from agentflow.common.run import (
     INPUT_CHARS,
+    OUTPUT_CHARS,
     print_event,
     print_final,
     run_agent,
@@ -322,6 +323,26 @@ def test_tool_input_is_summarized_before_it_leaves_run_agent(tmp_path):
     assert rest == [AgentEvent("tool", "Ls"), AgentEvent("tool", "Ls: failed")]
 
 
+def test_tool_result_is_shortened_before_it_leaves_run_agent(tmp_path):
+    def act(request):
+        request.emit("tool_result", "Read", output="first\n" + "x\n" * 5000 + "last", is_error=True)
+        request.emit("tool_result", "Grep", output="a\n  b", is_error=False)
+        request.emit("tool_result", "Ls", output="", is_error=False)
+
+    _, resolved, workdir, log = setup(tmp_path, [FakeStep(action=act)])
+    events = []
+    go(resolved, workdir, log, on_event=events.append)
+    long, *rest = events
+    output = long.data["output"]
+    assert len(output) == OUTPUT_CHARS and "\n" not in output and "…" in output
+    assert output.startswith("first") and output.endswith("last")
+    assert long.data["is_error"] is True
+    assert rest == [
+        AgentEvent("tool_result", "Grep", {"output": "a b", "is_error": False}),
+        AgentEvent("tool_result", "Ls", {"output": "", "is_error": False}),
+    ]
+
+
 @pytest.mark.parametrize("status", ["success", "failed", "limit_exceeded"])
 def test_final_event_carries_the_last_answer(tmp_path, status):
     step = FakeStep(events=[("text", "途中")], result=AgentResult(status=status, text="答え"))
@@ -346,6 +367,7 @@ def test_print_event(capsys):
     print_event(AgentEvent("text", "hi"))
     print_event(AgentEvent("tool", "Read", {"input": '{"path": "a"}'}))
     print_event(AgentEvent("tool", "Read"))
+    print_event(AgentEvent("tool_result", "Read", {"output": "中身", "is_error": False}))
     print_event(AgentEvent("result", "done", {"status": "success"}))
     assert capsys.readouterr().out.splitlines() == [
         "  agent: hi",
@@ -359,6 +381,7 @@ def test_print_event(capsys):
 def test_print_final_shows_only_the_answer(capsys):
     print_final(AgentEvent("text", "途中の発話"))
     print_final(AgentEvent("tool", "Read", {"input": "a.py"}))
+    print_final(AgentEvent("tool_result", "Read", {"output": "中身", "is_error": True}))
     print_final(AgentEvent("result", "done", {"status": "success"}))
     print_final(AgentEvent("final", "答え\n2 行目"))
     assert capsys.readouterr() == ("答え\n2 行目\n", "")

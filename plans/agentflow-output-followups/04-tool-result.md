@@ -68,7 +68,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `tool_result` のイベント・要約・記録・`runs show`・`print_event` の対応と、claude のコア
+- [x] `tool_result` のイベント・要約・記録・`runs show`・`print_event` の対応と、claude のコア
 - [ ] `--show results` とテスト、ワークフローの `AGENTS.md`、`agentflow-cli` スキル
 
 ## 進め方

@@ -6,12 +6,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -30,26 +28,7 @@ OVERLOAD_WAITS = (30, 60, 120, 300, 600)
 FAILURE_WAITS = (30,)  # 理由の分からない失敗は 1 回だけやり直す
 UNKNOWN_RESET_WAIT = 900  # 利用上限が解ける時刻が分からないとき
 RESET_MARGIN = 60
-CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
 T = TypeVar("T")
-
-
-@contextlib.contextmanager
-def without_connectors() -> Iterator[None]:
-    """アカウントに繋いだ claude.ai のコネクタ（Gmail など）を、エージェントに見せない。
-
-    ``setting_sources=[]`` では外れず、ツールの定義だけで 1 回の費用が倍になった。テストを流す子プロセスには
-    漏らさないよう、呼び出しの間だけ設定する。
-    """
-    before = os.environ.get(CONNECTORS)
-    os.environ[CONNECTORS] = "false"
-    try:
-        yield
-    finally:
-        if before is None:
-            del os.environ[CONNECTORS]
-        else:
-            os.environ[CONNECTORS] = before
 
 
 class Stop(Exception):
@@ -224,8 +203,7 @@ class Agents:
             )
 
         started = self.clock()
-        with without_connectors():
-            result = anyio.run(go)
+        result = anyio.run(go)
         recorder.save_result(result)
         known = result.cost_usd is not None
         call |= {

@@ -4,19 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 
 import pytest
 from agentflow.common.fake_core import FakeCore
 from agentflow.common.registry import Registry
 
 from agentflow_workflows.auto_refactor import candidates, cli, ledger
-from agentflow_workflows.auto_refactor.agents import (
-    CONNECTORS,
-    OutputError,
-    last_json,
-    without_connectors,
-)
+from agentflow_workflows.auto_refactor.agents import OutputError, last_json
 from agentflow_workflows.auto_refactor.config import (
     PROJECT_DIR,
     ConfigError,
@@ -422,17 +416,6 @@ def test_accepting_reviews_need_checkable_evidence(ws):
         with pytest.raises(OutputError, match="evidence"):
             parse_review(ws, review(evidence=bad), 0)
     assert parse_review(ws, review(False, evidence=None), 0).evidence == {}
-
-
-@pytest.mark.parametrize("before", [None, "true"])
-def test_connectors_are_hidden_only_during_a_call(monkeypatch, before):
-    monkeypatch.delenv(CONNECTORS, raising=False)
-    if before is not None:
-        monkeypatch.setenv(CONNECTORS, before)
-    with pytest.raises(KeyError), without_connectors():
-        assert os.environ[CONNECTORS] == "false"
-        raise KeyError
-    assert os.environ.get(CONNECTORS) == before
 
 
 def test_last_json():

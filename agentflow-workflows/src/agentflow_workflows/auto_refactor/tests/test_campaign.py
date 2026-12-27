@@ -16,7 +16,6 @@ from agentflow.common.interface import AgentResult, CoreCapabilities
 from agentflow.common.registry import Registry
 
 from agentflow_workflows.auto_refactor import config, ledger, measure, testing
-from agentflow_workflows.auto_refactor.agents import CONNECTORS
 from agentflow_workflows.auto_refactor.campaign import Campaign
 from agentflow_workflows.auto_refactor.proc import git
 from agentflow_workflows.auto_refactor.settings import load_settings
@@ -83,7 +82,6 @@ class Script(FakeCore):
     async def run(self, request):
         role = next(r for title, r in ROLE_TITLES.items() if title in request.system_prompt)
         assert (request.access == "workspace-write") == (role in ("test", "refactor"))
-        assert os.environ[CONNECTORS] == "false"  # アカウントのコネクタを見せない
         self.prompts.append((role, request.prompt))
         assert self.script.get(role), f"台本に無い呼び出し: {role}"
         self.steps = [self.script[role].pop(0)]

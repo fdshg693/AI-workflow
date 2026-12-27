@@ -12,9 +12,7 @@ steps: # 上から実行順
 
 環境変数 `AGENTFLOW_SESSION_TAGS=1` のとき、agentflow が起動したセッションのタグを `agent-logs` のタグのファイルに書く。`agent-logs` の一覧・集計・保管で、agentflow 経由かどうかと、ワークフロー・実行・回数が分かるようになる。
 
-着手の条件:
-
-- agent-compat の `plans/agent-logs-remote` の Step 2 が終わっていること（タグの書式と、専用 home の読み取り）。
+着手の条件は満たした（2026-12-28）。`agent-logs` は、タグのファイルと、タグの行の `root` にある専用 home（codex・copilot）を読める。
 
 ## 読むべきファイル・実行推奨Grep
 

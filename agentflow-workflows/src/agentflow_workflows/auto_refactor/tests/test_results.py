@@ -12,7 +12,7 @@ from agentflow_workflows.auto_refactor import cli, config, measure, results, tes
 from agentflow_workflows.auto_refactor.checkpoint import Checkpoint, Snapshot
 from agentflow_workflows.auto_refactor.results import Results
 
-from .conftest import OTHER, PACKAGE, fake_venv
+from .conftest import OTHER, fake_venv
 
 GROUP = config.Group(OTHER, OTHER)
 PASSES = "def test_ok():\n    pass\n"

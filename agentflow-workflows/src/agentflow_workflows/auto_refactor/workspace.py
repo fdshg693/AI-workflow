@@ -222,6 +222,15 @@ class Workspace:
             picked.append(self.rev(repo))
         return picked
 
+    def fetch(self, repo: str, source: Path, commit: str) -> None:
+        """別のクローンのリポジトリから、commit とその祖先を取り込む。ブランチは動かさない。"""
+        git(self.repo_dir(repo), "fetch", "-q", "--no-tags", str(source), commit)
+
+    def contains(self, repo: str, rev: str, ancestor: str) -> bool:
+        """rev の履歴に ancestor があるか（同じコミットも含む）。"""
+        args = ["git", "merge-base", "--is-ancestor", ancestor, rev]
+        return run(args, self.repo_dir(repo), check=False).returncode == 0
+
     # --- ツリーの入れ替え ---
     @contextlib.contextmanager
     def at_tree(self, repo: str, rev: str) -> Iterator[None]:

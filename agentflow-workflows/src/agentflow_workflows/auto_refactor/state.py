@@ -31,6 +31,8 @@ ADOPTED, SKIPPED, DISCARDED, REVERTED, RUNNING = (
     "reverted",
     "running",
 )
+RUN, COMBINE = "run", "combine"  # 状態の種類
+COMBINED = "combined"  # combine が検査を通った
 
 
 @dataclass
@@ -54,6 +56,7 @@ class Cycle:
     # 途中の不合格を起きた順に。step・attempt・problems・answer（何も変えなかったときの、その役の答え）
     failures: list[dict] = field(default_factory=list)
     seconds: float = 0.0
+    source: dict = field(default_factory=dict)  # combine が集めた元の run（campaign・cycle）
 
     @property
     def repo(self) -> str:
@@ -103,6 +106,7 @@ class State:
     totals: dict = field(default_factory=dict)  # 全体の指標の前後
     uncompared: list[str] = field(default_factory=list)  # 節目で比べないもの
     focus: Focus = ANYWHERE  # 開始時に決め、再開では変えない
+    kind: str = RUN
 
     @property
     def cost(self) -> float:
@@ -119,10 +123,22 @@ class State:
 
     def unchecked(self) -> list[Cycle]:
         """最後の節目より後に採用したもの。"""
+        if self.good == self.heads:
+            return []  # 最後が採用ではなく、人が足したコミットのこともある
         adopted = [cycle for cycle in self.cycles if cycle.outcome == ADOPTED]
         checked = set(self.good.values())
         last = max((i for i, c in enumerate(adopted) if c.commits[-1] in checked), default=-1)
         return adopted[last + 1 :]
+
+    @property
+    def passed(self) -> bool:
+        """combine の検査を通ったか。"""
+        return self.stop_reason == COMBINED
+
+    def has_extra_commits(self) -> bool:
+        """採用のほかに、人が足したコミットがあるか。"""
+        adopted = {c.repo: c.commits[-1] for c in self.cycles if c.outcome == ADOPTED}
+        return self.heads != {**self.base, **adopted}
 
     @classmethod
     def from_dict(cls, data: dict) -> State:

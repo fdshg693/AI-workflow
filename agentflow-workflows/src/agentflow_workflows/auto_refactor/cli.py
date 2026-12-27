@@ -19,6 +19,7 @@ from pathlib import Path
 
 from agentflow_workflows.auto_refactor import candidates, ledger, measure, testing, trial
 from agentflow_workflows.auto_refactor.campaign import Campaign
+from agentflow_workflows.auto_refactor.combine import Combine, Source, select
 from agentflow_workflows.auto_refactor.config import (
     PROJECT_DIR,
     ConfigError,
@@ -30,7 +31,7 @@ from agentflow_workflows.auto_refactor.config import (
 from agentflow_workflows.auto_refactor.gate import Gate, GateResult
 from agentflow_workflows.auto_refactor.proc import ProcError
 from agentflow_workflows.auto_refactor.settings import Settings, load_settings
-from agentflow_workflows.auto_refactor.state import Focus, Store
+from agentflow_workflows.auto_refactor.state import COMBINE, Focus, Store
 from agentflow_workflows.auto_refactor.workspace import (
     DEFAULT_HOME,
     UMBRELLA,
@@ -93,6 +94,25 @@ def _parser() -> argparse.ArgumentParser:
                 metavar="FILE",
                 help="直したい問題の説明文のファイル（--package を 1 つ添える）",
             )
+    combined = commands.add_parser(
+        "combine",
+        help="run の採用を新しいクローンに集め、取り込みの前の全テスト・全解析を流す（課金なし）",
+    )
+    combined.add_argument("id", help="新しい ID")
+    combined.add_argument("runs", nargs="*", metavar="RUN", help="集める run の ID（積む順）")
+    combined.add_argument(
+        "--exclude",
+        nargs="+",
+        default=[],
+        metavar="RUN:N",
+        help="集めない採用（監査で受け入れなかったもの）",
+    )
+    combined.add_argument(
+        "--recheck",
+        action="store_true",
+        help="作ってあるクローンに手直しをコミットしたあと、検査だけをやり直す",
+    )
+    combined.add_argument("--origin", type=Path, default=UMBRELLA_ROOT, help="クローン元")
     share = commands.add_parser(
         "share-decisions", help="見送り・破棄の判断を decisions.jsonl に写し、次からも効かせる"
     )
@@ -234,6 +254,81 @@ def _campaign(args: argparse.Namespace) -> int:
     return 0 if state.stop_reason in _NORMAL_ENDS else 1
 
 
+def _exclusions(items: list[str]) -> set[tuple[str, int]]:
+    found = set()
+    for item in items:
+        run, _, number = item.rpartition(":")
+        if not run or not number.isdecimal():
+            raise ConfigError(f"--exclude: RUN:番号 の形で書いてください: {item}")
+        found.add((run, int(number)))
+    return found
+
+
+def _check_combine_args(args: argparse.Namespace) -> set[tuple[str, int]]:
+    """--exclude を読んで返す。"""
+    if args.recheck and (args.runs or args.exclude):
+        raise ConfigError("--recheck には、run や --exclude を添えられません")
+    if not args.recheck and not args.runs:
+        raise ConfigError("集める run の ID を並べてください")
+    if len({args.id, *args.runs}) != 1 + len(args.runs):
+        raise ConfigError("同じ ID が 2 回あります")
+    return _exclusions(args.exclude)
+
+
+def _sources(args: argparse.Namespace, evidence: Path, locks: contextlib.ExitStack) -> list[Source]:
+    """集める run。locks が閉じるまで、resume で動かせないようにする。"""
+    sources = []
+    for name in args.runs:
+        source, clone = Store(evidence / name), resolve_home(name, args.home)
+        if not source.exists():
+            raise WorkspaceError(f"キャンペーンがありません: {source.home}")
+        locks.enter_context(source.lock())
+        sources.append(Source.load(source, clone))
+    return sources
+
+
+def _new_combine(
+    args: argparse.Namespace, store: Store, sources: list[Source], excluded: set[tuple[str, int]]
+) -> Combine:
+    """クローンを作って積む。積めないときはクローンを消し、同じ ID でやり直せるようにする。"""
+    _create(args)
+    home = resolve_home(args.id, args.home)
+    combine = Combine(open_workspace(home), store, load_scope(), load_gate())
+    try:
+        combine.stack(sources, excluded)
+    except BaseException:
+        remove(home)  # いま作ったもの
+        raise
+    return combine
+
+
+def _combine(args: argparse.Namespace) -> int:
+    excluded = _check_combine_args(args)
+    evidence = args.evidence.expanduser().resolve()
+    home, store = resolve_home(args.id, args.home), Store(evidence / args.id)
+    with contextlib.ExitStack() as locks:
+        if args.recheck:
+            if not store.exists():
+                raise WorkspaceError(f"combine の結果がありません: {store.home}")
+            locks.enter_context(store.lock())
+            unlock(home)
+            _keep_awake()
+            combine = Combine(open_workspace(home), store, load_scope(), load_gate())
+            state = combine.recheck()
+        else:
+            # 途中で止めたものは、クローンを消せば同じ ID で作り直せる。通ったものは記録を残す。
+            if store.exists() and ((old := store.load()).kind != COMBINE or old.passed):
+                raise WorkspaceError(f"すでにあります: {store.home}。別の ID を使います")
+            sources = _sources(args, evidence, locks)
+            select(sources, excluded)  # 指定の誤りは、クローンを作る前に止める
+            locks.enter_context(store.lock())
+            _keep_awake()
+            combine = _new_combine(args, store, sources, excluded)
+            state = combine.run()
+    print(store.home / "report.md")
+    return 0 if state.passed and not combine.removed else 1
+
+
 def _trial(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     settings.max_cost_usd = args.max_cost
@@ -356,6 +451,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _list(args.home)
         if args.command in ("run", "resume"):
             return _campaign(args)
+        if args.command == "combine":
+            return _combine(args)
         if args.command == "trial":
             return _trial(args)
         if args.command == "share-decisions":

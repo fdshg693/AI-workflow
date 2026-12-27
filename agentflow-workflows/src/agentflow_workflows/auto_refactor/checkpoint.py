@@ -2,7 +2,8 @@
 
 開始時の結果のうち、開始前に測っていないものは、要るときに開始時のコミットへ戻して測る。
 
-1 件ごとのゲートは、変えたパッケージとその利用者しか流さない。落ちたら、前の節目より後の採用から
+1 件ごとのゲートは、変えたパッケージとその利用者しか流さない。run の途中では件数ごとに、取り込みの前には
+``combine`` で必ず流す。落ちたら、前の節目より後の採用から
 原因を探して外す。
 """
 
@@ -133,9 +134,7 @@ class Checkpoint:
 
         残りのグループとコマンドは、最初の節目で測る。空なら、すべてをここで測る。
         """
-        measured = measure.measure(self.ws, self.gate)
-        if measured.errors:
-            raise WorkspaceError(f"開始時の解析が失敗しました: {'; '.join(measured.errors)}")
+        measured = self._analyze_start()
         groups = testing.load_groups(self.ws, self.scope)
         if paths:
             groups = testing.affected_groups(self.ws, paths, groups)
@@ -147,6 +146,26 @@ class Checkpoint:
         before = Snapshot(tests, totals_of(measured, self.gate), broken, commands, path)
         before.save()
         return before
+
+    def unmeasured(self, path: Path) -> Snapshot:
+        """解析だけを済ませた変更前。テストとコマンドは、最初の検査のときに測る。"""
+        with self.ws.at_start():
+            measured = self._analyze_start()
+        before = Snapshot({}, totals_of(measured, self.gate), [], [], path)
+        before.save()
+        return before
+
+    def _analyze_start(self) -> measure.Measurement:
+        measured = measure.measure(self.ws, self.gate)
+        if measured.errors:
+            raise WorkspaceError(f"開始時の解析が失敗しました: {'; '.join(measured.errors)}")
+        return measured
+
+    def uncompared(self, before: Snapshot) -> list[str]:
+        """最後の検査で比べていないもの。"""
+        return before.uncompared() + [
+            f"{name}: 流していない（テストが読むものが開始時のまま）" for name in self.skipped
+        ]
 
     # --- 後から測る変更前 ---
     def _complete(self, before: Snapshot, groups: list[Group], commands: list[str]) -> None:
@@ -336,14 +355,26 @@ class Checkpoint:
             self.ws.reset()
 
     # --- 原因を外す ---
+    def _count_joined(self, state: State) -> None:
+        adopted = [cycle for cycle in state.cycles if cycle.outcome == ADOPTED]
+        self.joined = sum(len(cycle.metrics.get("joined", [])) for cycle in adopted)
+
+    def verify(self, state: State, before: Snapshot) -> Failures:
+        """いまの先頭を確かめるだけで、落ちても原因を探さず、何も外さない。"""
+        self._count_joined(state)
+        self.ws.reset(state.heads)
+        failures = self.check(before)
+        if not failures:
+            state.good = dict(state.heads)
+        return failures
+
     def settle(self, state: State, before: Snapshot) -> tuple[list[Cycle], Failures]:
         """いまの採用が節目の検査を通るまで、原因を外す。外したものと、残った失敗を返す。
 
         通ったら ``state.good`` を進める。前に通った状態でも落ちるなら、採用のせいではない（環境か
         この仕組みの故障）ので、何も外さずに失敗を返す。
         """
-        adopted = [cycle for cycle in state.cycles if cycle.outcome == ADOPTED]
-        self.joined = sum(len(cycle.metrics.get("joined", [])) for cycle in adopted)
+        self._count_joined(state)
         blamed = False
         removed: list[Cycle] = []
         only: set[str] | None = None

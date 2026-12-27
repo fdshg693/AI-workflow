@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from agentflow_workflows.auto_refactor.state import (
     ADOPTED,
+    COMBINE,
+    COMBINED,
     DISCARDED,
     REVERTED,
     RUNNING,
@@ -37,6 +39,7 @@ REASONS = {
     "agent_failed": "エージェントの失敗が続いた",
     "interrupted": "中断",
     "error": "エラー",
+    COMBINED: "検査を通った",
 }
 EVIDENCE = {
     "claim": "主張した改善",
@@ -74,7 +77,10 @@ def _row(cycle: Cycle) -> list[str]:
     change = f"{before} → {after}" if before is not None else "—"
     commits = ", ".join(f"`{sha[:9]}`" for sha in cycle.commits) or "—"
     kind = {"metric": "指標", "design": "設計"}[cycle.candidate["kind"]]
-    cells = [str(cycle.number), kind, LABELS[cycle.outcome], cycle.repo, _cell(_title(cycle))]
+    number = str(cycle.number)
+    if cycle.source:
+        number += f"（{cycle.source['campaign']} の {cycle.source['cycle']}）"
+    cells = [number, kind, LABELS[cycle.outcome], cycle.repo, _cell(_title(cycle))]
     return [*cells, change, commits, f"${cycle.cost:.2f}", f"{cycle.seconds / 60:.1f} 分"]
 
 
@@ -125,28 +131,72 @@ def _dropped(state: State) -> list[str]:
     return ["## 候補にしなかったもの", "", *lines, ""]
 
 
-def render(ws: Workspace, store: Store, state: State) -> str:
-    counts = {k: sum(c.outcome == k for c in state.cycles) for k in LABELS}
-    summary = "、".join(f"{LABELS[k]} {n}" for k, n in counts.items() if n) or "なし"
+def _checked(state: State) -> str:
+    """節目の検査をどこまで通したか。取り込んでよいのは、combine を通ったものだけ。"""
+    adopted = any(cycle.outcome == ADOPTED for cycle in state.cycles)
+    if state.kind == COMBINE:
+        if not state.passed:
+            return "**まだ通っていない。取り込まない**"
+        return "未確認の採用なし" if adopted else "採用がすべて外れた。取り込むものは無い"
+    if not adopted:
+        return "採用なし"
+    unchecked = ", ".join(str(cycle.number) for cycle in state.unchecked())
+    return (
+        (f"サイクル {unchecked} の採用はまだ通していない。" if unchecked else "")
+        + "**取り込む前に combine が要る**（監査のあとに"
+        f" `just auto-refactor combine <新しい ID> {state.id}`）"
+    )
+
+
+def _summary(state: State) -> list[str]:
+    """run だけにあるもの: 対象と、AI にかかった費用。"""
+    if state.kind == COMBINE:
+        runs = dict.fromkeys(cycle.source["campaign"] for cycle in state.cycles)
+        joined = sum(
+            len(cycle.metrics.get("joined", []))
+            for cycle in state.cycles
+            if cycle.outcome == ADOPTED
+        )
+        extra = "あり（一緒に確かめる）" if state.has_extra_commits() else "なし"
+        return [
+            f"- 集めた run: {', '.join(f'`{run}`' for run in runs)}",
+            f"- 人が足したコミット: {extra}",
+            f"- 数えていない重複（変えていない行だけのもの）: {joined} 件。"
+            "取り込み先が進んでいると、この件数までは新しい指摘を見逃しうる",
+        ]
     estimated = any(c.get("estimated") for c in [*state.scout_calls, *_calls(state)])
-    unchecked = [str(cycle.number) for cycle in state.unchecked()]
-    detail = f"（{_cell(state.stop_detail, 400)}）" if state.stop_detail else ""
-    lines = [
-        f"# 自動リファクタの結果: {state.id}",
-        "",
-        f"- 終わった理由: {REASONS.get(state.stop_reason, state.stop_reason)}{detail}",
+    return [
         f"- 対象: {_target(state.focus)}",
-        f"- サイクル: {summary}",
         f"- 費用: ${state.cost:.2f}（うち候補探し ${sum(c['cost_usd'] for c in state.scout_calls):.2f}）"
         + ("。費用が分からない呼び出しは上限の額で数えた" if estimated else ""),
         f"- 採用 1 件あたり: {_unit_cost(state)}",
+    ]
+
+
+def _how_to_check(ws: Workspace, store: Store, state: State) -> list[str]:
+    lines = ["## 確かめ方", "", f"- 差分: `git -C {ws.root}/<リポジトリ> show <コミット>`"]
+    if state.kind == COMBINE:
+        return [*lines, f"- 仕様・ゲート・レビュー: `{store.home.parent}/<元の run>/report.md`"]
+    return [
+        *lines,
+        f"- 仕様・ゲート・レビュー: `{store.home}/cycles/<番号>/`",
+        f"- エージェントの記録: `agentflow-workflows runs show <run_id> --log-dir {store.log_file.parent}`"
+        f"（run_id: {', '.join(state.runs) or 'なし'}。サイクルとの対応は `result.json` の `calls`）",
+    ]
+
+
+def render(ws: Workspace, store: Store, state: State) -> str:
+    counts = {k: sum(c.outcome == k for c in state.cycles) for k in LABELS}
+    summary = "、".join(f"{LABELS[k]} {n}" for k, n in counts.items() if n) or "なし"
+    detail = f"（{_cell(state.stop_detail, 400)}）" if state.stop_detail else ""
+    lines = [
+        f"# {'取り込みの前の検査' if state.kind == COMBINE else '自動リファクタ'}の結果: {state.id}",
+        "",
+        f"- 終わった理由: {REASONS.get(state.stop_reason, state.stop_reason)}{detail}",
+        f"- サイクル: {summary}",
+        *_summary(state),
         f"- 時間: {state.seconds / 60:.0f} 分",
-        "- 節目の検査（全テスト・全解析）: "
-        + (
-            f"サイクル {', '.join(unchecked)} の採用はまだ通していない"
-            if unchecked
-            else "未確認の採用なし"
-        ),
+        f"- 節目の検査（全テスト・全解析）: {_checked(state)}",
         f"- クローン: `{ws.root}`（各リポジトリのブランチ `{ws.branch}`）",
         "",
         "## サイクル",
@@ -190,14 +240,7 @@ def render(ws: Workspace, store: Store, state: State) -> str:
     if state.bugs:
         lines += ["## 不具合らしいもの（直していない）", ""]
         lines += [f"- {_cell(b['title'])}: {_cell(b['problem'], 400)}" for b in state.bugs] + [""]
-    lines += [
-        "## 確かめ方",
-        "",
-        f"- 差分: `git -C {ws.root}/<リポジトリ> show <コミット>`",
-        f"- 仕様・ゲート・レビュー: `{store.home}/cycles/<番号>/`",
-        f"- エージェントの記録: `agentflow-workflows runs show <run_id> --log-dir {store.log_file.parent}`"
-        f"（run_id: {', '.join(state.runs) or 'なし'}。サイクルとの対応は `result.json` の `calls`）",
-    ]
+    lines += _how_to_check(ws, store, state)
     return "\n".join(lines) + "\n"
 
 

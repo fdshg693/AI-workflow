@@ -25,6 +25,7 @@ from agentflow_workflows.auto_refactor.state import (
     ANYWHERE,
     DISCARDED,
     REVERTED,
+    RUN,
     SKIPPED,
     Cycle,
     Focus,
@@ -32,7 +33,7 @@ from agentflow_workflows.auto_refactor.state import (
     Store,
     write_json,
 )
-from agentflow_workflows.auto_refactor.workspace import Workspace, fingerprint
+from agentflow_workflows.auto_refactor.workspace import Workspace, WorkspaceError, fingerprint
 
 # AI を使わない最後の検査まで進めてよい終わり方。ほかは、途中の状態のまま残して再開を待つ。
 _SETTLE_ON_STOP = frozenset(
@@ -68,6 +69,8 @@ class Campaign:
         self.checkpoint = Checkpoint(ws, scope, gate)
         if store.exists():
             self.state = store.load()
+            if self.state.kind != RUN:
+                raise WorkspaceError(f"run ではないので続けられません: {self.state.id}")
             self._recover()
         else:
             commits = dict(ws.commits)
@@ -268,10 +271,7 @@ class Campaign:
         except EnvironmentBroken as exc:
             raise Stop("environment", str(exc)) from exc
         finally:
-            self.state.uncompared = self.before.uncompared() + [
-                f"{name}: 流していない（テストが読むものが開始時のまま）"
-                for name in self.checkpoint.skipped
-            ]
+            self.state.uncompared = self.checkpoint.uncompared(self.before)
         for cycle in removed:
             self._record(cycle)
             write_json(self.store.cycle_dir(cycle.number) / "result.json", asdict(cycle))

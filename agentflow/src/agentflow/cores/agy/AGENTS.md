@@ -16,6 +16,7 @@ Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE
 - 制約: 既存のグローバル／ワークスペースのフック・スキル・ルールは `--settings` からは完全には遮断できない（スラッシュコマンドのみ `--disable-slash-commands` で無効化）。受信フック `agent_mailbox` だけは、子プロセスに `AGENT_MAILBOX_DISABLE=1` を渡して止める（フック側で無人実行を見分けられないため）
 - `limits.agy`: `max_steps`（完了した `agent_response` / `tool` ステップ数）と `max_total_tokens`（`step_update` の累計と `result.usage` の両方で判定）が必須。上限に達したら子プロセスを終了して `limit_exceeded` を返す。合計は入力＋キャッシュの読み取り＋出力で、コアが計算する（思考は出力に含まれるので足さない）。CLI の `total_tokens` はキャッシュの読み取りを含まないので使わない。0.2.30 以前の記録の合計は CLI の値のままで、キャッシュの読み取りを含まない（その頃の上限 20 万トークンのままの `config.toml` では、正常な反復が止まりうる）。`cost_usd` は取得できないため常に null
 - `options.agy`: `effort`（`low / medium / high / xhigh / max`、省略可）。ベーススラッグ専用で、`gemini-helium-low` のような effort 付きモデルスラッグと別値の `--effort` を併用すると CLI が衝突エラーになる
+- 発話: 応答のステップが `DONE` になるまで溜めて、1 件で流す。途中で止まった回の溜めた分は `text` として流れない。上限や異常終了なら最後の応答には入るが、タイムアウトなどのキャンセルでは画面にも記録にも残らない
 - ツールの通知: 入力は `step_update` の `tool_info.parameters` から取る。最初のイベントに入力があればその場で通知し、無ければ、入力が届くかそのステップが終わるまで保留して 1 回だけ通知する。保留したまま終わった回（上限・タイムアウト・異常終了を含む）は、入力なしで通知する。`step_index` の無いイベントは保留しない
 - ツールの結果: `DONE` のとき `tool_info.output` を `tool_result` で 1 回流す（無ければ空）。失敗は `tool_result` にせず、次の項のとおり `tool` で出す
 - ツールの失敗: `state` が `ERROR` のとき、または `DONE` で `tool_info.error` があるとき。`ツール名: エラー` を呼び出しの通知の後に 1 回出し、`extra.tool_errors` に残す。項目名は[公式ドキュメント](https://antigravity.google/docs/cli/headless)による。実 CLI（1.6.4）では、入力は最初の `ACTIVE` に載り、失敗は `ERROR` と `tool_info.error` の両方で届いた。保留と `DONE` の失敗は、実 CLI ではまだ起きていない

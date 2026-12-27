@@ -55,6 +55,7 @@ Cline SDK は Node 専用なので、Python のコアが Node のブリッジを
 - 読み取り専用で作成を頼んだ `hello.txt` は生成されず、書き込みツールが使えない旨を応答した
 - 2026-12-16: `cline-pass/minimax-m3` は `model not found` になり、`cline-pass/minimax-m3.1-flash` で確認した
 - 2026-12-20: 別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行。`cline-pass/glm-5.3` と `cline-pass/minimax-m3.1-flash` は最後の検証が pass し、手直しは無かった。1 反復の最大は 38 回・850,592 トークン（minimax。`replace_in_file` の失敗が多かった）。比較は [model-comparison.md](../../../../../agentflow-workflows/dogfood/model-comparison.md)
+- ツールの結果（`tool_result`）は、偽のモデルを渡した本物の `Agent` までの確認で、実 API では未確認
 - Windows は未確認
 
 ## 変更するとき

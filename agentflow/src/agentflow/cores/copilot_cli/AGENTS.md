@@ -51,6 +51,7 @@
 - 読み取り専用では `hello.txt` は作られなかった。ただしモデルが「作成した」と架空のシェル出力付きで答えることがある（結果の文面ではなくファイルで確かめる）
 - `todo.json` は読み書きとも `denied`（ツールは `/private/var/...` の絶対パスを渡したが、相対の規則が効いた）。`violations` は空
 - `max_turns` / `max_total_tokens` の超過はどちらも `limit_exceeded`（前者は returncode 143）。タイムアウト（8 秒）でも `copilot` のプロセスは残らなかった
+- 2026-12-27（CLI 1.0.129）: ファイルを読む 1 回の標準出力を取り、コアに読ませて、ツールの結果と失敗が出ることを確認（ワークフロー経由では未確認）
 - 止めた実行は `result` が来ないので `premium_requests` は null。Windows・BYOK は未確認
 
 ## 変更するとき

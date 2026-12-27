@@ -7,7 +7,7 @@ steps: # 上から実行順
   03-copilot-text: done
   04-tool-result: done
   05-tool-result-cores: done
-  99-wrap-up: todo
+  99-wrap-up: paused # 削除してよいかの返事待ち
 ---
 
 # agentflow の出力に残った課題 実装プラン

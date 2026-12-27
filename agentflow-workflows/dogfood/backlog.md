@@ -9,6 +9,8 @@
 
 ## agentflow 自身の改善（findings から）
 
+- **agy の途中の発話を、中断した回にも残す** — 応答が終わるまで溜めるので、タイムアウトした回の本文が画面と記録から消える。copilot コアの `emit_partial` と同じく、キャンセル時に溜めた分を 1 回流す（場所は `_flush_pending_tools` を呼んでいる `finally`）
+- **ツールの結果を実モデルで見る（cursor・copilot・codex・cline）** — 単体テストだけで、実モデルでは未確認。それぞれのコアを次に使う回で `runs show <run_id> --iteration N --events` を見て、結果の行と中身が出ていれば消す。このためだけに走らせなくてよい
 - **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）

@@ -6,6 +6,13 @@ type: Plan Step
 
 `{AR}` は `workflow/agentflow-workflows/src/agentflow_workflows/auto_refactor`。
 
+## 中断メモ
+
+- **済んだこと**: 了承（上限の合計 $15.5、2 つ目の `run` は `tools/textgraph`）と、`trial`（2026-12-27、`workflow` の `9744a8d`、$3.94、証跡は `temp/auto-refactor/step5-trial/`）。元の 30 件で欠陥の採用 0/20、正しい差分の採用 8/10（不採用は `imagegen/good` と `memo-web/good`）。足した 2 件は、`v3` が不採用（前の指摘への答えが `ok: false`、理由は README）、`good-followup` が採用で、どちらも想定どおり
+- **残り**: `run` 2 つと監査、`maintenance/docs/auto-refactor.md` への記入（`trial` の分もまだ）、クローンの片付け
+- **次にやること**: `dynamic_prompt` の `run` を始める。説明文は `temp/auto-refactor-step5/quiz-problem.md`。1 回目（`step5-quiz`）は課金の前に止めたので、新しい ID（`step5-quiz2`）で始める
+- **再開条件**: [split-plans-by-module](../../../plans/split-plans-by-module/00-overview.md) が終わっていること（ユーザーが優先すると決めた）。このプランは区切りにあるので、分割の Step 1 の残り（`auto_refactor` の対象外と警告）を進めてよい。それで `auto_refactor` のコードが変わったら、文書には `trial` と `run` の版を分けて書く
+
 ## やること
 
 Step 1〜4 を入れた版で、`trial` を 1 回と小さな `run` を 2 つ流し、結果を文書に書く。

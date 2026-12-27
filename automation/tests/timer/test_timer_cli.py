@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import sqlite3
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -452,3 +453,78 @@ def test_history_failure_does_not_change_the_job_result(tmp_path, monkeypatch, b
     if broken == "log":
         [run] = run_history(path).runs(limit=20)
         assert (run.outcome, run.exit_code, run.log_file) == ("failed", 8, None)
+
+
+def test_history_shows_newest_first_in_local_time(tmp_path) -> None:
+    path = write_config(tmp_path / "jobs.yaml", [make_job("job")])
+
+    def invoke(*args):
+        result = runner.invoke(cli.app, ["timer", "history", str(path), *args])
+        assert result.exit_code == 0, result.output
+        return result.stdout.splitlines()
+
+    assert invoke() == ["履歴なし"]
+    history = run_history(path)
+    assert not history.directory.exists()
+
+    started = datetime(2026, 12, 27, 5, 0, tzinfo=timezone.utc)
+    finished = history.start("job", "scheduler", started)
+    history.finish(finished, "failed", 2, has_log=True)
+    history.start("removed", "manual", started)
+    local = f"{started.astimezone():%Y-%m-%d %H:%M:%S}"
+    newest, oldest = invoke()
+    assert newest == f"{local} removed: 終了の記録なし（実行中か中断） / 手動"
+    assert oldest.startswith(f"{local} job: 失敗 (終了コード 2) / ")
+    assert oldest.endswith(f" 秒 / スケジューラー / ログ: {history.log_path(finished)}")
+    assert invoke("job") == [oldest]
+    assert invoke("--limit", "1") == [newest]
+    assert invoke("unknown") == ["履歴なし"]
+
+
+def test_history_reports_unreadable_database(tmp_path) -> None:
+    path = write_config(tmp_path / "jobs.yaml", [make_job("job")])
+    history = run_history(path)
+    history.directory.mkdir()
+    history.db_path.write_bytes(b"not a database" * 100)
+    result = runner.invoke(cli.app, ["timer", "history", str(path)])
+    assert result.exit_code == 1
+    assert "エラー" in result.stderr
+
+
+def test_list_shows_last_result_and_last_success(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sync_module, "system", lambda: "Windows")
+    monkeypatch.setattr(schtasks, "list_registered_names", lambda: ["job"])
+    jobs = [make_job("job"), make_job("failing"), make_job("new")]
+    path = write_config(tmp_path / "jobs.yaml", jobs)
+
+    def invoke():
+        result = runner.invoke(cli.app, ["timer", "list", str(path)])
+        assert result.exit_code == 0, result.output
+        return result
+
+    history = run_history(path)
+    assert invoke().stdout.count("履歴なし") == 3
+    assert not history.directory.exists()
+
+    now = datetime.now(timezone.utc)
+    history.finish(history.start("job", "manual", now), "success", 0, has_log=False)
+    history.finish(history.start("job", "scheduler", now), "failed", 2, has_log=False)
+    history.finish(history.start("failing", "scheduler", now), "timeout", 124, has_log=False)
+    with sqlite3.connect(history.db_path) as conn:
+        conn.execute(
+            "UPDATE jobs SET last_success_at = ?", ((now - timedelta(days=3)).isoformat(),)
+        )
+    conn.close()
+    job, failing, new = invoke().stdout.splitlines()
+    assert job.startswith(
+        "job: 有効 / 登録済み / schedule=interval / 最後の結果=失敗 (終了コード 2)"
+    )
+    assert "(3 日前、手動)" in job
+    assert "最後の結果=タイムアウト (終了コード 124)" in failing
+    assert failing.endswith("最後の成功=なし")
+    assert new.endswith("履歴なし")
+
+    history.db_path.write_bytes(b"not a database" * 100)
+    broken = invoke()
+    assert "実行履歴を読めません" in broken.stderr
+    assert "job: 有効 / 登録済み / schedule=interval\n" in broken.stdout

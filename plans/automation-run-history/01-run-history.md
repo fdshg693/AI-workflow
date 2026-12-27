@@ -84,7 +84,7 @@ type: Plan Step
 
 - [x] 設定キーと `history.py`（記録・読み出し・削除・フォルダ内の `.gitignore`）とテスト
 - [x] `timer run` からの記録とログの保存、停止要求の区別、起動元の判定（バックエンド 2 つの変更を含む）
-- [ ] `timer history` と `timer list` の表示
+- [x] `timer history` と `timer list` の表示
 - [ ] 見本・AGENTS・README・コーディング規約
 
 確認:

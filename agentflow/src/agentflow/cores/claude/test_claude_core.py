@@ -14,7 +14,7 @@ import pytest
 sdk = pytest.importorskip("claude_agent_sdk")
 
 from agentflow.common.config import WorkflowSpec, load_config  # noqa: E402
-from agentflow.common.interface import AgentRequest  # noqa: E402
+from agentflow.common.interface import AgentRequest, AskTool  # noqa: E402
 from agentflow.common.registry import Registry  # noqa: E402
 from agentflow.common.run import run_agent  # noqa: E402
 from agentflow.common.validate import Checker  # noqa: E402
@@ -238,6 +238,25 @@ def test_write_scope_combines_with_protection(tmp_path):
 
 
 # --- オプションの組み立て ---
+
+
+def test_ask_tool_is_the_only_addition(tmp_path):
+    ask = AskTool("srv", "ask", "py", ("-P", "-m", "x"), 2400.0)
+    plain = CORE.build_options(request(tmp_path), sdk)
+    options = CORE.build_options(request(tmp_path, ask=ask), sdk)
+    assert plain.mcp_servers == {} and plain.allowed_tools == plain.tools
+    assert options.mcp_servers == {
+        "srv": {
+            "type": "stdio",
+            "command": "py",
+            "args": ["-P", "-m", "x"],
+            "timeout": 2_400_000,
+            "alwaysLoad": True,
+        }
+    }
+    assert options.allowed_tools == [*plain.allowed_tools, "mcp__srv__ask"]
+    assert options.tools == plain.tools and options.permission_mode == plain.permission_mode
+    assert CORE.capabilities.ask
 
 
 def test_build_options(tmp_path, monkeypatch):

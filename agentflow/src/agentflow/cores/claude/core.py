@@ -245,6 +245,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         system_prompt="native",
         tool_guidance="ファイルの読み書き・検索は Read / Write / Edit / Glob / Grep ツールで行う。",
         write_scope=True,
+        ask=True,
     )
 
     # --- 設定の検証 ---
@@ -317,11 +318,23 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                     hooks=[make_write_scope_hook(request.workdir, request.writable_paths)],
                 )
             )
+        allowed = list(tools)
+        mcp_servers: dict[str, Any] = {}
+        if (ask := request.ask) is not None:
+            allowed.append(f"mcp__{ask.server}__{ask.tool}")  # 無いと許可が無いとして拒否される
+            mcp_servers[ask.server] = {
+                "type": "stdio",
+                "command": ask.command,
+                "args": list(ask.args),
+                "timeout": int(ask.timeout_seconds * 1000),  # 既定では 30 分で切られる
+                "alwaysLoad": True,  # 後から検索して読み込む扱いにしない
+            }
         return sdk.ClaudeAgentOptions(
             model=request.model_id,
             system_prompt=request.system_prompt,
             tools=list(tools),
-            allowed_tools=list(tools),
+            allowed_tools=allowed,
+            mcp_servers=mcp_servers,
             disallowed_tools=disallowed,
             permission_mode="acceptEdits",
             cwd=str(request.workdir),

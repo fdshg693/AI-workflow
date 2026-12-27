@@ -35,6 +35,12 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 - `result`: `status=` に、返す `AgentResult.status` と同じ値を付ける
 - `final`（最後の応答）: コアは流さない。共通層が `AgentResult.text` から流す
 
+質問ツール（`request.ask`。仕様は [`common/docs/ask.md`](../common/docs/ask.md)）に対応するコアは `capabilities.ask = True` にし、次を守る。今は claude・codex だけで、ほかのコアに渡すと `run_agent()` が `ValueError` にする。
+
+- 渡された stdio の MCP サーバーをそのまま起動させ、ツールの呼び出しを `ask.timeout_seconds` まで待つ設定にする（SDK の既定の上限は、質問の期限より短いことがある）
+- 許可するのは質問ツールだけにし、ほかのツールの権限や承認の方針は変えない
+- 待っている間に、モデルが動いたりコアの上限を消費したりしないことを実 API で確かめる
+
 コアが守ること（parse_* の戻り値と検証、run() の権限・保護・上限・キャンセル・結果）は [`common/interface.py`](../common/interface.py) の `Core` の docstring が正。3 段で破れを検出する。
 
 | いつ                      | 何を                                                                                                                                                                                                  | どこで                                           |

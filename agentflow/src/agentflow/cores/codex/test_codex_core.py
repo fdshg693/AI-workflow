@@ -16,7 +16,7 @@ import anyio
 import pytest
 
 from agentflow.common.config import WorkflowSpec, load_config
-from agentflow.common.interface import AgentRequest
+from agentflow.common.interface import AgentRequest, AskTool
 from agentflow.common.registry import Registry
 from agentflow.common.run import run_agent
 from agentflow.common.validate import Checker
@@ -158,6 +158,28 @@ def test_thread_config():
     assert all(rw["features"][k] is False for k in DISABLED_FEATURES)
     assert "shell_tool" not in rw["features"]  # 切ると読み取りの手段が無くなる
     assert "sandbox_workspace_write" not in thread_config("read-only")
+    assert "mcp_servers" not in rw and "code_mode" not in rw["features"]
+
+
+def test_ask_tool_config(tmp_path):
+    """どれが欠けても、呼べない・途中で切れる・待っている間に上限を使い切る、のどれかになる。"""
+    ask = AskTool("srv", "ask", "py", ("-P", "-m", "x"), 2400.0)
+    config = thread_config("workspace-write", ask)
+    assert config["mcp_servers"] == {
+        "srv": {
+            "command": "py",
+            "args": ["-P", "-m", "x"],
+            "tool_timeout_sec": 2400,
+            "default_tools_approval_mode": "approve",
+        }
+    }
+    assert config["features"]["code_mode"] == {"direct_only_tool_namespaces": ["mcp__srv"]}
+    assert all(config["features"][k] is False for k in DISABLED_FEATURES)
+    assert CORE.capabilities.ask
+
+    sdk = NS(Sandbox=NS(read_only="ro", workspace_write="rw"), ApprovalMode=NS(deny_all="deny_all"))
+    kwargs = CORE.thread_kwargs(request(tmp_path, ask=ask), sdk)
+    assert kwargs["config"] == config and kwargs["approval_mode"] == "deny_all"
 
 
 # --- 監視 ---

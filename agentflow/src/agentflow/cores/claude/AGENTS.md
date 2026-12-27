@@ -14,6 +14,7 @@ Claude Agent SDK を包み、`CORE` を公開する。コア共通の約束・�
 - アカウントに繋いだ claude.ai のコネクタ（Gmail・Calendar・Docs）は、子プロセスの `env` に `ENABLE_CLAUDEAI_MCP_SERVERS=false` を渡して常に外す（利用者の環境変数より優先。設定では変えない）。`setting_sources = []` では外れず、無人のエージェントに見せる必要が無いうえ、ツールの定義だけで 1 回の費用が倍になる
 - `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - `writable_paths`（`run_agent()` の引数。既定は制限なし）を渡すと、その外への Write / Edit を PreToolUse フックで拒否する。読み取りは制限しない。リンクと `..` は解決してから比べ、名前だけの一致では判定しない。対応するコアは今は claude だけ（`capabilities.write_scope`）で、ほかのコアに渡すと `ValueError`
+- 質問ツール（`request.ask`）を渡すと、`mcp_servers` にサーバーを足し、`allowed_tools` にそのツールだけを足す（無いと許可が無いとして拒否される）。`timeout` を質問の期限より長くする（既定は 30 分）。35 分待った後も入力はキャッシュから読まれ、費用は増えなかった（実 API、2026-12-28）
 - `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`
 - SDK はエラーの `ResultMessage` のあとに `ResultError` を投げる。結果を受け取っていれば例外を捨てて `AgentResult` を返す（費用と終了理由が残る）。受け取る前の例外は再送出する
 - `failed` のうちサービス側の理由は `AgentResult.error_kind` に入る（`agent.jsonl` と `result.json` にも残る）。HTTP 429 か `RateLimitEvent` の `rejected` は `usage_limit`（解ける時刻が分かれば `retry_at`）、5xx は `overloaded`、401 は `auth`。待つ・やり直す判断は呼び出し側がする（todo 系の 2 つは `--wait` を付けたときだけ待ってやり直し、付けなければ `failed` として止まる。`minimal_agent` は待たない。`auto_refactor` は常に待つ）。ローカルの模擬 API で見た値（2026-12-23）で、本物の利用上限では未確認

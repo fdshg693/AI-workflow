@@ -19,7 +19,7 @@ from typing import Any, NoReturn
 
 import anyio
 
-from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
+from agentflow.common.interface import AgentRequest, AgentResult, AskTool, Core, CoreCapabilities
 from agentflow.common.paths import core_home
 from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
@@ -63,8 +63,11 @@ class CodexOptions:
     effort: str | None = None
 
 
-def thread_config(access: str) -> dict[str, Any]:
-    """thread_start(config=) に渡す上書き。書き込みは作業ディレクトリだけ（/tmp・$TMPDIR を外す）。"""
+def thread_config(access: str, ask: AskTool | None = None) -> dict[str, Any]:
+    """thread_start(config=) に渡す上書き。書き込みは作業ディレクトリだけ（/tmp・$TMPDIR を外す）。
+
+    ask を渡すと、質問ツールの MCP サーバーを足す。
+    """
     config: dict[str, Any] = {
         "features": {name: False for name in DISABLED_FEATURES},
         "web_search": "disabled",
@@ -76,6 +79,19 @@ def thread_config(access: str) -> dict[str, Any]:
             "exclude_tmpdir_env_var": True,
             "network_access": False,
         }
+    if ask is not None:
+        config["mcp_servers"] = {
+            ask.server: {
+                "command": ask.command,
+                "args": list(ask.args),
+                "tool_timeout_sec": int(ask.timeout_seconds),
+                # approval_mode = deny_all のまま、このサーバーのツールだけを許す
+                "default_tools_approval_mode": "approve",
+            }
+        }
+        # 無いとモデルは JavaScript の実行（code mode）の中から呼び、待っている間も 30 秒ごとに動いて、
+        # max_items とトークンの上限を使い切る
+        config["features"]["code_mode"] = {"direct_only_tool_namespaces": [f"mcp__{ask.server}"]}
     return config
 
 
@@ -274,6 +290,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             "ただしこの環境ではファイルを読む・探す手段がシェルしかないので、読み取り専用のコマンド"
             "（cat / sed -n / ls / rg など）に限って使ってよい。ファイルの作成・編集は apply_patch だけで行う。"
         ),
+        ask=True,
     )
 
     # --- 設定の検証 ---
@@ -319,7 +336,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             approval_mode=sdk.ApprovalMode.deny_all,
             developer_instructions=request.system_prompt,
             ephemeral=False,
-            config=thread_config(request.access),
+            config=thread_config(request.access, request.ask),
         )
 
     async def run(self, request: AgentRequest) -> AgentResult:

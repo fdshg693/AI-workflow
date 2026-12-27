@@ -5,7 +5,7 @@ steps: # 上から実行順
   01-verify-transport: done
   02-ask-core: done
   03-cli: done
-  04-docs-and-trial: todo
+  04-docs-and-trial: in-progress
   99-wrap-up: todo
 ---
 

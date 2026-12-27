@@ -6,18 +6,19 @@
 
 ## どこに何があるか
 
-| 知りたいこと・触るもの                         | 読むもの                                                                                     |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| 人間向けの概要、ワークフローの特徴と使い分け   | [`README.md`](README.md)、[`docs/workflows.md`](docs/workflows.md)                           |
-| ワークフローの一覧・使い方・書き方・足し方     | [`src/agentflow_workflows/`](src/agentflow_workflows/AGENTS.md)                              |
-| 実行記録の読み方（`agentflow-workflows runs`） | [`docs/runs.md`](docs/runs.md)                                                               |
-| `--commit` / `--verify`                        | コアの [`commit-and-verify.md`](../agentflow/src/agentflow/common/docs/commit-and-verify.md) |
-| 設定・`.env`・ログの解決順                     | コアの [`common/`](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)             |
-| 設定キーの説明と推奨構成                       | [`config.example.toml`](config.example.toml)（コメントが正）                                 |
-| 自動リファクタ（アンブレラ専用）               | [`auto_refactor/`](src/agentflow_workflows/auto_refactor/README.md)                          |
-| ドッグフーディング、モデルの実測の比較         | [`dogfood/`](dogfood/README.md)                                                              |
+| 知りたいこと・触るもの                              | 読むもの                                                                                     |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 人間向けの概要、ワークフローの特徴と使い分け        | [`README.md`](README.md)、[`docs/workflows.md`](docs/workflows.md)                           |
+| ワークフローの一覧・使い方・書き方・足し方          | [`src/agentflow_workflows/`](src/agentflow_workflows/AGENTS.md)                              |
+| 実行記録の読み方（`agentflow-workflows runs`）      | [`docs/runs.md`](docs/runs.md)                                                               |
+| `--ask` と、質問に答える `agentflow-workflows asks` | [`docs/asks.md`](docs/asks.md)                                                               |
+| `--commit` / `--verify`                             | コアの [`commit-and-verify.md`](../agentflow/src/agentflow/common/docs/commit-and-verify.md) |
+| 設定・`.env`・ログの解決順                          | コアの [`common/`](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)             |
+| 設定キーの説明と推奨構成                            | [`config.example.toml`](config.example.toml)（コメントが正）                                 |
+| 自動リファクタ（アンブレラ専用）                    | [`auto_refactor/`](src/agentflow_workflows/auto_refactor/README.md)                          |
+| ドッグフーディング、モデルの実測の比較              | [`dogfood/`](dogfood/README.md)                                                              |
 
-`src/agentflow_workflows/` 直下は、コマンドの入口 [`cli.py`](src/agentflow_workflows/cli.py)（`<workflow>` / `list` / `runs` / `help` / `--version`）、ワークフローの一覧 [`entries.py`](src/agentflow_workflows/entries.py)、共通オプションと設定の読み込み [`command.py`](src/agentflow_workflows/command.py)、記録を引く [`runs.py`](src/agentflow_workflows/runs.py)。
+`src/agentflow_workflows/` 直下は、コマンドの入口 [`cli.py`](src/agentflow_workflows/cli.py)（`<workflow>` / `list` / `runs` / `asks` / `help` / `--version`）、ワークフローの一覧 [`entries.py`](src/agentflow_workflows/entries.py)、共通オプションと設定の読み込み [`command.py`](src/agentflow_workflows/command.py)、記録を引く [`runs.py`](src/agentflow_workflows/runs.py)、実行中の質問に答える [`asks.py`](src/agentflow_workflows/asks.py)。
 
 ## モデルの選び方
 

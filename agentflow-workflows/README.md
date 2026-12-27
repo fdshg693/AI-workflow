@@ -40,6 +40,7 @@ Claude 以外のエージェントの準備と、ほかのリポジトリで使�
 - **課金される。** 設定の見本のままだと、1 回の呼び出しの上限は $5、反復は最大 20 回。初めての目標では、上の例のように反復回数と総額を絞る。総額の上限（`--max-total-cost-usd`）が使えるのは Claude だけ。
 - **作業フォルダのファイルを書き換える**（`minimal_agent` を除く。`auto_refactor` は使い捨てのクローンの中だけ）。先に未コミットの変更を片付けておく。
 - **「全タスク完了」は、正しくできたという保証ではない。** 差分は自分で確かめる。`--verify "<テストのコマンド>"` を付けると、反復ごとにテストを実行し、失敗を次の回に伝える。
+- **途中の質問に答えられる。** `todo_runner` と `todo_detail_runner` に `--ask` を付けると、エージェントが迷ったときに質問してくる。別の端末で `agentflow-workflows asks reply <run_id>` を動かして答える（Claude と Codex だけ）。
 
 ## 結果を見る
 
@@ -58,5 +59,6 @@ uv run agentflow-workflows runs show <run_id>   # 反復ごとの結果・費用
 | オプションの一覧                 | `agentflow-workflows <ワークフロー> --help`                |
 | 設定できる項目                   | [config.example.toml](config.example.toml) のコメント      |
 | 実行記録の詳しい読み方           | [docs/runs.md](docs/runs.md)                               |
+| 実行中の質問への答え方           | [docs/asks.md](docs/asks.md)                               |
 | どのモデルを選ぶか（実測の比較） | [dogfood/model-comparison.md](dogfood/model-comparison.md) |
 | 開発の規約・テスト・全体の構成   | [AGENTS.md](AGENTS.md)                                     |

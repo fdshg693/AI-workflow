@@ -57,7 +57,7 @@ def test_refused_focus_can_be_corrected_with_the_same_id(ws, run, tmp_path, monk
     """断った指定はクローンも状態も残さないので、同じ ID でやり直せる。"""
     config = PROJECT_DIR / "config.example.toml"
 
-    def create(args):
+    def create(args, focus):
         shutil.copytree(ws.home, tmp_path / "clones" / args.id, symlinks=True)
         marker = tmp_path / "clones" / args.id / "workspace.json"
         home = str((tmp_path / "clones" / args.id).resolve())
@@ -73,6 +73,15 @@ def test_refused_focus_can_be_corrected_with_the_same_id(ws, run, tmp_path, monk
         assert not (tmp_path / "clones/x").exists()
     with pytest.raises(TypeError):
         run(*args, f"./{PACKAGE}/")
+
+
+def test_function_focus_warns_about_plans_of_its_package(ws, scope, monkeypatch):
+    monkeypatch.setattr(cli, "load_scope", lambda: scope)
+    path = f"{PACKAGE}/shapes/core.py"
+    scoped = cli._focused_packages(ws, cli.Focus(function=f"{path}::classify"))
+    assert scoped == [PACKAGE]
+    assert cli._focused_packages(ws, cli.Focus((OTHER,))) == [OTHER]
+    assert cli._focused_packages(ws, cli.Focus()) == []
 
 
 def test_help_and_real_settings():

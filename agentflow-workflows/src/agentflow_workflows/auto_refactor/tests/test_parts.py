@@ -149,19 +149,34 @@ def test_spec_validation():
 
 
 def test_plan_warnings(tmp_path):
+    ready = "---\nstatus: ready\n---\n"
     write(
         tmp_path,
         {
-            "plans/one/00-overview.md": "---\nstatus: ready\n---\n",
-            "plans/two.md": "---\nstatus: implementing-done\n---\n",
-            "libs/plans/three/00-overview.md": "---\nstatus: ready\n---\n",
+            "plans/one/00-overview.md": ready,
+            "plans/one/01-step.md": "`libs/shapes/core.py` を直す",
+            "plans/one/progress/01-notes.md": "libs/noted",
+            "plans/two.md": "---\nstatus: implementing-done\n---\nlibs/shapes",
+            "libs/plans/three/00-overview.md": f"{ready}libs/shapes",
+            "libs/plans/four.md": f"{ready}shapes/core.py と other-shapes",
+            "libs/plans/five.md": f"{ready}my-shapes と shapes-extra と shapeshift",
+            "libs/plans/AGENTS.md": "libs/shapes",
         },
     )
     entries = tuple(config.Exclusion(("x",), "r", plan=name) for name in ("two", "three"))
     scope = config.Scope((), entries, (), ())
-    folders = [tmp_path / "plans", tmp_path / "libs/plans", tmp_path / "none/plans"]
-    warnings = config.plan_warnings(scope, folders)
-    assert len(warnings) == 2 and "one" in warnings[0] and "two" in warnings[1]
+
+    def warn(*packages):
+        return config.plan_warnings(scope, tmp_path, [".", "libs", "none"], packages)
+
+    # 対象に触れるプランは、どちらの書き方でも名前が出る。ほかは件数だけ。
+    first, second, rest, done = warn("libs/shapes")
+    assert first.endswith(": plans/one") and second.endswith(": libs/plans/four.md")
+    assert "対象のパスが出てこない" in rest and " 1 件" in rest and done.endswith(": two")
+    assert " 3 件" in warn("libs/noted")[0]  # 済んだ作業の記録は見ない
+    # 対象が決まっていなければ、名前を並べない。
+    rest, done = warn()
+    assert "対象外の一覧に無い" in rest and " 3 件" in rest and done.endswith(": two")
 
 
 # --- テストの選び方と実行 ---

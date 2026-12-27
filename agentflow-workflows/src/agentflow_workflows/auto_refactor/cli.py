@@ -31,7 +31,7 @@ from agentflow_workflows.auto_refactor.config import (
 from agentflow_workflows.auto_refactor.gate import Gate, GateResult
 from agentflow_workflows.auto_refactor.proc import ProcError
 from agentflow_workflows.auto_refactor.settings import Settings, load_settings
-from agentflow_workflows.auto_refactor.state import COMBINE, Focus, Store
+from agentflow_workflows.auto_refactor.state import ANYWHERE, COMBINE, Focus, Store
 from agentflow_workflows.auto_refactor.workspace import (
     DEFAULT_HOME,
     UMBRELLA,
@@ -212,7 +212,7 @@ def _focus(args: argparse.Namespace) -> Focus:
 
 def _create_for(args: argparse.Namespace, home: Path, focus: Focus) -> None:
     """クローンを作って指定を確かめる。断るときはクローンを消し、同じ ID でやり直せるようにする。"""
-    _create(args)
+    _create(args, focus)
     try:
         candidates.check_focus(open_workspace(home), load_scope(), load_gate(), focus)
     except BaseException:
@@ -348,13 +348,27 @@ def _trial(args: argparse.Namespace) -> int:
     return 0
 
 
-def _create(args: argparse.Namespace) -> int:
+def _focused_packages(ws: Workspace, focus: Focus) -> list[str]:
+    if not focus.function:
+        return list(focus.packages)
+    path = focus.function.partition("::")[0]
+    # パッケージの外なら、このあと check_focus が断る。
+    return [testing.package_dir(path, testing.load_groups(ws, load_scope())) or path]
+
+
+def _create(args: argparse.Namespace, focus: Focus = ANYWHERE) -> int:
     for note in not_included(args.origin.resolve()):
         print(f"入らないもの: {note}", file=sys.stderr)
-    plans = [args.origin / repo / "plans" for repo in [UMBRELLA, *submodules(args.origin)]]
-    for warning in plan_warnings(load_scope(), plans):
-        print(f"警告: {warning}", file=sys.stderr)
     ws = create(args.origin, args.id, base=args.home, at=getattr(args, "at", ""))
+    try:
+        # プランは、まだコミットしていないものも見えるように、クローン元のものを読む。
+        repos = [UMBRELLA, *submodules(args.origin)]
+        packages = _focused_packages(ws, focus)
+        for warning in plan_warnings(load_scope(), args.origin, repos, packages):
+            print(f"警告: {warning}", file=sys.stderr)
+    except BaseException:
+        remove(ws.home)  # いま作ったもの
+        raise
     print(ws.root)
     return 0
 

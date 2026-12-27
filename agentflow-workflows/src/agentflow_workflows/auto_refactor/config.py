@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -232,17 +232,51 @@ def load_scope(path: Path = PROJECT_DIR / "scope.toml") -> Scope:
     return scope
 
 
-def plan_warnings(scope: Scope, folders: Iterable[Path]) -> list[str]:
-    """対象外の一覧と、各リポジトリの plans/ の status のずれ。止めずに、人に見せる。"""
-    active: set[str] = set()
-    for path in [p for f in folders for g in ("*.md", "*/00-overview.md") for p in f.glob(g)]:
-        found = re.search(r"^status:\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE)
-        if found and found[1] != "implementing-done":
-            active.add(path.parent.name if path.name == "00-overview.md" else path.stem)
+def _mentions(text: str, repo: str, package: str) -> bool:
+    """プランの本文に package のパスが出てくるか。サブモジュールのプランは、そのリポジトリからの相対でも書く。"""
+    names = {package, package.removeprefix(f"{repo}/")}
+    return any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text) for name in names)
+
+
+def _active_plans(folder: Path) -> Iterator[tuple[Path, str]]:
+    """終わっていないプラン（フォルダか 1 ファイル）と、その本文。"""
+    for path in sorted([*folder.glob("*.md"), *folder.glob("*/00-overview.md")]):
+        text = path.read_text(encoding="utf-8")
+        found = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
+        if not found or found[1] == "implementing-done":
+            continue
+        if path.name != "00-overview.md":
+            yield path, text
+            continue
+        # 触る場所は、概要ではなくステップにだけ書いてあることがある。
+        steps = sorted(path.parent.glob("*.md"))
+        yield path.parent, "\n".join(step.read_text(encoding="utf-8") for step in steps)
+
+
+def plan_warnings(
+    scope: Scope, root: Path, repos: Iterable[str], packages: Iterable[str] = ()
+) -> list[str]:
+    """対象外の一覧と、各リポジトリの plans/ の status のずれ。止めずに、人に見せる。
+
+    一覧に無い進行中のプランは、packages（直す対象）に触れるものだけ名前を出し、残りは件数だけにする。
+    パスの書き方が違えば触れていても見つからないので、残りも黙って消さない。
+    """
+    packages = tuple(packages)
     listed = {e.plan for e in scope.exclusions if e.plan}
+    active = [(repo, *plan) for repo in repos for plan in _active_plans(root / repo / "plans")]
+    unlisted = [plan for plan in active if plan[1].stem not in listed]
+    touching = [
+        path.relative_to(root).as_posix()
+        for repo, path, text in unlisted
+        if any(_mentions(text, repo, package) for package in packages)
+    ]
+    others = len(unlisted) - len(touching)
+    rest = "対象のパスが出てこない" if packages else "対象外の一覧に無い"
+    finished = listed - {path.stem for _, path, _ in active}
     return [
-        *(f"進行中のプランが対象外の一覧に無い: {n}" for n in sorted(active - listed)),
-        *(f"終わったプランが対象外の一覧に残っている: {n}" for n in sorted(listed - active)),
+        *(f"対象に触れる進行中のプランが、対象外の一覧に無い: {p}" for p in touching),
+        *([f"{rest}進行中のプランが {others} 件ある（一覧は `just plans`）"] if others else []),
+        *(f"終わったプランが対象外の一覧に残っている: {n}" for n in sorted(finished)),
     ]
 
 

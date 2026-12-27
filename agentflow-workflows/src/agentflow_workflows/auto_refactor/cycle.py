@@ -111,7 +111,10 @@ class Runner:
             if i["severity"] == "minor"
         ]
         if missed := [n.removeprefix(SURVIVOR) for n in notes if n.startswith(SURVIVOR)]:
-            cycle.attention.append(f"テストが見逃した不具合 {len(missed)} 個: {_places(missed)}")
+            cycle.attention.append(
+                f"テストが見逃した不具合 {len(missed)} 個（行番号は変更前のコードのもの）: "
+                f"{_places(missed)}"
+            )
         answers = {check["item"]: check["why"] for check in review.checks}
         cycle.checks = [
             {"note": note, "why": answers[number]}

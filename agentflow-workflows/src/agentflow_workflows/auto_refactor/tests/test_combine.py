@@ -272,3 +272,16 @@ def test_an_unfinished_combine_can_be_made_again(lab):
     assert lab.run("combine", "c", "a") == 2  # クローンが残っている
     assert lab.run("remove", "c") == 0
     assert lab.run("combine", "c", "a") == 0
+
+
+def test_unreadable_plan_leaves_no_clone(lab, monkeypatch):
+    """警告はクローンを作ってから出すので、読めなければ消して、同じ ID でやり直せるようにする。"""
+
+    def unreadable(*args):
+        raise OSError("plan")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "plan_warnings", unreadable)
+        assert lab.run("create", "p", "--origin", lab.origin) == 2
+    assert not (lab.home / "p").exists()
+    assert lab.run("create", "p", "--origin", lab.origin) == 0

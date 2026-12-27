@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import anyio
+from agentflow.common.budget import Budget
 from agentflow.common.interface import AgentResult
+from agentflow.common.retry import RetryPolicy
 from agentflow.common.run import run_agent
 from agentflow.common.run_record import RunRecorder
 
@@ -24,10 +26,6 @@ from agentflow_workflows.auto_refactor.state import State, Store
 from agentflow_workflows.auto_refactor.workspace import Workspace
 
 PROMPTS = PROJECT_DIR / "prompts"
-OVERLOAD_WAITS = (30, 60, 120, 300, 600)
-FAILURE_WAITS = (30,)  # 理由の分からない失敗は 1 回だけやり直す
-UNKNOWN_RESET_WAIT = 900  # 利用上限が解ける時刻が分からないとき
-RESET_MARGIN = 60
 T = TypeVar("T")
 
 
@@ -103,13 +101,21 @@ class Agents:
 
     def check_limits(self, cap: float = 0.0, wait: float = 0.0) -> None:
         self.tick()
-        minutes = (self.state.seconds + wait) / 60
-        if minutes >= self.settings.max_minutes:
+        limits = Budget(
+            max_cost_usd=self.settings.max_cost_usd, max_minutes=self.settings.max_minutes
+        )
+        stop = limits.exceeded(
+            cost_usd=self.state.cost,
+            seconds=self.state.seconds,
+            next_cost_usd=cap,
+            wait_seconds=wait,
+        )
+        if stop == "max_minutes":
             waiting = f"（利用上限が解けるまで {wait / 60:.0f} 分）" if wait else ""
-            raise Stop("max_minutes", f"{self.settings.max_minutes} 分{waiting}")
-        if self.state.cost + cap > self.settings.max_cost_usd:
+            raise Stop(stop, f"{self.settings.max_minutes} 分{waiting}")
+        if stop == "max_cost":
             raise Stop(
-                "max_cost",
+                stop,
                 f"使った ${self.state.cost:.2f} に次の呼び出しの上限 ${cap:.2f} を足すと"
                 f" ${self.settings.max_cost_usd} を超える",
             )
@@ -139,29 +145,20 @@ class Agents:
         writable: tuple[str, ...] = (),
     ) -> str:
         """1 回動かして、最後の発話を返す。使った分は calls に足して保存する。"""
-        overloads, failures = list(OVERLOAD_WAITS), list(FAILURE_WAITS)
+        policy = RetryPolicy()
         while True:
             result = self._run_once(role, prompt, calls, writable)
             if result.status == "success":
                 return result.text
             detail = f"{role}: {result.status}（{result.terminal_reason}）"
-            if result.status in ("timeout", "limit_exceeded"):
+            decision = policy.decide(result, self.clock())
+            if decision.reason == "call_limit":
                 raise CycleFailed(f"エージェントが上限に達した: {detail}")
-            if result.error_kind == "auth":
-                raise Stop("auth", detail)
-            if result.error_kind == "usage_limit":
-                until = result.retry_at
-                wait = UNKNOWN_RESET_WAIT
-                if until is not None:
-                    wait = max(0.0, until - self.clock()) + RESET_MARGIN
-            elif result.error_kind == "overloaded":
-                if not overloads:
-                    raise Stop("overloaded", detail)
-                wait = overloads.pop(0)
-            else:
-                if not failures:
+            if decision.wait is None:
+                if decision.reason == "unknown":
                     raise Stop("agent_failed", f"{detail} {result.text[-300:]}")
-                wait = failures.pop(0)
+                raise Stop(decision.reason, detail)
+            wait = decision.wait
             self.check_limits(wait=wait)
             print(f"  {detail}。{wait:.0f} 秒待ってやり直します", flush=True)
             self.sleep(wait)

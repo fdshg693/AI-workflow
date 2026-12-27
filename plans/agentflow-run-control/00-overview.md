@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-stop-agy-children: done
-  02-shared-parts: todo
+  02-shared-parts: in-progress
   03-loop-budget: todo
   04-loop-wait: todo
   99-wrap-up: todo

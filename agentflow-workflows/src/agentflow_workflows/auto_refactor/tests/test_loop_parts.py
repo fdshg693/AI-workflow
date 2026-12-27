@@ -6,11 +6,11 @@ import dataclasses
 import json
 
 import pytest
+from agentflow.common.answer import OutputError, last_json
 from agentflow.common.fake_core import FakeCore
 from agentflow.common.registry import Registry
 
 from agentflow_workflows.auto_refactor import candidates, cli, ledger
-from agentflow_workflows.auto_refactor.agents import OutputError, last_json
 from agentflow_workflows.auto_refactor.config import (
     PROJECT_DIR,
     ConfigError,

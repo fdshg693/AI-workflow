@@ -10,7 +10,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 
-from agentflow_workflows.auto_refactor.agents import OutputError
+from agentflow.common.answer import OutputError
+
 from agentflow_workflows.auto_refactor.candidates import _text, _texts
 from agentflow_workflows.auto_refactor.config import Scope, Spec, Target, is_test_path, matches
 from agentflow_workflows.auto_refactor.guard import functions_of

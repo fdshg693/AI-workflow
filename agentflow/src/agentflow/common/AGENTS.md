@@ -19,6 +19,7 @@
 - `process.py` — CLI を子孫ごと止める部品。新しいプロセスグループで起動する引数（`group_options`）と、グループへのシグナル（`terminate_group`・`kill_group`）。待つ順番と秒数はコアが決める。`verify.py` は同期の処理で、Windows では `taskkill` で木をたどるので使わない
 - `retry.py` — 失敗した呼び出しを、待ってやり直すか、やめるかの判定（`RetryPolicy`。呼び出し 1 つごとに作る）。利用上限の待ちには回数の上限が無いので、時間の上限と一緒に使う
 - `budget.py` — 複数の呼び出しを合わせた費用と時間の上限の判定（`Budget`）。使った額と時間は持たず、使う側が渡す
+- `answer.py` — エージェントの最後の発話から JSON を取り出す（`last_json`。使えなければ `OutputError`）のと、聞き直すプロンプト（`ask_again_prompt`）。呼び出しはしない
 - `tool_output.py` — コアがツールの結果を 1 つの文字列にする部品（`output_text`）と、呼び出しが見つからない結果に付ける名前
 - `protect.py` / `run_log.py` / `validate.py` — 保護ファイル、`agent.jsonl`、検証の小道具
 - `fake_core.py` — テスト用のコア

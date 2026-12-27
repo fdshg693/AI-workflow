@@ -13,7 +13,7 @@
 - `combine.py` — 複数の run の採用を 1 つのクローンに集め、取り込みの前の検査を通す。原因の外し方は `checkpoint.py` のもの
 - `picker.py` — 次の候補を選ぶ順番、`scout` での補充、対象の指定での絞り込み
 - `cycle.py` — 候補 1 件の処理。採否はここだけで決める
-- `agents.py` — エージェントの呼び出し。費用と時間の上限、利用上限の待ち、記録
+- `agents.py` — エージェントの呼び出し。費用と時間の上限、利用上限の待ち、聞き直し、記録。判定と JSON の取り出しは agentflow の共通層（`retry.py`・`budget.py`・`answer.py`）のものを使い、ここには額と時間の保存・待つこと・止まり方（`Stop`・`CycleFailed`）を置く
 - `candidates.py`・`ledger.py` — 候補を作る・選ぶ、対象の指定（`Focus`）を確かめる、選ばないものを覚える
 - `plan.py` — `spec` と `review` の答えの検証、コミットメッセージ
 - `checkpoint.py` — 節目の検査、変更前の結果の後からの測定、落ちた原因を外す処理

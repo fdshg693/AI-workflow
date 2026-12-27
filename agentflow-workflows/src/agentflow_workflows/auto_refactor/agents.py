@@ -6,14 +6,13 @@
 
 from __future__ import annotations
 
-import json
-import re
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
 import anyio
+from agentflow.common.answer import OutputError, ask_again_prompt, last_json
 from agentflow.common.budget import Budget
 from agentflow.common.interface import AgentResult
 from agentflow.common.retry import RetryPolicy
@@ -41,10 +40,6 @@ class CycleFailed(Exception):
     """この候補を破棄する。"""
 
 
-class OutputError(ValueError):
-    """エージェントの出力が決めた形になっていない。"""
-
-
 # RunRecorder に渡せる終わり方は決まっている。詳しい理由は report.md に書く。
 _RECORDED = {
     "no_candidates": "all_done",
@@ -57,17 +52,6 @@ _RECORDED = {
     "overloaded": "agent_failed",
     "agent_failed": "agent_failed",
 }
-
-
-def last_json(text: str) -> Any:
-    """最後の ```json ブロック。"""
-    blocks = re.findall(r"^```json\s*\n(.*?)^```", text, re.DOTALL | re.MULTILINE)
-    if not blocks:
-        raise OutputError("```json ブロックがありません")
-    try:
-        return json.loads(blocks[-1])
-    except json.JSONDecodeError as exc:
-        raise OutputError(f"JSON として読めません: {exc}") from exc
 
 
 def system_prompt(role: str) -> str:
@@ -127,10 +111,7 @@ class Agents:
         try:
             return parse(last_json(text))
         except OutputError as exc:
-            again = (
-                f"{prompt}\n\n## 前回の答えの誤り\n\n前回の答えは次の理由で使えませんでした。"
-                f"直して、全体を答え直してください。\n\n{exc}\n\n前回の答え:\n\n{text[-6000:]}"
-            )
+            again = ask_again_prompt(prompt, exc, text)
         try:
             return parse(last_json(self.call(role, again, calls)))
         except OutputError as exc:

@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-stop-agy-children: done
-  02-shared-parts: in-progress
+  02-shared-parts: done
   03-loop-budget: todo
   04-loop-wait: todo
   99-wrap-up: todo
@@ -88,6 +88,6 @@ steps: # 上から実行順
   - `uv run pytest workflow/agentflow/src/agentflow --ignore=workflow/agentflow/src/agentflow/cores`
   - `uv run pytest workflow/agentflow-workflows/src/agentflow_workflows --ignore=workflow/agentflow-workflows/src/agentflow_workflows/auto_refactor`
 - **`auto_refactor` のテスト**（`uv run --directory workflow/agentflow-workflows pytest -n 4 --dist worksteal src/agentflow_workflows/auto_refactor`、2 分ほど）は、Step 2 の作業単位ごとと、Step 3・4 の終わりに 1 回ずつ流す。ほかのテストが終わってから、単独で流す。
-- **クローンでの検査**: `auto_refactor/AGENTS.md` の規則により、`auto_refactor` のコードを変えるコミットの前に、変更を当てたクローンで全テスト・全解析・コミット時の検査を通す。Step 2 の最後、Step 3 の `settings.py`、Step 4 の `cli.py` の 3 回。課金は無い。
+- **クローンでの検査**: `auto_refactor/AGENTS.md` の規則により、`auto_refactor` のコードを変えるコミットの前に、変更を当てたクローンで全テスト・全解析・コミット時の検査を通す。Step 2 の最後、Step 3 の `settings.py`、Step 4 の `cli.py` の 3 回。課金は無い。`agentflow-workflows` のグループは、ほかと同時に流すと `test_campaign.py` の入った組が 1 組 600 秒の打ち切りに当たることがある（Step 2 で 1 回）。このファイルはテスト単位に分けて流す。打ち切られた組の残りのファイルも流し、合計が収集した件数と合うことを確かめる。
 - **版**: `agentflow-workflows` の版はコミット時のフックが上げる。スキルに書く「使える版」は、上がった後の番号を見て書く。
 - `uv tool` で入れた `agentflow-workflows` は、このリポジトリのコードを直接読む。編集を始める前に、実行中のランナーと `auto_refactor` が無いことを確かめる。

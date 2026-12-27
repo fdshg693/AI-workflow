@@ -66,7 +66,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] `retry.py` と `budget.py` を作り、`auto_refactor` の待ちと上限を載せ替える
-- [ ] `answer.py` を作り、JSON の受け取りと聞き直しを載せ替える
+- [x] `answer.py` を作り、JSON の受け取りと聞き直しを載せ替える
 
 確認:
 

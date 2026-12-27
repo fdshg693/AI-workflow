@@ -12,7 +12,8 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
 
-from agentflow_workflows.auto_refactor.agents import OutputError
+from agentflow.common.answer import OutputError
+
 from agentflow_workflows.auto_refactor.config import ConfigError, GateConfig, Scope, is_test_path
 from agentflow_workflows.auto_refactor.guard import functions_of
 from agentflow_workflows.auto_refactor.ledger import (

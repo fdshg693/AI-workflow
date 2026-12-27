@@ -13,10 +13,11 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import anyio
+from agentflow.common.ask import AskOptions
 from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
@@ -195,7 +196,7 @@ def positive_number(text: str) -> float:
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes / --wait。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes / --wait / --ask / --ask-timeout-minutes。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -297,6 +298,26 @@ def add_loop_args(
             "認証・1 回の上限・タイムアウトはやり直さない。待つと実行全体の上限に当たるなら、待たずに止める"
         ),
     )
+    parser.add_argument(
+        "--ask",
+        action="store_true",
+        help=(
+            "エージェントが実行中に起動者へ質問できるようにする（claude・codex だけ）。"
+            f"質問は `{PROG} asks wait <run_id>` で待ち、`{PROG} asks answer` で答える"
+            "（コマンドは起動時に出す）。答えが無ければ、エージェントが決めた進め方で続ける。"
+            "待つ時間は 1 回の上限に数えず、--max-total-minutes には数える"
+        ),
+    )
+    parser.add_argument(
+        "--ask-timeout-minutes",
+        type=positive_number,
+        default=None,
+        metavar="MINUTES",
+        help=(
+            "1 つの質問の答えを待つ時間（--ask が要る。既定: config.toml の [ask] timeout_minutes、"
+            f"今は {config.ask.timeout_minutes:g}）"
+        ),
+    )
 
 
 # 単独では使えないオプションと、一緒に要るもの（--wait では、待つ長さの上限になる）
@@ -304,6 +325,7 @@ _NEEDED_OPTIONS = {
     "require_verify": "verify",
     "fix_final_verify": "verify",
     "wait": "max_total_minutes",
+    "ask_timeout_minutes": "ask",
 }
 
 
@@ -400,6 +422,54 @@ def call_cost_cap(
     return cap
 
 
+def ask_options(
+    parser: argparse.ArgumentParser,
+    config: Config,
+    workflow: str,
+    args: argparse.Namespace,
+    *,
+    task_models: bool,
+) -> AskOptions | None:
+    """--ask の選択肢（待つ時間と、画面に出すコマンド）。指定が無ければ None。
+
+    質問ツールを渡せないコアを使いうるなら、引数エラーで終了する（途中の回で初めて失敗させない）。
+    """
+    if not args.ask:
+        return None
+    try:
+        usable = usable_components(config, workflow, args.model, task_models=task_models)
+    except ValueError as exc:
+        parser.error(f"--ask を使えるかを確かめられません: {exc}")
+    unsupported = sorted(
+        {f"{r.alias}（コア {r.core.name}）" for r in usable if not r.core.capabilities.ask}
+    )
+    if unsupported:
+        where = "--model・components.<c>.model" + ("・allowed_models" if task_models else "")
+        parser.error(
+            "--ask は、質問に対応したコア（claude・codex）だけで使えます。"
+            f"この実行で使いうるモデル: {', '.join(unsupported)}。{where} を見直してください"
+        )
+    limits = config.ask
+    if args.ask_timeout_minutes is not None:
+        limits = replace(limits, timeout_minutes=args.ask_timeout_minutes)
+    log_dir = resolve_log_dir(args.log_dir) if args.log_dir is not None else None
+
+    def asks(*words: str) -> str:
+        return shown_command("asks", *words, log_dir=log_dir)
+
+    return AskOptions(
+        limits,
+        start_hint=(
+            f"質問か終了を待つ: {asks('wait', '{run_id}')}\n"
+            f"人間が別の端末で答える: {asks('reply', '{run_id}')}"
+        ),
+        question_hint=(
+            '答える（後ろに --select <番号>、--text "答え"、--delegate（任せる）のどれかを付ける）:\n'
+            f"  {asks('answer', '{run_id}', '{number}')}"
+        ),
+    )
+
+
 def missing_extras(config: Config, names: set[str]) -> list[str]:
     """names のコアのうち SDK が入っていないものの extra 名（重複なし・ソート済み）。"""
     return sorted(
@@ -479,6 +549,7 @@ def run_todo_loop(
     args = parser.parse_args(argv)
     check_args(parser, args, config)
     cost_cap = call_cost_cap(parser, config, workflow, args, task_models=task_models)
+    ask = ask_options(parser, config, workflow, args, task_models=task_models)
     check_core_dependencies(config, workflow, args.model)
     print(paths.describe(), flush=True)
     options = resolve_loop_options(
@@ -495,6 +566,7 @@ def run_todo_loop(
         call_cost_cap_usd=cost_cap,
         max_total_minutes=args.max_total_minutes,
         wait=args.wait,
+        ask=ask,
     )
     if args.wait:
         keep_awake()

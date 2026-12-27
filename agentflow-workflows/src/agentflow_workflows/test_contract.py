@@ -2,7 +2,10 @@
 
 import json
 import shlex
+import subprocess
 import sys
+import threading
+import time
 from functools import partial
 
 import pytest
@@ -10,6 +13,7 @@ import pytest
 from agentflow_workflows.minimal_agent import minimal_agent
 from agentflow_workflows.todo_detail_runner import todo_detail_runner
 from agentflow_workflows.todo_runner import todo_runner
+from agentflow.common.ask import AskOptions
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.loop import RETRY_NOTE
@@ -363,3 +367,51 @@ def test_restart_with_open_todo_is_linked_to_previous_run(
     meta = json.loads((second / "meta.json").read_text(encoding="utf-8"))
     assert meta["resumed_from"] == first.name
     assert f"続き: {first.name}（未完了の todo.json から再開）\n" in capsys.readouterr().out
+
+
+# --- 質問（--ask） ---
+
+
+def _asks(*argv):
+    """`agentflow-workflows asks ...` を別のプロセスで動かす。"""
+    command = [sys.executable, "-m", "agentflow_workflows.cli", "asks", *argv]
+    done = subprocess.run(command, capture_output=True, encoding="utf-8", timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_question_is_answered_from_another_process(workflow, run, run_workflow, workdir, log_file):
+    """起動者の流れ: wait が質問で返る → answer → 同じ呼び出しが続く → wait が実行の終了で返る。"""
+    todo = {"tasks": [{"id": 1, "title": "t1", "status": "pending", "detail": False}]}
+    (workdir / "todo.json").write_text(json.dumps(todo), encoding="utf-8")
+    question = {
+        "question": "色は",
+        "options": [{"label": "赤"}, {"label": "青"}],
+        "fallback": "赤で進める",
+    }
+    statuses = []
+
+    def launcher():
+        runs, limit = log_file.parent / "runs", time.time() + 20
+        while not (metas := list(runs.glob("*/meta.json"))) and time.time() < limit:
+            time.sleep(0.02)
+        wait = ["wait", metas[0].parent.name, "--log-dir", str(log_file.parent), "--json"]
+        first = json.loads(_asks(*wait))
+        statuses.append(first["status"])
+        _, _, *answer = shlex.split(first["questions"][0]["answer_command"])
+        _asks(*answer, "--select", "2")
+        statuses.append(json.loads(_asks(*wait))["status"])
+
+    thread = threading.Thread(target=launcher)
+    thread.start()
+    code, requests = run_workflow(
+        workflow,
+        run,
+        [FakeStep(asks=[question]), _finish_only_task(workflow)],
+        ask=AskOptions(),
+    )
+    thread.join(60)
+
+    assert (code, len(requests), statuses) == (0, 2, ["question", "finished"])
+    assert "色は" not in requests[0].prompt and "答え: 青" in requests[1].prompt

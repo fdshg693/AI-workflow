@@ -3,6 +3,7 @@
 import pytest
 
 from agentflow.common import paths as paths_module
+from agentflow.common.ask import AskLimits
 from agentflow.common.loop import LoopOptions
 from agentflow.common.run import print_event, print_final, print_results
 from agentflow_workflows import command
@@ -304,3 +305,71 @@ def test_wait_needs_the_total_minutes(start, capsys):
         start("todo_runner", "--wait")
     assert exc.value.code == 2
     assert "--wait は --max-total-minutes と一緒に使います" in capsys.readouterr().err
+
+
+# --- 質問（--ask） ---
+
+
+def test_ask_is_off_by_default(start):
+    assert start("todo_runner").ask is None
+
+
+@pytest.mark.parametrize(
+    "workflow, argv, options",
+    [
+        pytest.param("todo_runner", [], {}, id="catalog-has-other-cores"),
+        pytest.param("todo_runner", ["--model", "terra"], {}, id="codex"),
+        pytest.param("todo_detail_runner", [], {"allowed": ["sonnet", "terra"]}, id="allowed"),
+    ],
+)
+def test_ask_shows_the_commands(start, workflow, argv, options):
+    ask = start(workflow, "--ask", *argv, **options).ask
+    assert ask.limits == AskLimits()
+    assert "agentflow-workflows asks wait {run_id}\n" in ask.start_hint
+    assert ask.start_hint.endswith("agentflow-workflows asks reply {run_id}")
+    assert ask.question_hint.endswith("agentflow-workflows asks answer {run_id} {number}")
+
+
+def test_ask_commands_carry_the_log_dir(start, tmp_path):
+    ask = start("todo_runner", "--ask", "--log-dir", "my logs").ask
+    where = f"--log-dir '{tmp_path.resolve() / 'my logs'}'"
+    assert f"asks wait {{run_id}} {where}\n" in ask.start_hint
+    assert ask.question_hint.endswith(f"asks answer {{run_id}} {{number}} {where}")
+
+
+def test_ask_limits_come_from_the_config_and_the_option_wins(start, monkeypatch):
+    monkeypatch.setitem(
+        globals(), "_MIXED", _MIXED + "[ask]\ntimeout_minutes = 7\nmax_questions = 2\n"
+    )
+    assert start("todo_runner", "--ask").ask.limits == AskLimits(7, 2)
+    chosen = start("todo_runner", "--ask", "--ask-timeout-minutes", "0.5")
+    assert chosen.ask.limits == AskLimits(0.5, 2)
+
+
+@pytest.mark.parametrize(
+    "workflow, argv, options",
+    [
+        pytest.param("todo_runner", ["--model", "gem"], {}, id="model"),
+        pytest.param("todo_detail_runner", [], {}, id="allowed-omitted"),
+        pytest.param("todo_detail_runner", [], {"allowed": ["sonnet", "gem"]}, id="allowed"),
+        pytest.param(
+            "todo_detail_runner",
+            [],
+            {"allowed": CLAUDE_ONLY, "execute_model": "gem"},
+            id="component-model",
+        ),
+    ],
+)
+def test_ask_is_refused_when_a_usable_core_cannot_ask(start, capsys, workflow, argv, options):
+    with pytest.raises(SystemExit) as exc:
+        start(workflow, "--ask", *argv, **options)
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "この実行で使いうるモデル: gem（コア agy）。" in err
+
+
+def test_ask_timeout_needs_ask(start, capsys):
+    with pytest.raises(SystemExit) as exc:
+        start("todo_runner", "--ask-timeout-minutes", "5")
+    assert exc.value.code == 2
+    assert "--ask-timeout-minutes は --ask と一緒に使います" in capsys.readouterr().err

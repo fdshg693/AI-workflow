@@ -304,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv,
         model_help="タスクに model が無いときに使うモデル",
         workdir_default="todo_detail_workspace",
+        task_models=True,
     )
 
 

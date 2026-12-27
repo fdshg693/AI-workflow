@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import anyio
 
+from agentflow.common.budget import Budget
 from agentflow.common.config import Config, Resolved
 from agentflow.common.git_step import (
     DEFAULT_COMMIT_BRANCH_PREFIXES,
@@ -83,7 +85,27 @@ class LoopOptions:
     after_run・完了判定・前進判定はせず、その後の検証の結果だけで終了コードを決める（通れば 0、失敗なら
     verify・require_verify と同じ扱い）。記録には result.json の `fix_final_verify: true` と、commit なら
     トレーラ `Fix-Final-Verify: yes` が付く。起動時点で全完了（prepare が 0）の場合と、上限の回に全完了した場合は
-    修正しない。
+    修正しない。max_total_cost_usd・max_total_minutes に当たるときも修正しない。
+    """
+
+    max_total_cost_usd: float | None = None
+    """`--max-total-cost-usd`。実行全体の費用の上限（USD）。call_cost_cap_usd が要る。
+
+    次の反復の記録を始める前に、使った額に 1 回の上限を足して超えるなら、stop_reason=max_cost で止める。
+    額が分からない回は、1 回の上限まで使ったと数える。
+    """
+
+    call_cost_cap_usd: float | None = None
+    """1 回の呼び出しの費用の上限（USD）。使いうるコンポーネントの中で一番大きい値。
+
+    次がどのコンポーネントかは prepare の前には分からないので、起動時に決める（Core.call_cost_cap()）。
+    """
+
+    max_total_minutes: float | None = None
+    """`--max-total-minutes`。実行全体の時間の上限（分）。
+
+    次の反復の記録を始める前に、起動からの時間が達していれば、stop_reason=max_minutes で止める。
+    動いている呼び出しは途中で止めない。時計の時刻で測るので、端末が眠っていた間も入る。
     """
 
     def __post_init__(self) -> None:
@@ -91,6 +113,11 @@ class LoopOptions:
             raise ValueError("require_verify=True には verify が必要です")
         if self.fix_final_verify and not self.verify:
             raise ValueError("fix_final_verify=True には verify が必要です")
+        if self.max_total_cost_usd is not None:
+            if self.call_cost_cap_usd is None:
+                raise ValueError("max_total_cost_usd には call_cost_cap_usd が必要です")
+            if self.call_cost_cap_usd > self.max_total_cost_usd:
+                raise ValueError("max_total_cost_usd が call_cost_cap_usd より小さいです")
 
 
 @dataclass(frozen=True)
@@ -125,9 +152,9 @@ class LoopHooks(Generic[PostRun]):
     """
 
     remaining_message: Callable[[], str | None] | None = None
-    """max_iterations で止まるときに呼び、返した文（残りの量や再開の方法）を上限の表示の次の行に出す。
+    """上限（max_iterations・max_cost・max_minutes）で止まるときに呼ぶ。
 
-    None なら上限の表示だけにする。
+    返した文（残りの量や再開の方法）を、上限の表示の次の行に出す。None なら上限の表示だけにする。
     """
 
     fix_call: Callable[[int], IterationCall] | None = None
@@ -188,7 +215,15 @@ async def run_loop(
     if recorder is None:
         return (await loop.run()).code
 
-    recorder.start(max_iterations=options.max_iterations, max_stagnant=options.max_stagnant)
+    totals = {
+        "max_total_cost_usd": options.max_total_cost_usd,
+        "max_total_minutes": options.max_total_minutes,
+    }
+    recorder.start(
+        max_iterations=options.max_iterations,
+        max_stagnant=options.max_stagnant,
+        **{name: value for name, value in totals.items() if value is not None},
+    )
     outcome: tuple[int | None, StopReason, str | None] = (None, "error", None)
     try:
         code, reason = await loop.run()
@@ -204,11 +239,24 @@ async def run_loop(
         recorder.finish(*outcome)
 
 
+def _clock() -> float:
+    """時計の時刻（秒）。"""
+    return time.time()
+
+
 class _End(NamedTuple):
     """反復の終わり方。"""
 
     code: int
     reason: StopReason
+
+
+class _OverBudget(NamedTuple):
+    """実行全体の上限に当たったこと。"""
+
+    reason: Literal["max_cost", "max_minutes"]
+    text: str
+    """画面に出す説明。"""
 
 
 @dataclass(frozen=True)
@@ -247,14 +295,50 @@ class _Loop(Generic[PostRun]):
         self._stagnant = 0  # 前進しなかった連続回数
         self._last_failure: str | None = None  # 直前の検証の失敗（次のプロンプトに足す）
         self._last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
+        self._budget = Budget(options.max_total_cost_usd, options.max_total_minutes)
+        self._started = 0.0  # run() を始めた時刻
+        self._spent = 0.0  # 使った額。分からない回は 1 回の上限で数える
+        self._estimated = False  # _spent に、1 回の上限で数えた回があるか
 
     async def run(self) -> _End:
         """終わり方が決まるまで反復する。"""
+        self._started = _clock()
         for iteration in range(1, self._options.max_iterations + 1):
+            # prepare は引継ぎを消すことがあるので、記録と準備を始める前に止める
+            over = self._over_budget()
+            if over is not None:
+                return self._limit_reached(over.text, over.reason)
             end = await self._iterate(iteration)
             if end is not None:
                 return end
-        return self._limit_reached()
+        return self._limit_reached(
+            f"イテレーション上限（{self._options.max_iterations} 回）に達しました", "max_iterations"
+        )
+
+    def _over_budget(self) -> _OverBudget | None:
+        """次の呼び出しを始めると実行全体の上限に当たるなら、その理由。"""
+        cap = self._options.call_cost_cap_usd or 0.0
+        seconds = _clock() - self._started
+        reason = self._budget.exceeded(cost_usd=self._spent, seconds=seconds, next_cost_usd=cap)
+        if reason is None:
+            return None
+        if reason == "max_minutes":
+            limit = f"{self._options.max_total_minutes:g} 分"
+            text = f"実行全体の時間の上限（{limit}、経過 {seconds / 60:.1f} 分）に達しました"
+        else:
+            note = "。額が不明な回は 1 回の上限で計算" if self._estimated else ""
+            text = (
+                f"実行全体の費用の上限（${self._options.max_total_cost_usd:g}、"
+                f"使った額 ${self._spent:.2f}{note}）まで、1 回の上限（${cap:g}）の余りがありません"
+            )
+        return _OverBudget(reason, text)
+
+    def _count_cost(self, result: AgentResult) -> None:
+        if result.cost_usd is None:
+            self._spent += self._options.call_cost_cap_usd or 0.0
+            self._estimated = True
+        else:
+            self._spent += result.cost_usd
 
     async def _iterate(self, iteration: int) -> _End | None:
         """通常の反復 1 回。続けるなら None。"""
@@ -326,6 +410,7 @@ class _Loop(Generic[PostRun]):
             log_file=self._log_file,
             run_context=recorder.context() if recorder is not None else None,
         )
+        self._count_cost(result)
         if recorder is not None:
             recorder.save_result(result)
             recorder.snapshot("agent")
@@ -395,6 +480,10 @@ class _Loop(Generic[PostRun]):
                 flush=True,
             )
             return self._all_done()
+        over = self._over_budget()
+        if over is not None:
+            print(f"最後の検証が失敗していますが、{over.text}。修正の反復はしません。", flush=True)
+            return self._all_done()
         number = iteration + 1
         if self._recorder is not None:
             self._recorder.begin_iteration(number)
@@ -410,16 +499,13 @@ class _Loop(Generic[PostRun]):
         code = all_done_exit_code(self._last_checked, self._options.require_verify)
         return _End(code, "all_done")
 
-    def _limit_reached(self) -> _End:
-        """反復の上限に達したときの終わり方。"""
-        print(
-            f"\nイテレーション上限（{self._options.max_iterations} 回）に達しました。中断します。",
-            flush=True,
-        )
+    def _limit_reached(self, text: str, reason: StopReason) -> _End:
+        """実行全体の上限（回数・費用・時間）に達したときの終わり方。text は何に達したかの説明。"""
+        print(f"\n{text}。中断します。", flush=True)
         remaining = self._hooks.remaining_message() if self._hooks.remaining_message else None
         if remaining:
             print(remaining, flush=True)
-        return _End(1, "max_iterations")
+        return _End(1, reason)
 
 
 def all_done_exit_code(checked: VerifyResult | None, require_verify: bool) -> int:

@@ -14,7 +14,8 @@
 
 ## 2 つのワークフローに共通の動き
 
-- **上限で止まったとき**: `todo.json` の残りのタスク数と「`todo.json` を残したまま同じ目標・同じ `--workdir` で起動し直すと続きから始まる」ことを表示する。起動し直したとき `--max-iterations` は残りの分でよい
+- **上限（反復の回数・`--max-total-cost-usd`・`--max-total-minutes`）で止まったとき**: `todo.json` の残りのタスク数と「`todo.json` を残したまま同じ目標・同じ `--workdir` で起動し直すと続きから始まる」ことを表示する。起動し直したとき `--max-iterations` は残りの分でよい。費用と時間は起動ごとに 0 から数える。止めるのは `NEXT.md` を空にする前なので、引継ぎは次の起動に渡る
+- **費用の上限を使えるか**: todo_runner は実際に使うモデル 1 つで決める。todo_detail_runner は `allowed_models` と、タスクに model が無いときに各コンポーネントで決まるモデルの全部が claude でなければ、起動時に断る
 - **続きからの起動**: 未完了の `todo.json` がある状態で起動すると、続きにあたる前の実行を `meta.json` の `resumed_from` に残す（探し方は[実行記録](../../../../agentflow/src/agentflow/common/docs/run-records.md)）。`todo.json` が無い・壊れている・全完了なら続きとみなさない
 - **コミットの件名**: その回に新しく done になったタスク名。無ければ outcome（[反復ごとのコミットと検証](../../../../agentflow/src/agentflow/common/docs/commit-and-verify.md)）
 - **コミットしない state ファイル**: `todo.json` / `NEXT.md`（todo_detail_runner は `RESULT.json` も）

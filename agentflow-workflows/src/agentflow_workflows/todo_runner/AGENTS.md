@@ -26,7 +26,7 @@
 1. エージェントは目標をタスク分割して `todo.json` を作成する。
 2. 1 回の呼び出しでは未完了のうち **id 最小の 1 件**だけを完了させ、`NEXT.md` に引継ぎを書いて終了する。
 3. アプリは終了ごとに `todo.json` を検査し、全 `done` でなければ新規セッションで再呼び出しする。
-4. 全タスク `done` で exit 0（反復の後に判定するので、上限の回に最後のタスクを終えても exit 0）。status が `success` 以外なら即中断。完了数が増えない連続回数が `--max-stagnant`、呼び出し回数が `--max-iterations` に達したら中断（exit 1）。
+4. 全タスク `done` で exit 0（反復の後に判定するので、上限の回に最後のタスクを終えても exit 0）。status が `success` 以外なら即中断。完了数が増えない連続回数が `--max-stagnant`、呼び出し回数が `--max-iterations` に達したら中断（exit 1）。`--max-total-cost-usd`・`--max-total-minutes` を付けたときは、次の反復で超えうる・時間が過ぎた時点でも、反復を始めずに中断する（exit 1）。
 
 プロンプトにはツール名を書かず、「作業ディレクトリ内のファイルの読み取り・検索・作成・編集だけ。シェルは使わない」と中立に書く。コアは `capabilities.tool_guidance` で 1〜2 行を足せる。作業ディレクトリの絶対パスを明示し、それで始まらない `/` 始まりのパスや相対パスを禁じている。
 
@@ -41,6 +41,6 @@
 agentflow-workflows todo_runner "達成したい目標" --workdir <作業ディレクトリ> [--model <エイリアス>]
 ```
 
-主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）、`--show final|tools|results`（画面に出すもの。`final` は各回の最後の応答だけ、`tools` は発話とツール呼び出しも、`results` はさらにツールの結果も。既定 `tools`。記録は同じ）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 呼び出し 1 行で記録する。
+主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--max-total-cost-usd`（実行全体の費用の上限。使うモデルが claude のときだけ。1 回の上限 `max_budget_usd` より小さいと起動しない）、`--max-total-minutes`（実行全体の時間の上限。どのコアでも使える）、`--workdir`（既定 `./todo_workspace`、CWD 基準）、`--show final|tools|results`（画面に出すもの。`final` は各回の最後の応答だけ、`tools` は発話とツール呼び出しも、`results` はさらにツールの結果も。既定 `tools`。記録は同じ）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 呼び出し 1 行で記録する。
 
 `--commit`（反復ごとに差分をコミット。許可した接頭辞のブランチだけ。`todo.json` / `NEXT.md` は含めない）と、`--verify "<コマンド>"`（反復ごとにコマンドを実行し、失敗を次の反復に渡す。`--require-verify` / `--fix-final-verify` / `--verify-timeout`）の仕様と注意は [反復ごとのコミットと検証](../../../../agentflow/src/agentflow/common/docs/commit-and-verify.md)。`--fix-final-verify` の修正反復のモデルは `worker`、プロンプトは `todo_runner.py` の `build_fix_prompt`。

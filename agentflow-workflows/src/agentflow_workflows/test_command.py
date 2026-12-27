@@ -6,6 +6,8 @@ from agentflow.common import paths as paths_module
 from agentflow.common.loop import LoopOptions
 from agentflow.common.run import print_event, print_final, print_results
 from agentflow_workflows import command
+from agentflow_workflows.todo_detail_runner import todo_detail_runner
+from agentflow_workflows.todo_runner import todo_runner
 from agentflow_workflows.command import (
     PACKAGE_ROOT,
     PathArgs,
@@ -115,6 +117,7 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
         ["goal", "--config", str(PACKAGE_ROOT / "config.example.toml"), *options],
         model_help="モデル",
         workdir_default="work",
+        task_models=False,
     )
     assert code == 0
     assert received["on_event"] is printer
@@ -129,6 +132,7 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
                 *("--max-iterations", "7", "--max-stagnant", "4", "--commit"),
                 *("--verify", "a b", "--verify", "c", "--verify-timeout", "9"),
                 *("--require-verify", "--fix-final-verify"),
+                *("--max-total-cost-usd", "12.5", "--max-total-minutes", "90"),
             ],
             LoopOptions(
                 max_iterations=7,
@@ -139,6 +143,9 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
                 verify_timeout=9,
                 require_verify=True,
                 fix_final_verify=True,
+                max_total_cost_usd=12.5,
+                call_cost_cap_usd=5.0,
+                max_total_minutes=90.0,
             ),
         ),
     ],
@@ -163,6 +170,126 @@ def test_command_line_and_config_reach_loop_options(tmp_path, monkeypatch, argv,
         ["goal", "--config", str(config), *argv],
         model_help="モデル",
         workdir_default="work",
+        task_models=False,
     )
     assert code == 0
     assert received["options"] == expected
+
+
+# --- 実行全体の上限 ---
+
+_MIXED = """
+[models]
+default = "sonnet"
+sonnet = { core = "claude", id = "s", note = "n" }
+terra = { core = "codex", id = "t", note = "n" }
+gem = { core = "agy", id = "g", note = "n" }
+[workflows.WORKFLOW]
+max_iterations = 5
+max_stagnant = 2
+ALLOWED
+"""
+_COMPONENT = """
+[workflows.WORKFLOW.components.NAME]
+limits.timeout_seconds = 5
+limits.claude = { max_turns = 3, max_budget_usd = BUDGET }
+limits.codex = { max_items = 5, max_total_tokens = 100 }
+limits.agy = { max_steps = 5, max_total_tokens = 100 }
+"""
+_RUNNERS = {
+    "todo_runner": (todo_runner, {"worker": 2.0}),
+    "todo_detail_runner": (todo_detail_runner, {"plan": 1.0, "execute": 2.0, "split": 1.0}),
+}
+
+
+@pytest.fixture
+def start(tmp_path, monkeypatch):
+    """claude・codex・agy の混ざった設定で main() を呼び、run() に渡った LoopOptions を返す。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(command, "check_core_dependencies", lambda *args: None)
+
+    def invoke(workflow, *argv, allowed=None, execute_model=None):
+        module, budgets = _RUNNERS[workflow]
+        text = _MIXED.replace("ALLOWED", f"allowed_models = {allowed}" if allowed else "")
+        for name, budget in budgets.items():
+            text += _COMPONENT.replace("NAME", name).replace("BUDGET", str(budget))
+            if name == "execute" and execute_model:
+                text += f'model = "{execute_model}"\n'
+        config = tmp_path / "config.toml"
+        config.write_text(text.replace("WORKFLOW", workflow), encoding="utf-8")
+        received = {}
+
+        async def run(*args, **kwargs):
+            received.update(kwargs)
+            return 0
+
+        monkeypatch.setattr(module, "run", run)
+        assert module.main(["goal", "--config", str(config), *argv]) == 0
+        return received["options"]
+
+    return invoke
+
+
+CLAUDE_ONLY = ["sonnet"]
+
+
+@pytest.mark.parametrize(
+    "workflow, options",
+    [
+        pytest.param("todo_runner", {}, id="catalog-has-other-cores"),
+        pytest.param("todo_detail_runner", {"allowed": CLAUDE_ONLY}, id="allowed-claude"),
+    ],
+)
+def test_total_cost_uses_the_largest_cap(start, workflow, options):
+    """1 回の上限は、使いうるコンポーネントの中の最大値（execute の 2.0）。ちょうど同じ額なら動ける。"""
+    chosen = start(workflow, "--max-total-cost-usd", "2", **options)
+    assert (chosen.max_total_cost_usd, chosen.call_cost_cap_usd) == (2.0, 2.0)
+
+
+@pytest.mark.parametrize(
+    "workflow, argv, options, message",
+    [
+        pytest.param("todo_runner", ["--model", "terra"], {}, "コア codex", id="model"),
+        pytest.param("todo_detail_runner", [], {}, "コア codex", id="allowed-omitted"),
+        pytest.param(
+            "todo_detail_runner", [], {"allowed": ["sonnet", "terra"]}, "コア codex", id="allowed"
+        ),
+        pytest.param(
+            "todo_detail_runner",
+            ["--model", "gem"],
+            {"allowed": CLAUDE_ONLY},
+            "コア agy",
+            id="detail-model",
+        ),
+        pytest.param(
+            "todo_detail_runner",
+            [],
+            {"allowed": CLAUDE_ONLY, "execute_model": "gem"},
+            "コア agy",
+            id="component-model",
+        ),
+    ],
+)
+def test_total_cost_is_refused_without_a_cap(start, capsys, workflow, argv, options, message):
+    with pytest.raises(SystemExit) as exc:
+        start(workflow, "--max-total-cost-usd", "50", *argv, **options)
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err
+    # 時間の上限は、どのコアでも使える
+    assert start(workflow, "--max-total-minutes", "5", *argv, **options).max_total_minutes == 5
+
+
+def test_total_cost_below_one_call_is_refused(start, capsys):
+    with pytest.raises(SystemExit):
+        start("todo_detail_runner", "--max-total-cost-usd", "1.5", allowed=CLAUDE_ONLY)
+    err = capsys.readouterr().err
+    assert "--max-total-cost-usd 1.5 は 1 回の上限 2 より小さい" in err
+    assert "components.execute] の limits.claude.max_budget_usd" in err
+
+
+@pytest.mark.parametrize("option", ["--max-total-cost-usd", "--max-total-minutes"])
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+def test_totals_must_be_positive_numbers(start, capsys, option, value):
+    with pytest.raises(SystemExit):
+        start("todo_runner", f"{option}={value}")
+    assert f"argument {option}: 正の数が必要です: {value}" in capsys.readouterr().err

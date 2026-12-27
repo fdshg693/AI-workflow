@@ -39,6 +39,8 @@ StopReason = Literal[
     "agent_failed",
     "stagnant",
     "max_iterations",
+    "max_cost",
+    "max_minutes",
     "commit_failed",
     "cancelled",
     "error",
@@ -191,7 +193,7 @@ class RunRecorder:
         self._cost_known = True
 
     # --- 起動と終了 ---
-    def start(self, **limits: int) -> None:
+    def start(self, **limits: float) -> None:
         """実行ディレクトリと meta.json（開始時点）を作り、run_id を表示する。"""
         prepare_log_dir(self.run_dir.parent.parent)
         resumed_from = self._find_resumed_run()

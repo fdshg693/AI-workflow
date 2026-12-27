@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -170,10 +171,18 @@ def add_show_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def positive_number(text: str) -> float:
+    """argparse の type。0 以下・nan・inf は引数エラーにする（上限として効かないため）。"""
+    value = float(text)
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"正の数が必要です: {text}")
+    return value
+
+
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -244,6 +253,27 @@ def add_loop_args(
         default=VERIFY_TIMEOUT_SECONDS,
         help=f"検証コマンド 1 つあたりの上限秒数。超えたら失敗として記録する（既定: {VERIFY_TIMEOUT_SECONDS}）",
     )
+    parser.add_argument(
+        "--max-total-cost-usd",
+        type=positive_number,
+        default=None,
+        metavar="USD",
+        help=(
+            "実行全体の費用の上限（既定: なし）。使った額に 1 回の上限（limits.claude.max_budget_usd の"
+            "一番大きい値）を足して超えるなら、次の反復を始めずに止める（終了コード 1）。"
+            "1 回の費用の上限を持たないコア（claude 以外）を使いうるときと、1 回の上限より小さいときは起動しない"
+        ),
+    )
+    parser.add_argument(
+        "--max-total-minutes",
+        type=positive_number,
+        default=None,
+        metavar="MINUTES",
+        help=(
+            "実行全体の時間の上限（既定: なし。どのコアでも使える）。起動からこの時間が過ぎたら、"
+            "次の反復を始めずに止める（終了コード 1）。動いている呼び出しは途中で止めない"
+        ),
+    )
 
 
 def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config: Config) -> None:
@@ -277,6 +307,63 @@ def core_names(config: Config, workflow: str, cli_model: str | None = None) -> s
         if model is not None:
             names.add(model.core)
     return names
+
+
+def usable_components(
+    config: Config, workflow: str, cli_model: str | None, *, task_models: bool
+) -> list[Resolved]:
+    """この実行で使いうる、コンポーネントとモデルの組。
+
+    core_names() と違い、実際に選ばれうるものだけを返す（カタログにあるだけのコアは入れない）。
+    task_models（タスクごとに model を選べるワークフロー）なら、許すモデルの全部も入れる。
+    上限の無いコアのモデルを選んでいれば ValueError。
+    """
+    settings = config.workflow(workflow)
+    return [
+        config.resolve_component(workflow, component, task_model=task_model, cli_model=cli_model)
+        for component in sorted(settings.components)
+        for task_model in (None, *(settings.allowed if task_models else ()))
+    ]
+
+
+def call_cost_cap(
+    parser: argparse.ArgumentParser,
+    config: Config,
+    workflow: str,
+    args: argparse.Namespace,
+    *,
+    task_models: bool,
+) -> float | None:
+    """--max-total-cost-usd の判定に使う、1 回の費用の上限（使いうるものの最大）。指定が無ければ None。
+
+    守れない指定（上限の分からないコアを使いうる・1 回も動けない）なら引数エラーで終了する。
+    """
+    total = args.max_total_cost_usd
+    if total is None:
+        return None
+    try:
+        usable = usable_components(config, workflow, args.model, task_models=task_models)
+    except ValueError as exc:
+        parser.error(f"--max-total-cost-usd の 1 回の上限を決められません: {exc}")
+    caps = [(resolved.core.call_cost_cap(resolved.limits), resolved) for resolved in usable]
+    unknown = sorted({f"{r.alias}（コア {r.core.name}）" for cap, r in caps if cap is None})
+    if unknown:
+        where = "--model・components.<c>.model"
+        if task_models:
+            where += "・allowed_models"
+        parser.error(
+            "--max-total-cost-usd は、1 回の費用の上限を持つコア（claude）だけで使えます。"
+            f"この実行で使いうるモデル: {', '.join(unknown)}。"
+            f"{where} を claude のモデルだけにするか、--max-total-minutes を使ってください"
+        )
+    cap, largest = max(((c, r) for c, r in caps if c is not None), key=lambda pair: pair[0])
+    if cap > total:
+        parser.error(
+            f"--max-total-cost-usd {total:g} は 1 回の上限 {cap:g} より小さいので、1 回も動けません。"
+            f"上限を上げるか、{config.path} の [workflows.{workflow}.components.{largest.component}] の "
+            f"limits.{largest.core.name}.max_budget_usd を下げてください"
+        )
+    return cap
 
 
 def missing_extras(config: Config, names: set[str]) -> list[str]:
@@ -334,9 +421,12 @@ def run_todo_loop(
     *,
     model_help: str,
     workdir_default: str,
+    task_models: bool,
 ) -> int:
     """todo 系ワークフロー（todo_runner / todo_detail_runner）共通の main() の本体。
     引数を読んで run() を実行し、終了コードを返す。
+
+    task_models は、タスクごとに model を選べるか（使いうるコアの範囲が変わる）。
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     paths = preparse_path_args(argv)
@@ -348,6 +438,7 @@ def run_todo_loop(
     add_show_arg(parser)
     args = parser.parse_args(argv)
     check_args(parser, args, config)
+    cost_cap = call_cost_cap(parser, config, workflow, args, task_models=task_models)
     check_core_dependencies(config, workflow, args.model)
     print(paths.describe(), flush=True)
     options = resolve_loop_options(
@@ -360,6 +451,9 @@ def run_todo_loop(
         verify_timeout=args.verify_timeout,
         require_verify=args.require_verify,
         fix_final_verify=args.fix_final_verify,
+        max_total_cost_usd=args.max_total_cost_usd,
+        call_cost_cap_usd=cost_cap,
+        max_total_minutes=args.max_total_minutes,
     )
     exit_code = anyio.run(
         lambda: run(

@@ -61,7 +61,7 @@ class Ending:
     calls: int  # エージェントを呼んだ回数
 
 
-def ending(out, code, stop_reason, *, files, calls, error=None, limits=(5, 2)):
+def ending(out, code, stop_reason, *, files, calls, error=None, limits=(5, 2), totals=None):
     """期待値。最初と最後の「実行 ID」の行は、ここで足す。"""
     exit_code = code if isinstance(code, int) else None
     return Ending(
@@ -73,7 +73,7 @@ def ending(out, code, stop_reason, *, files, calls, error=None, limits=(5, 2)):
             "exit_code": exit_code,
             "stop_reason": stop_reason,
             "error": error,
-            "limits": {"max_iterations": limits[0], "max_stagnant": limits[1]},
+            "limits": {"max_iterations": limits[0], "max_stagnant": limits[1], **(totals or {})},
         },
         files=files,
         calls=calls,
@@ -418,6 +418,140 @@ def test_max_iterations_with_failed_verify_has_no_warning(loop):
         files={"01": RAN | VERIFY, "02": RAN | VERIFY},
         calls=2,
         limits=(2, 2),
+    )
+
+
+# --- max_cost / max_minutes ---
+
+
+def paid(cost, name="agent"):
+    return step(name, result=AgentResult(status="success", cost_usd=cost))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """進めた分だけ過ぎる時計。advance(分) は、手順の action に渡す関数を返す。"""
+    now = [1000.0]
+    monkeypatch.setattr("agentflow.common.loop._clock", lambda: now[0])
+
+    def advance(minutes):
+        def action(_):
+            now[0] += minutes * 60
+
+        return action
+
+    return advance
+
+
+COST = {"max_total_cost_usd": 10.0, "call_cost_cap_usd": 5.0}
+
+
+def test_max_cost_stops_before_the_next_iteration(loop):
+    """ちょうど上限になる回は始め、超えうる回は記録も prepare もしない。"""
+    actual = loop.run(
+        paid(5.0),
+        paid(0.5),
+        finished=say("finished", False),
+        remaining_message=say("remaining_message", "残り 1 件"),
+        **COST,
+    )
+
+    turn = "  agent: agent\nafter_run\nfinished\nmade_progress\n"
+    assert actual == ending(
+        "prepare 1\n"
+        + turn
+        + "prepare 2\n"
+        + turn
+        + "\n実行全体の費用の上限（$10、使った額 $5.50）"
+        "まで、1 回の上限（$5）の余りがありません。中断します。\n"
+        "remaining_message\n"
+        "残り 1 件\n",
+        1,
+        "max_cost",
+        files={"01": RAN, "02": RAN},
+        calls=2,
+        totals={"max_total_cost_usd": 10.0},
+    )
+
+
+def test_unknown_cost_counts_as_the_cap(loop):
+    actual = loop.run(paid(None), paid(None), **COST)
+
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (1, "max_cost", 2)
+    assert "使った額 $10.00。額が不明な回は 1 回の上限で計算）" in actual.out
+
+
+def test_max_minutes_stops_before_the_next_iteration(loop, clock):
+    actual = loop.run(
+        step(action=clock(29)),
+        step(action=clock(1)),
+        max_total_minutes=30,
+        remaining_message=say("remaining_message", "残り 1 件"),
+    )
+
+    turn = "  agent: agent\nafter_run\nmade_progress\n"
+    assert actual == ending(
+        "prepare 1\n"
+        + turn
+        + "prepare 2\n"
+        + turn
+        + "\n実行全体の時間の上限（30 分、経過 30.0 分）"
+        "に達しました。中断します。\n"
+        "remaining_message\n"
+        "残り 1 件\n",
+        1,
+        "max_minutes",
+        files={"01": RAN, "02": RAN},
+        calls=2,
+        totals={"max_total_minutes": 30},
+    )
+
+
+def test_all_done_wins_over_the_totals(loop, clock):
+    """最後のタスクで上限に達しても、全完了なら all_done。"""
+    actual = loop.run(
+        step(result=AgentResult(status="success", cost_usd=9.0), action=clock(60)),
+        finished=say("finished", True),
+        max_total_minutes=30,
+        **COST,
+    )
+
+    assert (actual.code, actual.meta["stop_reason"]) == (0, "all_done")
+    assert "上限" not in actual.out
+
+
+@pytest.mark.parametrize(
+    ("minutes", "cost", "why"),
+    [
+        (
+            0,
+            6.0,
+            "実行全体の費用の上限（$10、使った額 $6.00）まで、1 回の上限（$5）の余りがありません",
+        ),
+        (30, 1.0, "実行全体の時間の上限（30 分、経過 30.0 分）に達しました"),
+    ],
+    ids=["cost", "minutes"],
+)
+def test_totals_skip_the_fix_iteration(loop, clock, minutes, cost, why):
+    actual = loop.run(
+        step(result=AgentResult(status="success", cost_usd=cost), action=clock(minutes)),
+        finished=say("finished", True),
+        verify=(ALWAYS_FAIL,),
+        fix_final_verify=loop.fix_call,
+        max_total_minutes=30,
+        **COST,
+    )
+
+    assert actual == ending(
+        "prepare 1\n"
+        "  agent: agent\n"
+        "after_run\n" + LINT_ERROR + "finished\n"
+        f"最後の検証が失敗していますが、{why}。修正の反復はしません。\n" + LINT_WARNING + "\n",
+        0,
+        "all_done",
+        files={"01": RAN | VERIFY},
+        calls=1,
+        totals={"max_total_cost_usd": 10.0, "max_total_minutes": 30},
     )
 
 

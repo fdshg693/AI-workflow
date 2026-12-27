@@ -285,6 +285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv,
         model_help="使うモデル",
         workdir_default="todo_workspace",
+        task_models=False,
     )
 
 

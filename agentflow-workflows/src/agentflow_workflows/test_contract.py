@@ -88,6 +88,26 @@ def test_loop_stops(workflow, run, options, expected_calls, run_workflow):
 
 
 @pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_total_cost_stops_and_keeps_the_handoff(workflow, run, run_workflow, workdir, capsys):
+    """prepare の前に止めるので、NEXT.md の引継ぎは次の起動に残る。"""
+    todo = json.dumps({"tasks": [{"id": 1, "title": "a", "status": "pending", "detail": False}]})
+    (workdir / "todo.json").write_text(todo, encoding="utf-8")
+    step = FakeStep(
+        writes={"NEXT.md": "引継ぎ"}, result=AgentResult(status="success", cost_usd=1.0)
+    )
+
+    code, requests = run_workflow(
+        workflow, run, [step, FakeStep()], max_total_cost_usd=5.0, call_cost_cap_usd=4.5
+    )
+
+    assert (code, len(requests)) == (1, 1)
+    assert (workdir / "NEXT.md").read_text(encoding="utf-8") == "引継ぎ"
+    out = capsys.readouterr().out
+    assert "stop_reason=max_cost" in out
+    assert "残り 1 / 1 タスク" in out
+
+
+@pytest.mark.parametrize("workflow, run", _LOOPS)
 def test_run_record(workflow, run, run_workflow, log_file):
     failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
 

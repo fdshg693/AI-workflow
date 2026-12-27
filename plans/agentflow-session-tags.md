@@ -15,7 +15,6 @@ steps: # 上から実行順
 着手の条件:
 
 - agent-compat の `plans/agent-logs-remote` の Step 2 が終わっていること（タグの書式と、専用 home の読み取り）。
-- `common/AGENTS.md` などにある `agentflow-run-control` の未コミットの変更が、コミットされていること。
 
 ## 読むべきファイル・実行推奨Grep
 

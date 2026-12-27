@@ -207,7 +207,7 @@ limits.claude = { max_turns = 5, max_budget_usd = 5.0 }
 # limits.copilot = { max_turns = 5, max_total_tokens = 200000 }
 # limits.copilot_cli = { max_turns = 6, max_total_tokens = 200000 } # ツールを呼ぶたびに 1 ターン増える
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
-# limits.agy = { max_steps = 3, max_total_tokens = 200000 }
+# limits.agy = { max_steps = 10, max_total_tokens = 200000 } # ツールを1回呼ぶたびに2ステップ、最後の答えで1ステップ（実測）
 # options.agy = { effort = "medium" }
 
 # todo.json / NEXT.md 駆動の反復ランナー。max_iterations は反復回数、max_stagnant は前進の無い反復の連続上限。

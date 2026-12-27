@@ -15,7 +15,7 @@ from review_scripts import (
     looked,
     step,
 )
-from site_review import cli, settings
+from site_review import cli, facts, settings
 from site_review.material import Material, slices
 from site_review.review import Review
 from site_review.settings import (
@@ -318,7 +318,18 @@ def test_measured_facts_reach_the_ai(review):
     assert "`001-desktop-2.jpg` の上から 2%" in text
     assert "比が 2.1（目安は 4.5 以上）の文字が 3 か所" in text and "見せていない下のほう" in text
     assert "1 画面の高さの 11 倍" in text
+    assert "PC 幅: 測れた文字に" not in text
     assert "スマホ幅: 折りたたみ" in text  # 古い巡回の記録には、測った値が無い
+
+
+def test_no_faint_text_is_also_a_fact(crawl, tmp_path):
+    run = crawl(crawl.fake(SITE))
+    measured = {"folded": [], "folded_count": 0, "faint": [], "small": [], "tiny": []}
+    views = run.pages[f"{BASE}/"]["views"]
+    views["desktop"] = views["desktop"] | measured
+    mat = Material(run, crawl.site.run_dir(run.id) / "pages", tmp_path / "i", SiteSettings())
+    assert "目安を下回るものは無い" in "".join(facts.lines(mat, "001", "desktop", 1))
+    assert "目安を下回るものは無い" not in "".join(facts.lines(mat, "001", "mobile", 1))
 
 
 def test_long_pages_are_cut(tmp_path):

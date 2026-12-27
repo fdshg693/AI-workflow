@@ -53,6 +53,9 @@ def lines(mat: Material, id_: str, view: str, shown: int) -> list[str]:
             f"{name}: 背景との濃さの比が {item['ratio']}（目安は {item['need']} 以上）の文字が"
             f" {item['count']} か所。例「{item['text']}」（{at(item)}）"
         )
+    # 書かないと、「測ったが無かった」のか「測っていない」のかが分からず、直ったと判断できない
+    if not facts["faint"]:
+        result.append(f"{name}: 測れた文字に、背景との濃さの比が目安を下回るものは無い")
     for item in facts["small"]:
         result.append(
             f"{name}: {item['size']}px の小さい文字が {item['count']} か所。"

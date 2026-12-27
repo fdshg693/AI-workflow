@@ -74,7 +74,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] `LoopOptions` と `LoopHooks` の追加、`run_loop()` と 2 つのランナーとコマンドの載せ替え、テストの補助関数、文書（引数の名前を案内しているので、コードと同じコミットに入れる）
-- [ ] backlog
+- [x] backlog
 
 確認:
 

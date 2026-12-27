@@ -5,7 +5,6 @@
 ## ドッグフーディングで直させるネタ
 
 - **`common/loop.py` の `_iterate` を分割する** — 認知的複雑度が 27。ループの本体なので、`--runner main` で動かし、止まり方（stop_reason）ごとの比較の検査を先に作る
-- **todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる** — 引数の並びが重複 4 件と数えられている。公開の引数が変わるので、次に引数を足すときに一緒に決める（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）
 
 ## agentflow 自身の改善（findings から）
 
@@ -38,3 +37,4 @@ haiku（simple 役割）で取った 2026-12-02〜03 の findings 4 件は、結
 - 最終の NEXT.md と検証の要約行を `runs.py show` に出す — 末尾に「最後の NEXT.md」（`after/` を持つ最後の反復、先頭 20 行）、VERIFY 列に `verify.json` の `tail` の最終行（`pass (185 passed, 1 skipped in 8.75s)`）。同じコミット
 - `runs show` の TURNS と `max_turns` の単位の違いを示す — TURNS を USED に替え、コアの上限が数えている単位で上限と並べた（`24/80 steps`）。claude は単位が違うので値だけ（[findings](findings/20261218T075024Z-todo_runner-f5ce.md)）。コミット「feat(agentflow): show usage against limits, token split and tool failures in runs show」
 - `runs show` のトークンをキャッシュの読み取りと分けて出す — 新規の入力・キャッシュの読み取り・出力にそろえて、冒頭の合計と `--iteration` に出した（[比較](model-comparison.md)）。同じコミット
+- todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる — 起動する人が選ぶものを `LoopOptions`、ワークフローが渡す処理を `LoopHooks` にまとめた。選択肢を足すときに直すのは `command.py`・`LoopOptions`・使う処理の 3 か所（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）。コミット「refactor(agentflow): group run_loop arguments into LoopOptions and LoopHooks」

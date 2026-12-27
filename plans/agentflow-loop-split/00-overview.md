@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-pin-endings: done
-  02-options-and-hooks: in-progress
+  02-options-and-hooks: done
   03-split-iterate: todo
   99-wrap-up: todo
 ---

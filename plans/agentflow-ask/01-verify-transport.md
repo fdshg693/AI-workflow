@@ -36,13 +36,18 @@ type: Plan Step
 
 ## 調査結果
 
-（実行後に要約と参照 URL を書く。Step 2 の「決定事項」と食い違えば、そちらも直す）
+どちらのコアも、権限を緩めずに呼べて、35 分待った後の答えが同じセッションに届いた。このまま Step 2 に進める。試行の一覧と参照 URL は [progress](progress/01-transport-results.md)。
+
+- **claude**: MCP のツールを `allowed_tools` に足し、サーバーに `timeout` を付ければよい。40 分待った後も入力はキャッシュから読まれ、費用は増えなかった（有効期間は 1 時間）。
+- **codex**: `default_tools_approval_mode = "approve"` と `tool_timeout_sec` に加え、`features.code_mode.direct_only_tool_namespaces` が要る。無いと、待っている間も 30 秒ごとにモデルが動き、7 分 40 秒で `max_items` に達した。
+- **プロセス**: 取り消しではどちらも残らない。本体を SIGKILL すると、claude だけは CLI とサーバーが残り、答えが返ると作業を続ける。
+- **スリープ**: Mac がスリープすると、Claude Code の上限は進み、Python の待ちは止まる。期限は実時間で持つ必要がある。
 
 止める目安: どちらかのコアで、権限を緩めないと呼べない、または待てないと分かったら、Step 2 に進まずにユーザーへ報告する。代案は、質問を書いて一度終わり、答えを添えて新しいセッションで呼び直す方式。
 
 ## 作業単位
 
-- [ ] claude と codex で確かめ、要約をこのファイルに書き、Step 2 に反映する
+- [x] claude と codex で確かめ、要約をこのファイルに書き、Step 2 に反映する
 
 ## 進め方
 

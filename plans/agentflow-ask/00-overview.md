@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-verify-transport: todo
+  01-verify-transport: done
   02-ask-core: todo
   03-cli: todo
   04-docs-and-trial: todo

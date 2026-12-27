@@ -217,7 +217,7 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
         ("tool", "read_file: denied"),
     ]
     assert [e.data for e in events if e.kind == "tool"] == [{"input": {"path": "a.py"}}, {}]
-    assert events[-1].kind == "result"
+    assert events[-1].kind == "result" and events[-1].data == {"status": "success"}
 
     run_msg, eof = received()
     assert eof == {"type": "<eof>"}  # 終わったら stdin を閉じる
@@ -243,14 +243,18 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
 )
 def test_reason_to_status(tmp_path, bridge, scenario, status):
     bridge(scenario)
-    result = run(make_request(tmp_path))
+    events = []
+    result = run(make_request(tmp_path, events))
     assert (result.status, result.terminal_reason) == (status, scenario)
+    assert events[-1].data == {"status": status}
 
 
 def test_bridge_crash_is_failed(tmp_path, bridge):
     bridge("crash")
-    result = run(make_request(tmp_path))
+    events = []
+    result = run(make_request(tmp_path, events))
     assert result.status == "failed"
+    assert events[-1].kind == "result" and events[-1].data == {"status": "failed"}
     assert result.terminal_reason == "bridge_exit"
     assert result.extra["returncode"] == 3
 

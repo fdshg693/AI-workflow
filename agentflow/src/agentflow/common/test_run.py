@@ -316,7 +316,27 @@ def test_tool_input_is_summarized_before_it_leaves_run_agent(tmp_path):
     assert rest == [AgentEvent("tool", "Ls"), AgentEvent("tool", "Ls: failed")]
 
 
+@pytest.mark.parametrize("status", ["success", "failed", "limit_exceeded"])
+def test_final_event_carries_the_last_answer(tmp_path, status):
+    step = FakeStep(events=[("text", "途中")], result=AgentResult(status=status, text="答え"))
+    _, resolved, workdir, log = setup(tmp_path, [step])
+    events = []
+    go(resolved, workdir, log, on_event=events.append)
+    assert events == [AgentEvent("text", "途中"), AgentEvent("final", "答え")]
+
+
+def test_no_final_event_without_an_answer(tmp_path):
+    steps = [FakeStep(), FakeStep(raise_exc=RuntimeError("boom"))]
+    _, resolved, workdir, log = setup(tmp_path, steps)
+    events = []
+    go(resolved, workdir, log, on_event=events.append)
+    with pytest.raises(RuntimeError):
+        go(resolved, workdir, log, on_event=events.append)
+    assert events == []
+
+
 def test_print_event(capsys):
+    print_event(AgentEvent("final", "text と同じ文なので出さない"))
     print_event(AgentEvent("text", "hi"))
     print_event(AgentEvent("tool", "Read", {"input": '{"path": "a"}'}))
     print_event(AgentEvent("tool", "Read"))

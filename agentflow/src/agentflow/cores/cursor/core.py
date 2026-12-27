@@ -220,7 +220,9 @@ class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
         reason = limit or result.status
         usage = normalize_usage(result.usage)
         request.emit(
-            "result", f"{status} turns={turns} tokens={usage.get('total_tokens')} reason={reason}"
+            "result",
+            f"{status} turns={turns} tokens={usage.get('total_tokens')} reason={reason}",
+            status=status,
         )
         return AgentResult(
             status=status,

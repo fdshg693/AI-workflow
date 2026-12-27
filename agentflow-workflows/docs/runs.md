@@ -7,7 +7,7 @@
 ```sh
 agentflow-workflows runs list [--limit N] [--workflow todo_runner]      # 新しい順。run_id・開始時刻・反復数・stop_reason・合計コスト・目標
 agentflow-workflows runs show <run_id|前方一致|末尾の16進>              # meta の要約と反復ごとの表（コンポーネント・モデル・outcome・新しく done になった数・使用量・コスト・session_id・コミット・検証）・最後の NEXT.md
-agentflow-workflows runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・イベント・渡したプロンプト
+agentflow-workflows runs show <run_id> --iteration N [--events] [--prompt]  # state の差分（before→agent→after）・結果・最後の応答・イベント・渡したプロンプト
 ```
 
 - どのコマンドも `--json` で切り詰めなしの機械向け出力、`--log-dir`（ワークフローと同じ解決順）か `--log-file` で別の `agent.jsonl`（とその親の `runs/`。worktree 側の agentflow のログなど）を読める
@@ -21,5 +21,6 @@ agentflow-workflows runs show <run_id> --iteration N [--events] [--prompt]  # st
 - 表の VERIFY は `pass` / `fail` に要約を括弧で添える。失敗なら `verify.json` の `commands` から、失敗したコマンドと終わり方（`make lint — 終了コード 2`・タイムアウト・起動できません）。成功なら `tail` の最後の空でない行（前後の `=` を除く。pytest なら `185 passed, 1 skipped in 3.2s`）。`commands` の無い古い記録は失敗でも `tail` の最後の行
 - `stop_reason` が `all_done` で、最後に検証した反復の検証が失敗していれば、表の下に「警告: 最後の検証（反復 NN）が失敗したまま全タスクが完了しました」と出す
 - `after/` を持つ最後の反復の `after/NEXT.md` が空でなければ、`show` の末尾に「最後の NEXT.md」として先頭 20 行を出す（`--json` では `final_next` に全文）。エージェントが最後のタスクの後に書いた引継ぎで、最終報告として書かせたものではない
+- `--iteration` は、エージェントの最後の応答を「最後の応答」として全文出す（`final` イベント。無い回と古い記録では出さない）
 - `--events` は記録したイベントを 1 件 1 行で出す。ツール呼び出しには、入力の要約があれば添える（`[tool] Read {"file_path": "a.py"}`）
 - 表の OUTCOME が `stop: <reason>` の回は `prepare` がエージェントを呼ばずに止めた回（`stop.json`）。`none` の回は `result.json` も `stop.json` も無い回（コアが例外を投げた、またはこの機能より前の記録で `prepare` が止めた回）

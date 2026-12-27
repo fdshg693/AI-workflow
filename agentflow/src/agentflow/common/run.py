@@ -85,7 +85,12 @@ def _with_input_summary(event: AgentEvent) -> AgentEvent:
 
 
 def print_event(event: AgentEvent) -> None:
-    """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示に、ツールの入力の要約を足した形）。"""
+    """既定の進捗表示（旧 claude-wrapper の `agent:` / `[tool]` / `result:` 表示に、ツールの入力の要約を足した形）。
+
+    final（最後の応答）は、同じ文を text として表示済みなので出さない。
+    """
+    if event.kind == "final":
+        return
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
     tool_input = event.data.get("input") if event.kind == "tool" else None
     print(f"{label}{event.text}" + (f" {tool_input}" if tool_input else ""), flush=True)
@@ -111,6 +116,7 @@ async def run_agent(
     - writable_paths を渡すと、書き込みをその範囲（ファイルかディレクトリ）に限る。相対パスは workdir から。
       事前に拒否できないコア（capabilities.write_scope が False）では、黙って無制限にせず ValueError にする
     - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
+    - 結果の text が空でなければ、最後の応答として final イベントを 1 回流す（上限で止まった回も。例外の回は流さない）
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     """
     core = resolved.core
@@ -202,4 +208,6 @@ async def run_agent(
         record["violations"] = violations
         record["duration_ms"] = int((time.monotonic() - started) * 1000)
         run_log.write_record(log_file, record)
+    if on_event is not None and result.text:
+        on_event(AgentEvent("final", result.text))
     return result

@@ -282,6 +282,7 @@ def test_run_real_output(fake):
         {"input": {"path": "/work/input.txt"}}
     ]
     assert kinds[-1][0] == "result" and kinds[-1][1].startswith("success turns=2")
+    assert fake.events[-1].data == {"status": "success"}
 
 
 @posix_only
@@ -306,6 +307,7 @@ def test_exit_without_result(fake):
     assert "gh auth login" in result.extra["hint"]
     assert result.extra["returncode"] == 1
     assert "stderr=Error: No authentication" in fake.events[-1].text
+    assert fake.events[-1].data == {"status": "failed"}
 
 
 @posix_only

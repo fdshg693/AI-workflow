@@ -28,6 +28,12 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 
 セッション ID が分かったコアは `request.emit("session", "", session_id=...)` で通知する。ID が変われば再通知し、共通層はタイムアウト時にも最後の ID を記録する。
 
+進捗のイベントで守ること（種類の一覧は `AgentEvent` の docstring）:
+
+- `tool`: ツールの入力を加工せずに `input=` で渡す。1 行の短い要約にするのは共通層。差分の本文のように対象を表さない大きな中身しか無いときは、パスなどの対象だけを渡す
+- `result`: `status=` に、返す `AgentResult.status` と同じ値を付ける
+- `final`（最後の応答）: コアは流さない。共通層が `AgentResult.text` から流す
+
 コアが守ること（parse_* の戻り値と検証、run() の権限・保護・上限・キャンセル・結果）は [`common/interface.py`](../common/interface.py) の `Core` の docstring が正。3 段で破れを検出する。
 
 | いつ                      | 何を                                                                                                                                                                                                  | どこで                                           |

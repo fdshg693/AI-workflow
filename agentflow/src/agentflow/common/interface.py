@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 Access = Literal["read-only", "workspace-write"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
-EventKind = Literal["text", "tool", "result", "session"]
+EventKind = Literal["text", "tool", "result", "session", "final"]
 # 指示や上限ではなく、サービス側の都合で失敗したときの種類。呼び出し側が「待つ・止める」を決めるのに使う。
 ErrorKind = Literal["usage_limit", "overloaded", "auth"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
@@ -33,6 +33,9 @@ class AgentEvent:
 
     tool の data["input"] は何に対して呼んだか。コアは受け取った入力を加工せずに渡し、共通層が 1 行の短い
     要約（文字列）にしてから先へ流す。入力が無い・空なら、共通層から先のイベントには "input" が無い。
+    result の data["status"] は AgentResult.status と同じ値。
+    final は最後の応答（AgentResult.text）。共通層が run() の後に、空でなければ 1 回だけ流す（コアは流さない）。
+    同じ文が text としても流れているので、両方を表示すると重複する。
     """
 
     kind: EventKind
@@ -167,6 +170,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
     - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う
     - 進捗は request.emit で流す（発話は "text"、ツール呼び出しは "tool" でツール名、終了の要約を流すなら "result"）
+    - "result" には status=（返す AgentResult.status と同じ値）を付ける。"final" は共通層が流すので、コアは流さない
     - "tool" にはツールの入力を加工せずに input= で付ける（要約は共通層がする。無ければ None か省略）。
       ただしファイルの差分の本文など、対象を表さない大きな中身しか無いときは、対象（パスなど）だけを渡す
     - session ID が分かれば request.emit("session", "", session_id=ID) で通知する（任意、変更時は再通知）

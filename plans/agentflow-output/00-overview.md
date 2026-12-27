@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: implementing-started
+status: implementing-in-progress
 steps: # 上から実行順
-  01-events: in-progress
+  01-events: done
   02-show-option: todo
   99-wrap-up: todo
 ---

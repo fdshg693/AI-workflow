@@ -525,6 +525,14 @@ def _print_state_diffs(diffs: list[dict[str, str]]) -> None:
         print(d["diff"].rstrip("\n"))
 
 
+def _print_final_answer(events: list[dict[str, Any]]) -> None:
+    """最後の応答（final イベント）を表示する。無い回と古い記録では何も出さない。"""
+    final = next((e.get("text") for e in reversed(events) if e.get("kind") == "final"), None)
+    if final:
+        print("\n最後の応答:")
+        print("\n".join("  " + line for line in str(final).splitlines()))
+
+
 def _print_events(events: list[dict[str, Any]]) -> None:
     """イベントを表示する。"""
     print(f"\nイベント（{len(events)} 件）:")
@@ -548,7 +556,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     if it is None:
         raise RunNotFound(f"反復 {args.iteration} の記録がありません: {run_dir}")
     diffs = _state_diffs(it.path, list(meta.get("state_files") or []))
-    events = read_events(run_dir, it.number) if args.events or args.json else None
+    events = read_events(run_dir, it.number)
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
     transcript = core_views.transcript(it.result, args.log_file.parent)
@@ -582,10 +590,11 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             f"セッションの全文: {transcript['command'] or transcript['path'] or 'なし（--events を見る）'}"
         )
 
+    _print_final_answer(events)
     _print_state_diffs(diffs)
 
     if args.events:
-        _print_events(events or [])
+        _print_events(events)
     if args.prompt:
         _print_prompts(system_prompt, prompt)
 

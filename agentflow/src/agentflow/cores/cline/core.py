@@ -233,7 +233,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             extra["tool_errors"] = tool_errors
         if result is None:
             reason = failure or "no_result"
-            request.emit("result", f"failed reason={reason}")
+            request.emit("result", f"failed reason={reason}", status="failed")
             return AgentResult(
                 status="failed",
                 terminal_reason=reason,
@@ -258,7 +258,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         summary = f"{status} iterations={result.get('iterations')} tokens={usage.get('total_tokens')} reason={reason}"
         if status != "success" and result.get("error"):
             summary += f" error={result.get('error')}"  # model not found など。画面だけで原因が分かるように
-        request.emit("result", summary)
+        request.emit("result", summary, status=status)
         return AgentResult(
             status=status,
             terminal_reason=reason,

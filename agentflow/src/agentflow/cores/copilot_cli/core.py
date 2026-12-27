@@ -559,7 +559,7 @@ class CopilotCliCore(Core[CopilotCliConfig, CopilotCliProvider, CopilotCliLimits
             last_line = next((ln for ln in reversed(stderr.text().splitlines()) if ln.strip()), "")
             if last_line:  # 認証エラーなどが画面だけで分かるように
                 summary += f" stderr={last_line.strip()[:200]}"
-        request.emit("result", summary)
+        request.emit("result", summary, status=status)
         return AgentResult(
             status=status,
             terminal_reason=reason,

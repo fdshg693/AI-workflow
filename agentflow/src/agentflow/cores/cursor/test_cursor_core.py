@@ -212,6 +212,7 @@ def test_fresh_agent_and_access_specific_tools(stub, request_data):
         ("text", "progress"),
     ]
     assert events[1].data == {"input": {"path": "a.py"}}
+    assert events[-1].kind == "result" and events[-1].data == {"status": "success"}
 
 
 @pytest.mark.parametrize(

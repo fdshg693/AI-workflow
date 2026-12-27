@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.7
+  version: 1.3.8
 ---
 
 # agentflow-workflows CLI の使い方
@@ -37,7 +37,7 @@ meta:
 1. `agentflow-workflows list` — コマンドと、使えるワークフロー。設定が無くても動く。コマンドが無く、古い `agentflow` だけがあるか、`agentflow` が import エラーで落ちるなら、名前が変わる前（0.2.x）のインストール。`uv tool uninstall agentflow` と入れ直しが要るとユーザーに伝え、自分では実行しない
 2. `agentflow-workflows <workflow> --help` — 設定の有無。`config.toml` が無いと、探した場所を表示して失敗する。`config.toml` に `[workflows.<workflow>]` が無いときも失敗する（使わないワークフローのテーブルは無くてよい）。使えるモデルのエイリアスもここに出る
 
-起動すると（`--help` では検査しない）、選んだモデルのコアの SDK が入っているかを確かめ、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow-workflows` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。
+起動すると（`--help` では検査しない）、そのワークフローで使いうるコアの SDK が入っているかを確かめ（`allowed_models` が無ければ、`--model` で選ばなくても `config.toml` にあるモデル全部のコアが対象）、足りなければ入れ直しのコマンドを表示して終了コード 1 で止まる。`skill-tools tools install agentflow-workflows` で入れ直すと extra が `[claude]` だけに戻ることがあるので、codex などのコアで止まったらこれを疑う。表示されたコマンドをユーザーに伝え、自分では実行しない。
 
 足りなければ、自分でインストールや設定の作成をせず、[agentflow-workflows/AGENTS.md](https://github.com/fdshg693/AI-workflow/blob/main/agentflow-workflows/AGENTS.md) の「セットアップ」「他のリポジトリで使う」と [config.example.toml](https://github.com/fdshg693/AI-workflow/blob/main/agentflow-workflows/config.example.toml) をユーザーに案内して止まる。必要な API キーやログインは、選んだモデルのコアによって違う。
 
@@ -122,7 +122,7 @@ agentflow-workflows todo_runner "<目標>" --workdir <作業フォルダ> --mode
 
 待たせすぎない:
 
-- 期限（既定 30 分）を過ぎると、エージェントは「答えが無いときの進め方」で進む。実行は止まらない。ユーザーの返事に時間がかかりそうなら、起動時に `--ask-timeout-minutes` で延ばす
+- 期限（既定 30 分）を過ぎると、エージェントは「答えが無いときの進め方」で進む。実行は止まらない。ユーザーの返事に時間がかかりそうなら、起動時に `--ask-timeout-minutes` で延ばす。期限切れは通知されず、遅れた `asks answer` が終了コード 1 で断られて分かる。そのときは 2 に戻る
 - 1 時間を超えて待たせると、キャッシュが切れて続きの入力の費用が増える（claude で確認した有効期間）。PC がスリープすると待ちが乱れる
 
 完了の報告には、自分で答えた質問とその答え、時間切れや「任せる」で進んだ質問を入れる。`runs show <run_id>` に件数、`asks list <run_id>` に一覧が出る。

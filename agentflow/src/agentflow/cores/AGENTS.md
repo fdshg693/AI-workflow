@@ -35,7 +35,7 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 - `result`: `status=` に、返す `AgentResult.status` と同じ値を付ける
 - `final`（最後の応答）: コアは流さない。共通層が `AgentResult.text` から流す
 
-質問ツール（`request.ask`。仕様は [`common/docs/ask.md`](../common/docs/ask.md)）に対応するコアは `capabilities.ask = True` にし、次を守る。今は claude・codex だけで、ほかのコアに渡すと `run_agent()` が `ValueError` にする。
+質問ツール（`request.ask`。仕様は [`common/docs/ask.md`](../common/docs/ask.md)）に対応するコアは `capabilities.ask = True` にし、次を守る。今は claude・codex だけで（実 API で `--ask` の通しを確認、2026-12-28。結果は各フォルダ）、ほかのコアに渡すと `run_agent()` が `ValueError` にする。
 
 - 渡された stdio の MCP サーバーをそのまま起動させ、ツールの呼び出しを `ask.timeout_seconds` まで待つ設定にする（SDK の既定の上限は、質問の期限より短いことがある）
 - 許可するのは質問ツールだけにし、ほかのツールの権限や承認の方針は変えない

@@ -11,6 +11,7 @@ Claude Agent SDK を包み、`CORE` を公開する。コア共通の約束・�
 ## 挙動
 
 - `access` ごとに `tools=` でモデルに見せるツールを列挙する（read-only: Read/Glob/Grep、workspace-write: ＋Write/Edit）。Bash は見せない。`permission_mode = acceptEdits`、`setting_sources = []`（設定では変えない）
+- アカウントに繋いだ claude.ai のコネクタ（Gmail・Calendar・Docs）は、子プロセスの `env` に `ENABLE_CLAUDEAI_MCP_SERVERS=false` を渡して常に外す（利用者の環境変数より優先。設定では変えない）。`setting_sources = []` では外れず、無人のエージェントに見せる必要が無いうえ、ツールの定義だけで 1 回の費用が倍になる
 - `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - `writable_paths`（`run_agent()` の引数。既定は制限なし）を渡すと、その外への Write / Edit を PreToolUse フックで拒否する。読み取りは制限しない。リンクと `..` は解決してから比べ、名前だけの一致では判定しない。対応するコアは今は claude だけ（`capabilities.write_scope`）で、ほかのコアに渡すと `ValueError`
 - `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`

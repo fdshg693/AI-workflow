@@ -240,6 +240,7 @@ def test_build_options(tmp_path, monkeypatch):
     assert ro.tools == ["Read", "Glob", "Grep"] and "Bash" not in ro.allowed_tools
     assert ro.setting_sources == [] and ro.hooks is None and ro.disallowed_tools == []
     assert (ro.max_turns, ro.max_budget_usd, ro.cwd) == (3, 0.5, str(tmp_path))
+    assert ro.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
     rw = CORE.build_options(
         request(tmp_path, protected_paths=(tmp_path / "todo.json",), options=ClaudeOptions("low")),
@@ -251,7 +252,11 @@ def test_build_options(tmp_path, monkeypatch):
 
     monkeypatch.setenv("MY_KEY", "k")
     p = CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY", "https://x")), sdk)
-    assert p.env == {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://x"}
+    assert p.env == {
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "ANTHROPIC_API_KEY": "k",
+        "ANTHROPIC_BASE_URL": "https://x",
+    }
     monkeypatch.delenv("MY_KEY")
     with pytest.raises(RuntimeError, match="MY_KEY"):
         CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY")), sdk)

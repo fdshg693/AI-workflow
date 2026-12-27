@@ -45,6 +45,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # ResultMessage.subtype のうち、上限で止まったもの。
 LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
 DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
+# アカウントに繋いだ claude.ai のコネクタ（Gmail など）を外す。setting_sources=[] では外れない。
+NO_CONNECTORS = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
 
 @dataclass(frozen=True)
@@ -284,7 +286,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         options: ClaudeOptions = request.options or ClaudeOptions()
         provider: ClaudeProvider | None = request.provider
         tools = TOOLS[request.access]
-        env: dict[str, str] = {}
+        env = dict(NO_CONNECTORS)
         if provider is not None:
             key = os.environ.get(provider.api_key_env)
             if not key:

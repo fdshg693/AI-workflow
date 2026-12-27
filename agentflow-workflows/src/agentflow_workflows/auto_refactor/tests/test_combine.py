@@ -42,7 +42,7 @@ class Lab:
         monkeypatch.setattr(workspace, "_install", fake_venv)
         monkeypatch.setattr(cli, "load_scope", lambda: self.scope)
         monkeypatch.setattr(cli, "load_gate", lambda: gate_config)
-        monkeypatch.setattr(cli, "_keep_awake", lambda: None)
+        monkeypatch.setattr(cli, "keep_awake", lambda: None)
 
     def adopted(self, name: str, *changes: tuple[str, str, str], first: int = 1) -> State:
         """changes を 1 件ずつ採用して終わった run。"""

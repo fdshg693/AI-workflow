@@ -132,7 +132,7 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
                 *("--max-iterations", "7", "--max-stagnant", "4", "--commit"),
                 *("--verify", "a b", "--verify", "c", "--verify-timeout", "9"),
                 *("--require-verify", "--fix-final-verify"),
-                *("--max-total-cost-usd", "12.5", "--max-total-minutes", "90"),
+                *("--max-total-cost-usd", "12.5", "--max-total-minutes", "90", "--wait"),
             ],
             LoopOptions(
                 max_iterations=7,
@@ -146,6 +146,7 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
                 max_total_cost_usd=12.5,
                 call_cost_cap_usd=5.0,
                 max_total_minutes=90.0,
+                wait=True,
             ),
         ),
     ],
@@ -153,6 +154,8 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
 def test_command_line_and_config_reach_loop_options(tmp_path, monkeypatch, argv, expected):
     """上限・許すブランチは設定から、残りはコマンドラインから LoopOptions に入る。"""
     monkeypatch.chdir(tmp_path)
+    awake = []
+    monkeypatch.setattr(command, "keep_awake", lambda: awake.append(True))
     monkeypatch.setattr(command, "check_core_dependencies", lambda *args: None)
     example = (PACKAGE_ROOT / "config.example.toml").read_text(encoding="utf-8")
     config = tmp_path / "config.toml"
@@ -174,6 +177,7 @@ def test_command_line_and_config_reach_loop_options(tmp_path, monkeypatch, argv,
     )
     assert code == 0
     assert received["options"] == expected
+    assert awake == [True] * expected.wait  # 待たない実行では、端末のスリープを変えない
 
 
 # --- 実行全体の上限 ---
@@ -293,3 +297,10 @@ def test_totals_must_be_positive_numbers(start, capsys, option, value):
     with pytest.raises(SystemExit):
         start("todo_runner", f"{option}={value}")
     assert f"argument {option}: 正の数が必要です: {value}" in capsys.readouterr().err
+
+
+def test_wait_needs_the_total_minutes(start, capsys):
+    with pytest.raises(SystemExit) as exc:
+        start("todo_runner", "--wait")
+    assert exc.value.code == 2
+    assert "--wait は --max-total-minutes と一緒に使います" in capsys.readouterr().err

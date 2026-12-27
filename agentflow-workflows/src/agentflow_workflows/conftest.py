@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import fields
+from functools import partial
 
 import anyio
 import pytest
@@ -9,9 +10,11 @@ import pytest
 from agentflow.common import paths
 from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore
-from agentflow.common.loop import LoopOptions, resolve_loop_options
+from agentflow.common.loop import LoopOptions, resolve_loop_options, run_loop
 from agentflow.common.registry import Registry
 from agentflow_workflows import entries
+from agentflow_workflows.todo_detail_runner import todo_detail_runner
+from agentflow_workflows.todo_runner import todo_runner
 
 _MODELS = """
 [models]
@@ -101,3 +104,16 @@ def run_workflow(tmp_path, workdir, log_file):
         return code, core.requests
 
     return invoke
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    """やり直しの待ち（--wait）を、実際には眠らず、時計だけを進めるものに替える。"""
+    now = [0.0]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    fast = partial(run_loop, clock=lambda: now[0], sleep=sleep)
+    for module in (todo_runner, todo_detail_runner):
+        monkeypatch.setattr(module, "run_loop", fast)

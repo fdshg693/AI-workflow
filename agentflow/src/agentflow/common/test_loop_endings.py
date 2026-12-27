@@ -14,6 +14,7 @@ import pytest
 
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
+from agentflow.common.loop import RETRY_NOTE
 from agentflow.common.run import print_event
 from agentflow.common.test_git_step import git
 from agentflow.common.test_loop import (
@@ -125,6 +126,12 @@ class Loop:
         self.state = self.workdir / "state.json"
         self.state.write_text("0", encoding="utf-8")
         self.capsys = capsys
+        self.now = 1000.0  # 進めた分だけ過ぎる時計
+        self.naps = []  # sleep した秒数。sleep は、眠らずに時計だけを進める
+
+    async def sleep(self, seconds):
+        self.naps.append(seconds)
+        self.now += seconds
 
     def prepare(self, iteration):
         print(f"prepare {iteration}")
@@ -149,6 +156,8 @@ class Loop:
             "after_run": say("after_run"),
             "made_progress": say("made_progress", True),
             "on_event": print_event,
+            "clock": lambda: self.now,
+            "sleep": self.sleep,
             **overrides,
         }
         prepare = prepare or self.prepare
@@ -429,14 +438,12 @@ def paid(cost, name="agent"):
 
 
 @pytest.fixture
-def clock(monkeypatch):
-    """進めた分だけ過ぎる時計。advance(分) は、手順の action に渡す関数を返す。"""
-    now = [1000.0]
-    monkeypatch.setattr("agentflow.common.loop._clock", lambda: now[0])
+def clock(loop):
+    """advance(分) は、時計を進める関数（手順の action に渡す）を返す。"""
 
     def advance(minutes):
         def action(_):
-            now[0] += minutes * 60
+            loop.now += minutes * 60
 
         return action
 
@@ -794,3 +801,230 @@ def test_fix_prompt_is_recorded_with_verify_failure(loop):
     assert loop.core.requests[1].prompt == recorded
     result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
     assert result["fix_final_verify"] is True
+
+
+# --- やり直し（wait） ---
+
+WAITING = {"wait": True, "max_total_minutes": 300}
+RETRIED = {"retries.jsonl"}
+
+
+def failure(kind=None, *, status="failed", cost=0.0, retry_at=None, name="agent", **options):
+    result = AgentResult(
+        status=status, terminal_reason="why", error_kind=kind, retry_at=retry_at, cost_usd=cost
+    )
+    return step(name, result=result, **options)
+
+
+def retries(loop, number=1):
+    path = loop.recorder.iteration_dir(number) / "retries.jsonl"
+    if not path.is_file():
+        return []
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return [(row["retry_reason"], row["wait_seconds"]) for row in rows]
+
+
+def mask_time(actual):
+    out = re.sub(r"\d\d-\d\d \d\d:\d\d:\d\d まで", "<時刻> まで", actual.out)
+    return replace(actual, out=out)
+
+
+def test_wait_retries_in_the_same_iteration(loop):
+    """prepare は呼び直さず、検証とコミットは最後の呼び出しの後に 1 回だけする。"""
+    actual = loop.run(
+        failure("usage_limit", retry_at=1000 + 540),
+        step(),
+        commit=True,
+        finished=say("finished", True),
+        verify=(ALWAYS_PASS,),
+        before_retry=say("before_retry"),
+        **WAITING,
+    )
+
+    assert mask_time(actual) == ending(
+        "prepare 1\n"
+        "  agent: agent\n"
+        "\nエージェントが異常終了しました（status=failed reason=why）。"
+        "利用上限のため、<時刻> まで待ってやり直します。\n"
+        "before_retry\n"
+        "同じ反復をやり直します。\n"
+        "  agent: agent\n"
+        "after_run\n" + PASS + "コミット: <hash> dogfood(test_loop): iter 1 success\n"
+        "finished\n",
+        0,
+        "all_done",
+        files={"01": RAN | VERIFY | COMMIT | RETRIED},
+        calls=2,
+        totals={"max_total_minutes": 300},
+    )
+    assert retries(loop) == [("usage_limit", 600)]  # 解ける時刻の 1 分後
+    assert loop.naps == [60] * 10
+    assert "waiting" not in read_meta(loop.recorder)
+    first, second = (request.prompt for request in loop.core.requests)
+    assert second == f"{first}\n\n{RETRY_NOTE}"
+    prompt = loop.recorder.iteration_dir(1) / "prompt.md"
+    assert prompt.read_text(encoding="utf-8") == second
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "waits"),
+    [
+        ("usage_limit", "failed", [900] * 19),  # 時刻が分からない。300 分の手前まで
+        ("overloaded", "failed", [30, 60, 120, 300, 600]),
+        (None, "failed", [30]),
+        ("auth", "failed", []),
+        (None, "limit_exceeded", []),
+        (None, "timeout", []),
+    ],
+)
+def test_wait_until_giving_up(loop, kind, status, waits):
+    calls = len(waits) + 1
+    actual = loop.run(*(failure(kind, status=status) for _ in range(calls)), **WAITING)
+
+    reason = "max_minutes" if kind == "usage_limit" else "agent_failed"
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (1, reason, calls)
+    assert [seconds for _, seconds in retries(loop)] == waits
+    assert actual.files == {"01": RAN | (RETRIED if waits else set())}
+    assert read_meta(loop.recorder)["totals"]["iterations"] == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "minutes", "cost", "reason", "why"),
+    [
+        (
+            {},
+            290,
+            0.0,
+            "max_minutes",
+            "実行全体の時間の上限（300 分、経過 290.0 分）に、やり直しを 15.0 分待つと達します",
+        ),
+        (
+            {},
+            301,
+            0.0,
+            "max_minutes",
+            "実行全体の時間の上限（300 分、経過 301.0 分）に達しました",
+        ),
+        (
+            COST,
+            0,
+            5.5,
+            "max_cost",
+            "実行全体の費用の上限（$10、使った額 $5.50）まで、1 回の上限（$5）の余りがありません",
+        ),
+    ],
+    ids=["minutes", "minutes-reached", "cost"],
+)
+def test_wait_stops_at_the_totals_without_waiting(loop, clock, options, minutes, cost, reason, why):
+    """待たずに止める。失敗で終わるときと同じく、検証とコミットはする。"""
+    actual = loop.run(
+        failure("usage_limit", cost=cost, action=clock(minutes)),
+        commit=True,
+        verify=(ALWAYS_PASS,),
+        remaining_message=say("remaining_message", "残り 1 件"),
+        **WAITING,
+        **options,
+    )
+
+    limits = {"max_total_minutes": 300}
+    if options:
+        limits["max_total_cost_usd"] = 10.0
+    assert actual == ending(
+        "prepare 1\n  agent: agent\n"
+        + PASS
+        + "コミット: <hash> dogfood(test_loop): iter 1 failed\n"
+        "\nエージェントが異常終了しました（status=failed reason=why）。\n"
+        f"\n{why}。中断します。\n"
+        "remaining_message\n"
+        "残り 1 件\n",
+        1,
+        reason,
+        files={"01": RAN | VERIFY | COMMIT},
+        calls=1,
+        totals=limits,
+    )
+    assert loop.naps == []
+
+
+def test_wait_checks_the_time_again_after_a_long_sleep(loop):
+    """蓋を閉じて端末が眠ると、予定より長く待つ。上限を過ぎていたらやり直さない。"""
+
+    async def oversleep(_):
+        loop.now += 400 * 60
+
+    actual = loop.run(failure("overloaded"), sleep=oversleep, **WAITING)
+
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (1, "max_minutes", 1)
+    assert actual.files == {"01": RAN}
+
+
+def test_wait_in_the_fix_iteration(loop):
+    actual = loop.run(
+        step(),
+        failure("overloaded"),
+        step("fixed"),
+        finished=say("finished", True),
+        verify=(FAIL_UNLESS_FIXED,),
+        fix_final_verify=loop.fix_call,
+        **WAITING,
+    )
+
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (0, "all_done", 3)
+    assert actual.files == {"01": RAN | VERIFY, "02": RAN | VERIFY | RETRIED}
+    assert actual.out.count("fix_call") == 1
+
+
+def test_wait_in_the_fix_iteration_stops_at_the_totals(loop, clock):
+    actual = loop.run(
+        step(),
+        failure("usage_limit", action=clock(299)),
+        finished=say("finished", True),
+        verify=(ALWAYS_FAIL,),
+        fix_final_verify=loop.fix_call,
+        **WAITING,
+    )
+
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (1, "max_minutes", 2)
+
+
+def test_only_violations_of_the_last_call_reach_after_run(loop):
+    protected = loop.workdir / "state.json"
+    loop.call = replace(loop.call, protected_paths=(protected,))
+    broken = failure("overloaded")
+    broken.writes["state.json"] = "broken"
+    seen = []
+    loop.run(
+        broken,
+        step(),
+        after_run=lambda result: seen.append(result.violations),
+        finished=say("finished", True),
+        **WAITING,
+    )
+
+    assert seen == [()]
+    line = (loop.recorder.iteration_dir(1) / "retries.jsonl").read_text(encoding="utf-8")
+    assert json.loads(line)["violations"] == [str(protected)]
+
+
+def test_cancelled_while_waiting(loop):
+    """失敗した呼び出しの結果と費用は残り、waiting は消える。"""
+    seen = []
+
+    async def interrupt(_):
+        seen.append(read_meta(loop.recorder)["waiting"]["reason"])
+        raise KeyboardInterrupt
+
+    actual = loop.run(failure("usage_limit", cost=0.5), sleep=interrupt, **WAITING)
+
+    assert (actual.code, actual.meta["stop_reason"]) == (KeyboardInterrupt, "cancelled")
+    assert actual.files == {"01": CALLED | {"result.json"}}
+    assert seen == ["usage_limit"]
+    meta = read_meta(loop.recorder)
+    assert "waiting" not in meta
+    assert meta["totals"]["cost_usd"] == 0.5
+
+
+def test_exception_is_not_retried(loop):
+    actual = loop.run(step(raise_exc=RuntimeError("boom")), **WAITING)
+
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (RuntimeError, "error", 1)

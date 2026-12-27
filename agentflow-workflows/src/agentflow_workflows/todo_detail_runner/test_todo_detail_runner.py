@@ -660,3 +660,22 @@ def test_configured_models_not_recorded_with_cli_model(tmp_path):
     assert go(config, workdir, tmp_path, cli_model="a2") == 0
     _, meta = _only_meta(tmp_path)
     assert meta["configured_models"] is None
+
+
+@pytest.mark.usefixtures("no_sleep")
+def test_wait_drops_the_result_of_the_failed_call(tmp_path):
+    """失敗した回が書いた RESULT.json を、やり直した回の結果として適用しない。"""
+    failed = complete_step()
+    failed.result = AgentResult(status="failed", terminal_reason="error")
+    config, cores, workdir = make_loop(tmp_path, [failed, FakeStep()])
+    (workdir / "todo.json").write_text(
+        json.dumps({"tasks": [{"id": 1, "title": "t", "status": "pending", "detail": False}]}),
+        encoding="utf-8",
+    )
+
+    code = go(config, workdir, tmp_path, wait=True, max_total_minutes=60, max_iterations=1)
+
+    assert code == 1
+    assert len(cores["claude"].requests) == 2
+    (task,) = json.loads((workdir / "todo.json").read_text(encoding="utf-8"))["tasks"]
+    assert task["status"] == "pending"

@@ -126,6 +126,7 @@ def test_fix_final_verify_without_fix_call_is_rejected(tmp_path, loop_setup):
     [
         ({"max_total_cost_usd": 10.0}, "call_cost_cap_usd が必要"),
         ({"max_total_cost_usd": 4.0, "call_cost_cap_usd": 5.0}, "より小さい"),
+        ({"wait": True}, "max_total_minutes が必要"),
     ],
 )
 def test_total_cost_that_cannot_be_kept_is_rejected(chosen, message):

@@ -12,6 +12,7 @@ from agentflow_workflows.todo_detail_runner import todo_detail_runner
 from agentflow_workflows.todo_runner import todo_runner
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
+from agentflow.common.loop import RETRY_NOTE
 from agentflow.common.test_git_step import git, make_repo
 
 _LOOPS = [
@@ -105,6 +106,28 @@ def test_total_cost_stops_and_keeps_the_handoff(workflow, run, run_workflow, wor
     out = capsys.readouterr().out
     assert "stop_reason=max_cost" in out
     assert "残り 1 / 1 タスク" in out
+
+
+@pytest.mark.usefixtures("no_sleep")
+@pytest.mark.parametrize("workflow, run", _LOOPS)
+def test_wait_retries_with_the_handoff(workflow, run, run_workflow, workdir):
+    """prepare を呼び直さないので、NEXT.md の引継ぎはやり直した回のプロンプトにも残る。"""
+    todo = json.dumps({"tasks": [{"id": 1, "title": "a", "status": "pending", "detail": False}]})
+    (workdir / "todo.json").write_text(todo, encoding="utf-8")
+    (workdir / "NEXT.md").write_text("大事な引継ぎ", encoding="utf-8")
+    failed = FakeStep(result=AgentResult(status="failed", error_kind="overloaded"))
+
+    code, requests = run_workflow(
+        workflow,
+        run,
+        [failed, _finish_only_task(workflow)],
+        wait=True,
+        max_total_minutes=60,
+    )
+
+    assert (code, len(requests)) == (0, 2)
+    assert all("大事な引継ぎ" in request.prompt for request in requests)
+    assert requests[1].prompt.endswith(RETRY_NOTE)
 
 
 @pytest.mark.parametrize("workflow, run", _LOOPS)

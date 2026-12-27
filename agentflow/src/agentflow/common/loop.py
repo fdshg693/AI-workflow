@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
@@ -20,11 +21,21 @@ from agentflow.common.git_step import (
     commit_iteration,
 )
 from agentflow.common.interface import Access, AgentEvent, AgentResult
+from agentflow.common.retry import REASON_LABELS, RetryDecision, RetryPolicy
 from agentflow.common.run import print_event, run_agent
 from agentflow.common.run_record import RunRecorder, StopReason
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, VerifyResult, failure_prompt, run_verify
 
 PostRun = TypeVar("PostRun")
+
+# 待つときの 1 回の sleep の上限（秒）。端末が眠ると sleep も延びるので、刻んで時計を見直す。
+WAIT_STEP_SECONDS = 60
+
+# やり直しのプロンプトの末尾に足す文。作業フォルダは巻き戻さないので、途中の変更があることを伝える。
+RETRY_NOTE = (
+    "前の呼び出しは途中で失敗しました。途中の変更が残っているかもしれません。"
+    "引継ぎや状態のファイルが更新されていれば、そちらを正としてください。"
+)
 
 
 @dataclass(frozen=True)
@@ -108,11 +119,21 @@ class LoopOptions:
     動いている呼び出しは途中で止めない。時計の時刻で測るので、端末が眠っていた間も入る。
     """
 
+    wait: bool = False
+    """`--wait`。エージェントが失敗したとき、直る見込みがあれば、待ってから同じ反復の中でやり直す。
+
+    max_total_minutes が要る（利用上限の待ちには回数の上限が無い）。待つ長さと回数は common/retry.py が決める。
+    やり直すと実行全体の上限に当たるなら、待たずに stop_reason=max_cost・max_minutes で止める。
+    コアが例外を投げた回はやり直さない。
+    """
+
     def __post_init__(self) -> None:
         if self.require_verify and not self.verify:
             raise ValueError("require_verify=True には verify が必要です")
         if self.fix_final_verify and not self.verify:
             raise ValueError("fix_final_verify=True には verify が必要です")
+        if self.wait and self.max_total_minutes is None:
+            raise ValueError("wait=True には max_total_minutes が必要です")
         if self.max_total_cost_usd is not None:
             if self.call_cost_cap_usd is None:
                 raise ValueError("max_total_cost_usd には call_cost_cap_usd が必要です")
@@ -163,6 +184,12 @@ class LoopHooks(Generic[PostRun]):
     この反復で書き換えさせないファイルは、返す IterationCall の protected_paths に入れておく。
     """
 
+    before_retry: Callable[[], None] | None = None
+    """やり直し（LoopOptions.wait）の呼び出しの直前に呼ぶ。prepare は呼び直さない。
+
+    失敗した呼び出しが残した、やり直した呼び出しの結果と取り違えるファイルを片付ける。
+    """
+
 
 def resolve_loop_options(config: Config, workflow: str, **chosen: Any) -> LoopOptions:
     """設定に、起動する人の指定（LoopOptions の項目）を重ねて LoopOptions を作る。
@@ -184,6 +211,8 @@ async def run_loop(
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     recorder: RunRecorder | None = None,
+    clock: Callable[[], float] = time.time,
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
 ) -> int:
     """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了、1 = 中断）。
 
@@ -192,8 +221,10 @@ async def run_loop(
     1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
     結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
     コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
+    wait のときは、失敗した run_agent を、写し（agent/）の前に待ってやり直す。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
     渡さなければ記録はせず、写しや保存の手順も飛ばす。
+    clock（時計の時刻。Unix 秒）と sleep は、テストが実際に待たないための差し替え口。
     """
     if options.fix_final_verify and hooks.fix_call is None:
         raise ValueError("fix_final_verify=True には fix_call が必要です")
@@ -211,6 +242,8 @@ async def run_loop(
         on_event=on_event if recorder is None else recorder.wrap_on_event(on_event),
         log_file=log_file,
         recorder=recorder,
+        clock=clock,
+        sleep=sleep,
     )
     if recorder is None:
         return (await loop.run()).code
@@ -237,11 +270,6 @@ async def run_loop(
         raise
     finally:
         recorder.finish(*outcome)
-
-
-def _clock() -> float:
-    """時計の時刻（秒）。"""
-    return time.time()
 
 
 class _End(NamedTuple):
@@ -285,6 +313,8 @@ class _Loop(Generic[PostRun]):
         on_event: Callable[[AgentEvent], None] | None,
         log_file: Path | None,
         recorder: RunRecorder | None,
+        clock: Callable[[], float],
+        sleep: Callable[[float], Awaitable[None]],
     ) -> None:
         self._workdir = workdir
         self._options = options
@@ -292,6 +322,8 @@ class _Loop(Generic[PostRun]):
         self._on_event = on_event
         self._log_file = log_file
         self._recorder = recorder
+        self._clock = clock
+        self._sleep = sleep
         self._stagnant = 0  # 前進しなかった連続回数
         self._last_failure: str | None = None  # 直前の検証の失敗（次のプロンプトに足す）
         self._last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
@@ -302,7 +334,7 @@ class _Loop(Generic[PostRun]):
 
     async def run(self) -> _End:
         """終わり方が決まるまで反復する。"""
-        self._started = _clock()
+        self._started = self._clock()
         for iteration in range(1, self._options.max_iterations + 1):
             # prepare は引継ぎを消すことがあるので、記録と準備を始める前に止める
             over = self._over_budget()
@@ -315,16 +347,20 @@ class _Loop(Generic[PostRun]):
             f"イテレーション上限（{self._options.max_iterations} 回）に達しました", "max_iterations"
         )
 
-    def _over_budget(self) -> _OverBudget | None:
-        """次の呼び出しを始めると実行全体の上限に当たるなら、その理由。"""
+    def _over_budget(self, wait: float = 0.0) -> _OverBudget | None:
+        """次の呼び出しを（wait 秒待ってから）始めると実行全体の上限に当たるなら、その理由。"""
         cap = self._options.call_cost_cap_usd or 0.0
-        seconds = _clock() - self._started
-        reason = self._budget.exceeded(cost_usd=self._spent, seconds=seconds, next_cost_usd=cap)
+        seconds = self._clock() - self._started
+        reason = self._budget.exceeded(
+            cost_usd=self._spent, seconds=seconds, next_cost_usd=cap, wait_seconds=wait
+        )
         if reason is None:
             return None
         if reason == "max_minutes":
             limit = f"{self._options.max_total_minutes:g} 分"
-            text = f"実行全体の時間の上限（{limit}、経過 {seconds / 60:.1f} 分）に達しました"
+            text = f"実行全体の時間の上限（{limit}、経過 {seconds / 60:.1f} 分）に"
+            reached = seconds / 60 >= self._options.max_total_minutes
+            text += "達しました" if reached else f"、やり直しを {wait / 60:.1f} 分待つと達します"
         else:
             note = "。額が不明な回は 1 回の上限で計算" if self._estimated else ""
             text = (
@@ -360,11 +396,12 @@ class _Loop(Generic[PostRun]):
     ) -> _Turn[PostRun] | _End:
         """1 回分の実行・検証・コミット。中断するなら _End。fix は修正反復。
 
-        エージェントが失敗した回も、検証とコミットをしてから中断する。
+        エージェントが失敗した回も（やり直しが終わってから）検証とコミットをして中断する。
         """
         if self._last_failure is not None:
             call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{self._last_failure}")
-        result, post = await self._call_agent(call, fix=fix)
+        result, over = await self._call_until_settled(call, fix=fix)
+        post = self._finish_call(result, fix=fix)
         # after_run の後なので反映後の状態を検証する
         checked = self._verify() if self._options.verify else None
         try:
@@ -373,21 +410,57 @@ class _Loop(Generic[PostRun]):
             print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
             return _End(1, "commit_failed")
         if result.status != "success":
-            print(
-                f"\nエージェントが異常終了しました（status={result.status} "
-                f"reason={result.terminal_reason}）。中断します。",
-                flush=True,
-            )
+            if over is not None:
+                print(f"\n{_failure_text(result)}。", flush=True)
+                return self._limit_reached(over.text, over.reason)
+            print(f"\n{_failure_text(result)}。中断します。", flush=True)
             return _End(1, "agent_failed")
         return _Turn(post, checked)
 
-    async def _call_agent(
+    async def _call_until_settled(
         self, call: IterationCall, *, fix: bool
-    ) -> tuple[AgentResult, PostRun | None]:
-        """エージェントを呼んで記録する。(結果, after_run の戻り値) を返す。
+    ) -> tuple[AgentResult, _OverBudget | None]:
+        """エージェントを呼び、wait なら失敗を待ってやり直す。(最後の結果, やり直しを止めた上限) を返す。"""
+        result = await self._call_agent(call, fix=fix)
+        if not self._options.wait:
+            return result, None
+        policy = RetryPolicy()
+        retry_call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{RETRY_NOTE}")
+        while result.status != "success":
+            failed_at = self._clock()
+            decision = policy.decide(result, failed_at)
+            if decision.wait is None:
+                return result, None
+            over = self._over_budget(decision.wait)
+            if over is None:
+                await self._wait(result, decision, failed_at + decision.wait)
+                over = self._over_budget()  # 端末が眠って、予定より長く待つことがある
+            if over is not None:
+                return result, over
+            if self._recorder is not None:
+                self._recorder.save_retry(decision.reason, self._clock() - failed_at)
+            if self._hooks.before_retry is not None:
+                self._hooks.before_retry()
+            print("同じ反復をやり直します。", flush=True)
+            result = await self._call_agent(retry_call, fix=fix)
+        return result, None
 
-        after_run は成功した回だけ呼ぶ。修正反復では呼ばない（None）。
-        """
+    async def _wait(self, result: AgentResult, decision: RetryDecision, until: float) -> None:
+        """until（時計の時刻）まで待つ。待っている間は、記録に理由と予定の時刻を残す。"""
+        print(
+            f"\n{_failure_text(result)}。{REASON_LABELS[decision.reason]}のため、"
+            f"{datetime.fromtimestamp(until):%m-%d %H:%M:%S} まで待ってやり直します。",
+            flush=True,
+        )
+        if self._recorder is not None:
+            self._recorder.start_waiting(decision.reason, until)
+        while (left := until - self._clock()) > 0:
+            await self._sleep(min(left, WAIT_STEP_SECONDS))
+        if self._recorder is not None:
+            self._recorder.stop_waiting()
+
+    async def _call_agent(self, call: IterationCall, *, fix: bool) -> AgentResult:
+        """エージェントを 1 回呼び、プロンプトと結果を記録する。"""
         recorder = self._recorder
         if recorder is not None:
             recorder.save_call(
@@ -413,11 +486,20 @@ class _Loop(Generic[PostRun]):
         self._count_cost(result)
         if recorder is not None:
             recorder.save_result(result)
+        return result
+
+    def _finish_call(self, result: AgentResult, *, fix: bool) -> PostRun | None:
+        """最後の呼び出しの後の写しと after_run。写しは古いファイルを消さないので、やり直す前には取らない。
+
+        after_run は成功した回だけ呼ぶ。修正反復では呼ばない（None）。
+        """
+        recorder = self._recorder
+        if recorder is not None:
             recorder.snapshot("agent")
         post = self._hooks.after_run(result) if result.status == "success" and not fix else None
         if recorder is not None:
             recorder.snapshot("after")
-        return result, post
+        return post
 
     def _verify(self) -> VerifyResult:
         """検証を走らせ、表示と記録をして、結果を次の反復と終わり方の判定のために覚える。"""
@@ -506,6 +588,12 @@ class _Loop(Generic[PostRun]):
         if remaining:
             print(remaining, flush=True)
         return _End(1, reason)
+
+
+def _failure_text(result: AgentResult) -> str:
+    return (
+        f"エージェントが異常終了しました（status={result.status} reason={result.terminal_reason}）"
+    )
 
 
 def all_done_exit_code(checked: VerifyResult | None, require_verify: bool) -> int:

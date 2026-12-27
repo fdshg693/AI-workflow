@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -182,7 +185,7 @@ def positive_number(text: str) -> float:
 def add_loop_args(
     parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes。"""
+    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes / --wait。"""
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
@@ -274,22 +277,43 @@ def add_loop_args(
             "次の反復を始めずに止める（終了コード 1）。動いている呼び出しは途中で止めない"
         ),
     )
+    parser.add_argument(
+        "--wait",
+        action="store_true",
+        help=(
+            "エージェントが失敗したとき、待ってから同じ反復の中でやり直す（--max-total-minutes が要る）。"
+            "利用上限は解けるまで（時刻が不明なら 15 分ずつ）、過負荷は間隔を広げて 5 回、"
+            "理由の分からない失敗は 30 秒後に 1 回。利用上限と過負荷を見分けるのは claude だけ。"
+            "認証・1 回の上限・タイムアウトはやり直さない。待つと実行全体の上限に当たるなら、待たずに止める"
+        ),
+    )
+
+
+# 単独では使えないオプションと、一緒に要るもの（--wait では、待つ長さの上限になる）
+_NEEDED_OPTIONS = {
+    "require_verify": "verify",
+    "fix_final_verify": "verify",
+    "wait": "max_total_minutes",
+}
+
+
+def _flag(name: str) -> str:
+    return f"--{name.replace('_', '-')}"
 
 
 def check_args(parser: argparse.ArgumentParser, args: argparse.Namespace, config: Config) -> None:
     for key in ("max_iterations", "max_turns", "max_stagnant", "verify_timeout"):
         value = getattr(args, key, None)
         if value is not None and value <= 0:
-            parser.error(f"--{key.replace('_', '-')} は正の整数が必要です")
+            parser.error(f"{_flag(key)} は正の整数が必要です")
     if args.model is not None and not config.catalog.is_allowed(args.model):
         parser.error(
             f"不明な --model {args.model!r}（許可: {config.catalog.allowed_text()}）。"
             "実 ID はカタログの id に書いてください"
         )
-    if getattr(args, "require_verify", False) and not getattr(args, "verify", None):
-        parser.error("--require-verify は --verify と一緒に使います")
-    if getattr(args, "fix_final_verify", False) and not getattr(args, "verify", None):
-        parser.error("--fix-final-verify は --verify と一緒に使います")
+    for option, needed in _NEEDED_OPTIONS.items():
+        if getattr(args, option, False) and not getattr(args, needed, None):
+            parser.error(f"{_flag(option)} は {_flag(needed)} と一緒に使います")
     for command in getattr(args, "verify", None) or ():
         try:
             parse_command(command)
@@ -413,6 +437,12 @@ def check_core_dependencies(config: Config, workflow: str, cli_model: str | None
     )
 
 
+def keep_awake() -> None:
+    """Mac が放置でスリープすると、無人の実行が止まる。このプロセスが終わるまで防ぐ（蓋を閉じた場合は防げない）。"""
+    if command := shutil.which("caffeinate"):
+        subprocess.Popen([command, "-i", "-w", str(os.getpid())])
+
+
 def run_todo_loop(
     workflow: str,
     description: str,
@@ -454,7 +484,10 @@ def run_todo_loop(
         max_total_cost_usd=args.max_total_cost_usd,
         call_cost_cap_usd=cost_cap,
         max_total_minutes=args.max_total_minutes,
+        wait=args.wait,
     )
+    if args.wait:
+        keep_awake()
     exit_code = anyio.run(
         lambda: run(
             args.goal,

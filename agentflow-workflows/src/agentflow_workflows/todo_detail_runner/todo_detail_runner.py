@@ -289,6 +289,7 @@ async def run(
             commit_titles=newly_done_titles_between,
             remaining_message=lambda: remaining_message(workdir),
             fix_call=fix_call,
+            before_retry=lambda: clear_result_file(workdir),
         ),
         on_event=on_event,
         log_file=log_file,

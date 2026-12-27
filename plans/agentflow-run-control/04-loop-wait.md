@@ -90,10 +90,17 @@ type: Plan Step
 - `agentflow-workflows/config.example.toml`: claude の上限のコメントに、`--wait` を付けると利用上限と過負荷はやり直すこと
 - `_plugin/workflow-tools/skills/agentflow-cli/SKILL.md`: `--wait` を付ける場面、`agent_failed` の行、待っている実行を止まったと誤解しないこと
 
+## 実行中に判明した変更
+
+- `result.json` は呼び出しのたびに書き、やり直す直前に `retries.jsonl` へ移す。待っている間に強制終了しても、失敗した呼び出しの結果と費用が残る。
+- 待ち終わったときにも全体の上限を見る。蓋を閉じて端末が眠ると、予定より長く待つことがあるため。
+- 理由の呼び名（「利用上限」など）は画面と `runs` の両方で使うので、`common/retry.py` に置いた。待ちを省くテストのフィクスチャは `agentflow_workflows/conftest.py` に置いた。
+- やり直しを見送って `max_cost`・`max_minutes` で止まったときは、`agent_failed` と同じく `NEXT.md` の引継ぎが次の起動に渡らない。文書とスキルに書いた。
+
 ## 作業単位
 
 - [x] `retries.jsonl` と `waiting` の記録と、`runs`・`core_views` での表示
-- [ ] ループのやり直し、`--wait`、眠らせない処理、`RESULT.json` の片付けと、文書
+- [x] ループのやり直し、`--wait`、眠らせない処理、`RESULT.json` の片付けと、文書
 - [ ] スキル
 
 確認:

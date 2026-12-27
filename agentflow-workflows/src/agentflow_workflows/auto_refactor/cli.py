@@ -9,10 +9,7 @@ import argparse
 import contextlib
 import importlib.util
 import json
-import os
 import posixpath
-import shutil
-import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -45,7 +42,7 @@ from agentflow_workflows.auto_refactor.workspace import (
     submodules,
     unlock,
 )
-from agentflow_workflows.command import PROG
+from agentflow_workflows.command import PROG, keep_awake
 
 # workflow/agentflow-workflows/src/agentflow_workflows/auto_refactor/ から 5 つ上
 UMBRELLA_ROOT = PROJECT_DIR.parents[4]
@@ -220,12 +217,6 @@ def _create_for(args: argparse.Namespace, home: Path, focus: Focus) -> None:
         raise
 
 
-def _keep_awake() -> None:
-    """Mac が放置でスリープすると、無人の実行が止まる。このプロセスが終わるまで防ぐ（蓋を閉じた場合は防げない）。"""
-    if command := shutil.which("caffeinate"):
-        subprocess.Popen([command, "-i", "-w", str(os.getpid())])
-
-
 def _campaign(args: argparse.Namespace) -> int:
     home = resolve_home(args.id, args.home)
     store = Store(args.evidence.expanduser().resolve() / args.id)
@@ -240,7 +231,7 @@ def _campaign(args: argparse.Namespace) -> int:
             raise WorkspaceError(f"キャンペーンがありません: {store.home}")
         else:
             unlock(home)
-        _keep_awake()
+        keep_awake()
         campaign = Campaign(
             open_workspace(home), store, load_scope(), load_gate(), settings, focus=focus
         )
@@ -312,7 +303,7 @@ def _combine(args: argparse.Namespace) -> int:
                 raise WorkspaceError(f"combine の結果がありません: {store.home}")
             locks.enter_context(store.lock())
             unlock(home)
-            _keep_awake()
+            keep_awake()
             combine = Combine(open_workspace(home), store, load_scope(), load_gate())
             state = combine.recheck()
         else:
@@ -322,7 +313,7 @@ def _combine(args: argparse.Namespace) -> int:
             sources = _sources(args, evidence, locks)
             select(sources, excluded)  # 指定の誤りは、クローンを作る前に止める
             locks.enter_context(store.lock())
-            _keep_awake()
+            keep_awake()
             combine = _new_combine(args, store, sources, excluded)
             state = combine.run()
     print(store.home / "report.md")
@@ -339,7 +330,7 @@ def _trial(args: argparse.Namespace) -> int:
             create(args.origin, args.id, base=args.home, at=trial.base_commit())
         else:
             unlock(home)
-        _keep_awake()
+        keep_awake()
         ws = open_workspace(home)
         results = trial.Trial(ws, store, load_scope(), load_gate(), settings).run(
             trial.load_cases(args.cases), review=not args.gate_only

@@ -60,6 +60,7 @@
 - SDK を import しない。SDK 固有の処理は `cores/<name>/` に置く
 - 設定キーを足したら `agentflow-workflows/config.example.toml` のコメントも更新する（キーの説明はそちらが正）
 - `interface.py` を変えたら全コア（`../cores/*/core.py`）と `fake_core.py` を合わせる
+- `loop.py` を変えたら `test_loop_endings.py`（終わり方ごとの画面・終了コード・記録の全体）を流す。期待値が変わるなら、整理ではなく振る舞いの変更として扱う
 - 実行記録のファイル・表示、`--commit` / `--verify` の挙動を変えたら `docs/` の該当文書を更新する
 
 ## テスト

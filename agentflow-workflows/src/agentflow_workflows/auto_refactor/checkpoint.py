@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from agentflow_workflows.auto_refactor import measure, testing
-from agentflow_workflows.auto_refactor.config import GateConfig, Group, Scope
+from agentflow_workflows.auto_refactor.config import GateConfig, Group, Scope, matches
 from agentflow_workflows.auto_refactor.proc import ProcError, run
 from agentflow_workflows.auto_refactor.state import ADOPTED, REVERTED, Cycle, State, write_json
 from agentflow_workflows.auto_refactor.workspace import Workspace, WorkspaceError
@@ -122,6 +122,8 @@ class Checkpoint:
     gate: GateConfig
     # 採用のときに認めた、変えていない行だけの重複の数。指摘の件数が増えても、この分は落とさない。
     joined: int = 0
+    # 最後の検査で流さなかったグループ。読むもの（scope.toml の reads）が開始時のまま。
+    skipped: list[str] = field(default_factory=list)
 
     def _limits(self) -> dict:
         return {"timeout": self.gate.test_timeout_seconds, "jobs": self.gate.jobs}
@@ -137,6 +139,8 @@ class Checkpoint:
         groups = testing.load_groups(self.ws, self.scope)
         if paths:
             groups = testing.affected_groups(self.ws, paths, groups)
+        else:
+            groups = [g for g in groups if not g.reads]  # 要るときは、節目で測る
         tests = testing.baselines(self.ws, groups, runs=self.gate.baseline_runs, **self._limits())
         commands = [] if paths else self.commands()
         broken = [name for name in commands if self._command(name)]
@@ -153,6 +157,16 @@ class Checkpoint:
             return
         print(f"変更前を測ります: テスト {len(groups)} グループ", flush=True)
         with self.ws.at_start():
+            # 2 回・カバレッジ付きの結果は、1 回だけの結果の代わりになる。逆は保存しない。途中で環境が
+            # 壊れて skip になったものが混ざりうるため。
+            known = testing.shared_baselines(
+                self.ws,
+                groups,
+                runs=self.gate.baseline_runs,
+                timeout=self.gate.test_timeout_seconds,
+            )
+            before.tests |= known
+            groups = [group for group in groups if group.name not in known]
             results = testing.run_groups(self.ws, groups, **self._limits())
             broken = [name for name in commands if self._command(name)]
             results, broken = self._confirm(groups, results, broken, {})
@@ -224,7 +238,7 @@ class Checkpoint:
         def wanted(name: str) -> bool:
             return only is None or name in only
 
-        groups = [g for g in testing.load_groups(self.ws, self.scope) if wanted(g.name)]
+        groups = [g for g in self._changed_groups() if wanted(g.name)]
         commands = [name for name in self.commands() if wanted(name)]
         self._complete(before, groups, commands)
         self._tests(before, groups, failures)
@@ -234,6 +248,21 @@ class Checkpoint:
             if name not in before.broken and (problem := self._command(name)):
                 failures.add(name, problem)
         return failures
+
+    def _changed_groups(self) -> list[Group]:
+        """流すグループ。reads を書いたものは、読むものが開始時のままなら結果も変わらないので省く。"""
+        groups = testing.load_groups(self.ws, self.scope)
+        self.skipped = []
+        if not any(group.reads for group in groups):
+            return groups
+        changed = self.ws.changed_since_start()
+        # 宣言が漏れていても、登録された依存から影響が分かるなら流す。
+        affected = {g.name for g in testing.affected_groups(self.ws, changed, groups)}
+        for group in groups:
+            touched = group.name in affected or any(matches(p, group.inputs) for p in changed)
+            if group.reads and not touched:
+                self.skipped.append(group.name)
+        return [group for group in groups if group.name not in self.skipped]
 
     def _tests(self, before: Snapshot, groups: list[Group], failures: Failures) -> None:
         results = testing.run_groups(self.ws, groups, **self._limits())

@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-narrow-baseline: done
-  02-skip-own-tests: in-progress
+  02-skip-own-tests: done
   03-combine-before-merge: todo
   04-small-fixes: todo
   05-measure: todo

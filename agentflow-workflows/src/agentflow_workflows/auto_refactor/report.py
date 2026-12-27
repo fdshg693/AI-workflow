@@ -182,7 +182,7 @@ def render(ws: Workspace, store: Store, state: State) -> str:
     lines += _failures(state)
     lines += _dropped(state)
     if state.uncompared:
-        lines += ["## 節目で比べていないもの（変更前から通らない・揺れる）", ""]
+        lines += ["## 節目で比べていないもの", ""]
         lines += [f"- {_cell(item, 500)}" for item in state.uncompared] + [""]
     notes = [f"- {c.number}: {note}" for c in state.cycles for note in c.notes]
     if notes:

@@ -909,6 +909,15 @@ def test_focused_campaign_measures_the_rest_only_at_a_checkpoint(
     ran.clear()
     state = begin(Script(scout=[answer(NO_DESIGN)], spec=[answer(SKIP)]), max_cycles=2).run()
     assert outcomes(state)[1:] == [("metric", SKIPPED)] and ran == []
+    (tmp_path / "evidence").rename(tmp_path / "second")
+
+    # 読むものが変わらないと宣言したグループは流さず、流していないことを報告に書く。
+    declared = config.Group(OTHER, OTHER, reads=("README.md",))
+    grouped = dataclasses.replace(scope, groups=(declared,))
+    core = accepting(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)])
+    state = begin(core, max_cycles=1).run()
+    assert outcomes(state) == [("metric", ADOPTED)] and OTHER not in ran
+    assert f"{OTHER}: 流していない" in (tmp_path / "evidence/report.md").read_text()
 
 
 def test_damaged_clone_stops_the_checkpoint(ws, start, other_tests, scope, tmp_path):

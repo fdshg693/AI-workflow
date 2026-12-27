@@ -16,6 +16,7 @@ from pathlib import Path
 
 from agentflow_workflows.auto_refactor.config import GateConfig, Target, is_test_path
 from agentflow_workflows.auto_refactor.proc import run
+from agentflow_workflows.auto_refactor.results import Results
 from agentflow_workflows.auto_refactor.workspace import Workspace
 
 # 黙って飛ばされると「指摘なし」に見えるので、先に import できることを確かめる。
@@ -55,12 +56,12 @@ def _enclosing(symbols: list[tuple[int, int, str]], line: int) -> str | None:
 
 def measure(ws: Workspace, gate: GateConfig) -> Measurement:
     """いまのツリーを測る。同じ内容なら前回の結果を使う。失敗した計測は残さない。"""
-    cache = ws.cache / f"metrics-{ws.tree_key()}.json"
-    if cache.is_file():
-        return Measurement(**json.loads(cache.read_text(encoding="utf-8")))
+    results, parts = Results(ws), [list(gate.collectors)]
+    if (saved := results.load("metrics", parts)) is not None:
+        return Measurement(**saved)
     result = _run_analysis(ws, gate.collectors)
     if not result.errors:
-        cache.write_text(json.dumps(asdict(result), ensure_ascii=False), encoding="utf-8")
+        results.save("metrics", parts, asdict(result), share=True)
     return result
 
 

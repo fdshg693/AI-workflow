@@ -9,13 +9,14 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import subprocess
 
 from agentflow_workflows.auto_refactor.config import Group, Scope, matches
 from agentflow_workflows.auto_refactor.proc import kill_marked, run
+from agentflow_workflows.auto_refactor.results import Results
 from agentflow_workflows.auto_refactor.workspace import Workspace
 
 PLUGIN_DIR = Path(__file__).resolve().parent / "pytest_plugin"
@@ -304,20 +305,29 @@ def collect(
 # --- 変更前の結果 ---
 
 
+def _parts(group: Group, runs: int, timeout: float) -> list:
+    return [asdict(group), runs, timeout]
+
+
+def shared_baselines(
+    ws: Workspace, groups: list[Group], *, runs: int, timeout: float
+) -> dict[str, Baseline]:
+    """いまのツリーについて、クローンの外にある ``baselines`` の結果。流さない。"""
+    results = Results(ws)
+    found = {
+        g.name: results.load("tests", _parts(g, runs, timeout), shared_only=True) for g in groups
+    }
+    return {name: Baseline.from_dict(data) for name, data in found.items() if data is not None}
+
+
 def baselines(
     ws: Workspace, groups: list[Group], *, runs: int, timeout: float, jobs: int
 ) -> dict[str, Baseline]:
     """いまのツリーを「変更前」として流す。同じ内容なら前回の結果を使う。"""
-    key = ws.tree_key()
-
-    def cache_file(group: Group) -> Path:
-        name = group.name.replace("/", "_").replace(":", "_")
-        return ws.cache / f"tests-{key}-{runs}-{name}.json"
-
+    results = Results(ws)
     found: dict[str, Baseline] = {}
     for group in groups:
-        if cache_file(group).is_file():
-            data = json.loads(cache_file(group).read_text(encoding="utf-8"))
+        if (data := results.load("tests", _parts(group, runs, timeout))) is not None:
             found[group.name] = Baseline.from_dict(data)
     missing = [group for group in groups if group.name not in found]
     if not missing:
@@ -330,7 +340,7 @@ def baselines(
             if (cov / f"all{i}").mkdir() is None
         ]
         for group in missing:
-            baseline = summarize(group.name, [results[group.name] for results in rounds])
+            baseline = summarize(group.name, [outcome[group.name] for outcome in rounds])
             if group.is_pytest and not baseline.error:
                 source = cov / "all0"
                 if baseline.unstable():
@@ -346,8 +356,9 @@ def baselines(
                 baseline.lines = _covered_lines(ws, source, group)
             found[group.name] = baseline
             if not baseline.error:
-                text = json.dumps(baseline.to_dict(), ensure_ascii=False)
-                cache_file(group).write_text(text, encoding="utf-8")
+                clean = not any(outcome[group.name].failed() for outcome in rounds)
+                parts = _parts(group, runs, timeout)
+                results.save("tests", parts, baseline.to_dict(), share=clean)
     return found
 
 

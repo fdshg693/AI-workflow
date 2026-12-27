@@ -268,7 +268,10 @@ class Campaign:
         except EnvironmentBroken as exc:
             raise Stop("environment", str(exc)) from exc
         finally:
-            self.state.uncompared = self.before.uncompared()
+            self.state.uncompared = self.before.uncompared() + [
+                f"{name}: 流していない（テストが読むものが開始時のまま）"
+                for name in self.checkpoint.skipped
+            ]
         for cycle in removed:
             self._record(cycle)
             write_json(self.store.cycle_dir(cycle.number) / "result.json", asdict(cycle))

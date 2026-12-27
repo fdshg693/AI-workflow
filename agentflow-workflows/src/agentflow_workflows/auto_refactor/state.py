@@ -101,7 +101,7 @@ class State:
     stop_reason: str = ""
     stop_detail: str = ""
     totals: dict = field(default_factory=dict)  # 全体の指標の前後
-    uncompared: list[str] = field(default_factory=list)  # 変更前から通らず、節目で比べないもの
+    uncompared: list[str] = field(default_factory=list)  # 節目で比べないもの
     focus: Focus = ANYWHERE  # 開始時に決め、再開では変えない
 
     @property

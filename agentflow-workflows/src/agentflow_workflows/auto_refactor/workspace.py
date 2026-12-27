@@ -5,7 +5,7 @@
 
 - ``workspace.json`` — 目印。クローン元と、作成時の各リポジトリのコミット
 - ``repo/`` — サブモジュール込みのクローン
-- ``cache/`` — 変更前の計測とテストの結果
+- ``cache/`` — 変更前の計測とテストの結果（ほかのクローンとも使い回すものは ``results.py``）
 - ``fresh/`` — 環境の故障を見分ける間だけ作る、開始時のコミットのクローン
 """
 
@@ -45,6 +45,11 @@ def submodules(root: Path) -> list[str]:
 
 def _split_z(text: str) -> list[str]:
     return [item for item in text.split("\0") if item]
+
+
+def _tree_key(trees: dict[str, str]) -> str:
+    text = "\n".join(f"{repo}={tree}" for repo, tree in trees.items())
+    return hashlib.sha256(text.encode()).hexdigest()[:24]
 
 
 @dataclass(frozen=True)
@@ -160,6 +165,14 @@ class Workspace:
             found |= {self.outer(repo, name) for name in _split_z(done.stdout)}
         return found
 
+    def changed_since_start(self) -> list[str]:
+        """開始時のコミットから変わったパス（全リポジトリ。未コミットのものも）。"""
+        found = []
+        for repo, base in self.commits.items():
+            self.stage(repo)
+            found += [change.path for change in self.changes(repo, base)]
+        return found
+
     def read_at(self, repo: str, rev: str, path: str) -> str | None:
         """rev の時点の内容。無ければ None。"""
         directory = self.repo_dir(repo)
@@ -172,8 +185,15 @@ class Workspace:
 
     def tree_key(self) -> str:
         """全リポジトリのいまの内容を表すキー（キャッシュに使う）。"""
-        trees = [f"{repo}={self.stage(repo)}" for repo in self.repos()]
-        return hashlib.sha256("\n".join(trees).encode()).hexdigest()[:24]
+        return _tree_key({repo: self.stage(repo) for repo in self.repos()})
+
+    def start_key(self) -> str:
+        """開始時のコミットの内容の ``tree_key``。"""
+        trees = {
+            repo: git(self.repo_dir(repo), "rev-parse", "--verify", f"{base}^{{tree}}").strip()
+            for repo, base in self.commits.items()
+        }
+        return _tree_key(trees)
 
     def diff(self, repo: str, *, exclude: list[str] | tuple[str, ...] = ()) -> str:
         """HEAD からいままでの差分（未追跡も）。"""

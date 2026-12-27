@@ -73,6 +73,35 @@ def test_passing_groups_need_no_second_run(point, before, runs, other_tests):
     assert runs == ["used"] * 2 and before.tests[OTHER].first is not None
 
 
+def test_a_declared_group_runs_only_when_its_inputs_change(
+    ws, scope, gate_config, before, runs, edit, other_tests
+):
+    """読むものが開始時のままなら、変更前も変更後も流さない。変われば流し、壊したものは落ちる。"""
+    other_tests(READS_CORE)
+    group = config.Group(OTHER, OTHER, reads=(CORE,))
+    point = Checkpoint(ws, replace(scope, groups=(group,)), gate_config)
+    edit("shapes/report.py", '"total: "', '"total:" + " "')
+    ws.commit("libs", "refactor: unrelated")
+    assert not point.check(before, {OTHER}) and runs == [] and point.skipped == [OTHER]
+    change(ws, edit)
+    assert "test_value" in point.check(before, {OTHER}).problems[0]
+    assert runs == ["used"] * 4 and point.skipped == []
+
+
+def test_a_registered_user_runs_even_if_undeclared(
+    ws, scope, gate_config, before, runs, edit, other_tests
+):
+    """宣言から漏れていても、登録された依存で影響が分かるなら省かない。"""
+    other_tests(READS_CORE)
+    groups = (
+        config.Group(PACKAGE, PACKAGE, used_by=(OTHER,)),
+        config.Group(OTHER, OTHER, reads=("README.md",)),
+    )
+    point = Checkpoint(ws, replace(scope, groups=groups), gate_config)
+    change(ws, edit)
+    assert point.check(before, {OTHER}) and point.skipped == []
+
+
 def test_changing_names_and_flaky_tests_are_not_blamed(
     ws, point, before, edit, other_tests, tmp_path
 ):
@@ -148,6 +177,9 @@ def test_unmeasured_is_not_a_pass(before):
 def test_without_a_target_everything_is_measured_first(point, runs):
     found = point.snapshot([])
     assert set(found.tests) == {PACKAGE, OTHER} and runs == ["used"] * 2
+    group = config.Group(OTHER, OTHER, reads=("README.md",))
+    point.scope = replace(point.scope, groups=(group,))
+    assert set(point.snapshot([]).tests) == {PACKAGE} and runs == ["used"] * 2
 
 
 def test_older_snapshots_count_as_complete(before):

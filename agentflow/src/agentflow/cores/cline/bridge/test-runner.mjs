@@ -105,12 +105,14 @@ test("イベントを text / tool / notice に変換する", async () => {
   state.agent.emit({ type: "assistant-text-delta", text: "ignored" })
   state.agent.emit({ type: "assistant-message", message: { content: [{ type: "text", text: "hi" }, { type: "tool-call" }] } })
   state.agent.emit({ type: "tool-started", toolCall: { toolName: "read_file" } })
+  state.agent.emit({ type: "tool-started", toolCall: { toolName: "read_file", input: { path: "a" } } })
   state.agent.emit({ type: "status-notice", message: "retrying", metadata: { kind: "provider_error_retry" } })
   state.agent.finish({ status: "completed", outputText: "", usage: {}, iterations: 1 })
   await promise
   assert.deepEqual(events, [
     { kind: "text", text: "hi" },
-    { kind: "tool", text: "read_file" },
+    { kind: "tool", text: "read_file" }, // 入力が無ければ項目ごと付けない
+    { kind: "tool", text: "read_file", input: { path: "a" } },
     { kind: "notice", text: "retrying", noticeKind: "provider_error_retry" },
   ])
 })

@@ -30,7 +30,7 @@ function assistantText(message) {
 
 /**
  * @param {object} request  プロトコルの run 要求（prompt / systemPrompt / providerId / modelId / apiKey / baseUrl / limits）
- * @param {{ tools: unknown[], onEvent?: (event: { kind: string, text: string }) => void, AgentClass: Function }} deps
+ * @param {{ tools: unknown[], onEvent?: (event: { kind: string, text: string, input?: unknown }) => void, AgentClass: Function }} deps
  * @returns {{ promise: Promise<object>, abort: (reason?: string) => void }}
  */
 export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
@@ -85,7 +85,11 @@ export function startRun(request, { tools, onEvent = () => {}, AgentClass }) {
       }
       case "tool-started":
         log({ type: "tool-started", toolCall: { toolCallId: event.toolCall?.toolCallId, toolName: event.toolCall?.toolName, input: event.toolCall?.input } })
-        onEvent({ kind: "tool", text: event.toolCall?.toolName ?? "" })
+        onEvent({
+          kind: "tool",
+          text: event.toolCall?.toolName ?? "",
+          ...(event.toolCall?.input === undefined ? {} : { input: event.toolCall.input }),
+        })
         break
       case "tool-finished": {
         log({ type: "tool-finished", content: event.message?.content?.filter((part) => part.type === "tool-result") })

@@ -203,6 +203,24 @@ def test_monitor_events_and_success(tmp_path):
     assert r.text == "answer" and r.extra["items"] == 4 and r.extra["thread_model"] == "m"
 
 
+def test_tool_items_pass_their_input(tmp_path):
+    items = [
+        NS(type="mcpToolCall", tool="search", arguments={"q": "x"}),
+        NS(type="dynamicToolCall", tool="open", arguments={"path": "a"}),
+        NS(type="collabAgentToolCall", tool="spawn", prompt="調べて"),
+        NS(type="collabAgentToolCall", tool="wait", prompt=None),
+    ]
+    events = []
+    handle = FakeHandle([*map(item_done, items), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=events.append)))
+    assert [(e.text, e.data["input"]) for e in events] == [
+        ("search", {"q": "x"}),
+        ("open", {"path": "a"}),
+        ("spawn", "調べて"),
+        ("wait", None),
+    ]
+
+
 def test_item_limit_interrupts(tmp_path):
     handle = FakeHandle(
         [item_done(message("a")), item_done(message("b")), completed("interrupted")]

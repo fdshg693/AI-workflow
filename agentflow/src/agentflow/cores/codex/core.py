@@ -129,7 +129,9 @@ def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
         request.emit("tool", "apply_patch", input=paths)
     elif kind in ("mcpToolCall", "dynamicToolCall", "collabAgentToolCall"):
         name = getattr(item, "tool", None) or getattr(item, "name", None) or kind
-        request.emit("tool", str(name))
+        # collabAgentToolCall には arguments が無く、渡した指示は prompt に入る
+        field_name = "prompt" if kind == "collabAgentToolCall" else "arguments"
+        request.emit("tool", str(name), input=getattr(item, field_name, None))
 
 
 async def monitor(handle: Any, limits: CodexLimits, request: AgentRequest) -> TurnState:

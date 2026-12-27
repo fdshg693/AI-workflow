@@ -67,7 +67,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] 入力の要約を共通層へ移し、画面・`events.jsonl`・`runs show --events` に出す（claude・codex）
-- [ ] cursor・copilot・copilot_cli・cline と codex の MCP などのツールで入力を渡す
+- [x] cursor・copilot・copilot_cli・cline と codex の MCP などのツールで入力を渡す
 - [ ] `result` の `status`、`final` イベント、`runs show --iteration` の最後の応答
 
 ## 進め方

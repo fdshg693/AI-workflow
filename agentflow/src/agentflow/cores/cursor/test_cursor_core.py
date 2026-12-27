@@ -38,7 +38,7 @@ class StubRun:
     def __init__(self):
         self.events = [
             NS(type="system", model=NS(id="init-model")),
-            NS(type="tool_call", name="edit", status="running"),
+            NS(type="tool_call", name="edit", status="running", args={"path": "a.py"}),
             NS(type="tool_call", name="edit", status="completed"),
             NS(type="assistant", message=NS(content=[NS(type="text", text="progress")])),
             NS(type="usage", usage=token_usage(10)),
@@ -211,6 +211,7 @@ def test_fresh_agent_and_access_specific_tools(stub, request_data):
         ("tool", "edit"),
         ("text", "progress"),
     ]
+    assert events[1].data == {"input": {"path": "a.py"}}
 
 
 @pytest.mark.parametrize(

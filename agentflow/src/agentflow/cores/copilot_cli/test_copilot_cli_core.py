@@ -278,6 +278,9 @@ def test_run_real_output(fake):
     assert [e.data["session_id"] for e in fake.events if e.kind == "session"] == [sent, sent]
     kinds = [(e.kind, e.text) for e in fake.events if e.kind != "session"]
     assert kinds[:2] == [("tool", "view"), ("text", "alpha")]
+    assert [e.data for e in fake.events if e.kind == "tool"] == [
+        {"input": {"path": "/work/input.txt"}}
+    ]
     assert kinds[-1][0] == "result" and kinds[-1][1].startswith("success turns=2")
 
 

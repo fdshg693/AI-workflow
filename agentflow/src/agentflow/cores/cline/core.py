@@ -276,7 +276,9 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         kind, text = event.get("kind"), str(event.get("text") or "")
         if kind == "text":
             request.emit("text", text)
-        elif kind in ("tool", "tool_error"):
+        elif kind == "tool":
+            request.emit("tool", text, input=event.get("input"))
+        elif kind == "tool_error":
             request.emit("tool", text)
         elif kind == "notice":  # プロバイダの一時エラーでのリトライなど
             request.emit("text", f"[cline] {text}", notice=event.get("noticeKind"))

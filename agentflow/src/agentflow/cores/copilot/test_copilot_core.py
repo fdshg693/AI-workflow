@@ -131,7 +131,7 @@ def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
         event(
             "assistant.usage", model="actual", input_tokens=5, output_tokens=7, finish_reason=None
         ),
-        event("tool.execution_start", tool_name="view"),
+        event("tool.execution_start", tool_name="view", arguments={"path": "a.py"}),
         event("assistant.turn_start"),
         event(
             "assistant.usage", model="actual", input_tokens=3, output_tokens=2, finish_reason="stop"
@@ -155,6 +155,7 @@ def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
         ("text", " world"),
         ("result", "completed"),
     ]
+    assert [e.data for e in observed if e.kind == "tool"] == [{"input": {"path": "a.py"}}]
     assert sdk.starts == [(None, True)]
     args = sdk.creates[0]
     assert "session_id" not in args

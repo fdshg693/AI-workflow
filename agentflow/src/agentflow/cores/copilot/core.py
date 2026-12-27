@@ -224,7 +224,7 @@ class _RunState:
                 if streamed is None:
                     request.emit("text", data.content)
         elif kind == "tool.execution_start":
-            request.emit("tool", data.tool_name)
+            request.emit("tool", data.tool_name, input=data.arguments)
         elif kind == "session.idle" and getattr(data, "aborted", False) and not event.agent_id:
             return "failed", "aborted"
         elif kind == "session.error":

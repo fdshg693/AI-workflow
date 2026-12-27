@@ -303,7 +303,8 @@ class _RunState:
             if self.usage().get("total_tokens", 0) >= limits.max_total_tokens:
                 return "max_total_tokens"
         elif kind == "tool.execution_start":
-            self.request.emit("tool", str(data.get("toolName") or "?"))
+            name = str(data.get("toolName") or "?")
+            self.request.emit("tool", name, input=data.get("arguments"))
         elif kind == "tool.execution_complete" and data.get("success") is False:
             self.tool_failures += 1
         elif kind in ("session.error", "session.warning") and data.get("message"):

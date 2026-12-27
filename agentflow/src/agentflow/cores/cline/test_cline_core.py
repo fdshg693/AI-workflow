@@ -47,7 +47,7 @@ FAKE_BRIDGE = textwrap.dedent(
     send({"type": "event", "id": rid, "kind": "session", "sessionId": "ss", "text": ""})
     send({"type": "error", "id": None, "message": "noise"})
     send({"type": "event", "id": "other", "kind": "text", "text": "not mine"})
-    send({"type": "event", "id": rid, "kind": "tool", "text": "read_file"})
+    send({"type": "event", "id": rid, "kind": "tool", "text": "read_file", "input": {"path": "a.py"}})
     send({"type": "event", "id": rid, "kind": "notice", "text": "retrying", "noticeKind": "provider_error_retry"})
     send({"type": "event", "id": rid, "kind": "text", "text": "hello"})
     send({"type": "event", "id": rid, "kind": "tool_error", "text": "read_file: denied"})
@@ -216,6 +216,7 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
         ("text", "hello"),
         ("tool", "read_file: denied"),
     ]
+    assert [e.data for e in events if e.kind == "tool"] == [{"input": {"path": "a.py"}}, {}]
     assert events[-1].kind == "result"
 
     run_msg, eof = received()

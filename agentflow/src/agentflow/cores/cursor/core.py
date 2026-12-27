@@ -191,7 +191,7 @@ class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
                                 streamed_text.append(text)
                                 request.emit("text", text)
                     elif kind == "tool_call" and message.status == "running" and message.name:
-                        request.emit("tool", message.name)
+                        request.emit("tool", message.name, input=message.args)
             if limit is None:
                 sdk_result = await run.wait()
                 cost = await billed_cost(agent)

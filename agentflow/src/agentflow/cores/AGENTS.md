@@ -31,7 +31,7 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 進捗のイベントで守ること（種類の一覧は `AgentEvent` の docstring）:
 
 - `tool`: ツールの入力を加工せずに `input=` で渡す。1 行の短い要約にするのは共通層。差分の本文のように対象を表さない大きな中身しか無いときは、パスなどの対象だけを渡す
-- `tool_result`: ツール名と、`output=`（結果を 1 つの文字列にしたもの）・`is_error=` を渡す。結果が空でも流す。文字列にするのはコア（文字の部分をつなぎ、画像などは `[image]` のような種類名に置き換え、構造しか無い結果は JSON にする）、短い 1 行に縮めるのは共通層
+- `tool_result`: ツール名と、`output=`（結果を 1 つの文字列にしたもの）・`is_error=` を渡す。結果が空でも流す。文字列にするのはコア（文字の部分をつなぎ、画像などは `[image]` のような種類名に置き換え、構造しか無い結果は JSON にする。部品は [`tool_output.py`](../common/tool_output.py)）、短い 1 行に縮めるのは共通層
 - `result`: `status=` に、返す `AgentResult.status` と同じ値を付ける
 - `final`（最後の応答）: コアは流さない。共通層が `AgentResult.text` から流す
 

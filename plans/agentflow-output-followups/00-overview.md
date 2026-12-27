@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-agy-input: done
   03-copilot-text: done
   04-tool-result: done
-  05-tool-result-cores: todo
+  05-tool-result-cores: in-progress
   99-wrap-up: todo
 ---
 

@@ -21,6 +21,7 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
 from agentflow.common.paths import core_home
+from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -112,8 +113,33 @@ def normalize_usage(total: Any) -> dict[str, int]:
     }
 
 
+def _tool_output(item: Any, kind: str) -> tuple[str, bool]:
+    """完了した item から、結果の文字列と、失敗したかを取る。"""
+    status = _value(getattr(item, "status", None))
+    failed = declared = status in ("failed", "declined")
+    if kind == "fileChange":
+        return str(status or ""), failed  # 差分の本文は渡さない
+    if kind == "commandExecution":
+        output = getattr(item, "aggregated_output", None) or ""
+        if exit_code := getattr(item, "exit_code", None):
+            return f"exit code {exit_code}\n{output}", True
+    elif kind == "mcpToolCall":
+        if error := getattr(item, "error", None):
+            return error.message, True
+        result = getattr(item, "result", None)
+        output = output_text(getattr(result, "content", None))
+        output = output or output_text(getattr(result, "structured_content", None))
+    else:  # dynamicToolCall
+        blocks = getattr(item, "content_items", None) or []
+        output = output_text([block.model_dump(mode="json") for block in blocks])
+        failed = failed or getattr(item, "success", None) is False
+    return output or (str(status) if declared else ""), failed
+
+
 def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
+    """item は完了時に 1 回だけ届くので、ツールの呼び出しと結果を続けて流す。"""
     kind = getattr(item, "type", None)
+    name = None
     if kind == "agentMessage":
         text = getattr(item, "text", "") or ""
         if text:
@@ -122,16 +148,22 @@ def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
                 state.final_text = text
             request.emit("text", text)
     elif kind == "commandExecution":
-        request.emit("tool", "exec", input=getattr(item, "command", None))
+        name = "exec"
+        request.emit("tool", name, input=getattr(item, "command", None))
     elif kind == "fileChange":
         paths = [getattr(c, "path", str(c)) for c in getattr(item, "changes", None) or []]
         # changes には差分の本文も入っているので、パスだけを渡す
-        request.emit("tool", "apply_patch", input=paths)
+        name = "apply_patch"
+        request.emit("tool", name, input=paths)
     elif kind in ("mcpToolCall", "dynamicToolCall", "collabAgentToolCall"):
-        name = getattr(item, "tool", None) or getattr(item, "name", None) or kind
+        name = str(getattr(item, "tool", None) or getattr(item, "name", None) or kind)
         # collabAgentToolCall には arguments が無く、渡した指示は prompt に入る
         field_name = "prompt" if kind == "collabAgentToolCall" else "arguments"
-        request.emit("tool", str(name), input=getattr(item, field_name, None))
+        request.emit("tool", name, input=getattr(item, field_name, None))
+    # collabAgentToolCall には、結果に当たる項目が無い
+    if name is not None and kind != "collabAgentToolCall":
+        output, is_error = _tool_output(item, kind)
+        request.emit("tool_result", name, output=output, is_error=is_error)
 
 
 async def monitor(handle: Any, limits: CodexLimits, request: AgentRequest) -> TurnState:

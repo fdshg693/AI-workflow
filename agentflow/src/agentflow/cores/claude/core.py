@@ -23,6 +23,7 @@ from agentflow.common.interface import (
     CoreCapabilities,
     ErrorKind,
 )
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -47,19 +48,6 @@ LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
 DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
 # アカウントに繋いだ claude.ai のコネクタ（Gmail など）を外す。setting_sources=[] では外れない。
 NO_CONNECTORS = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
-
-# 対応する呼び出しが見つからない結果に付けるツール名
-UNKNOWN_TOOL = "（不明なツール）"
-
-
-def result_text(content: str | list[dict[str, Any]] | None) -> str:
-    """ツールの結果を 1 つの文字列にする。画像など文字でないブロックは種類名に置き換える。"""
-    if content is None or isinstance(content, str):
-        return content or ""
-    return "\n".join(
-        str(block.get("text") or "") if block.get("type") == "text" else f"[{block.get('type')}]"
-        for block in content
-    )
 
 
 @dataclass(frozen=True)
@@ -380,7 +368,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                             request.emit(
                                 "tool_result",
                                 tool_names.get(block.tool_use_id, UNKNOWN_TOOL),
-                                output=result_text(block.content),
+                                output=output_text(block.content),
                                 is_error=bool(block.is_error),
                             )
                 elif isinstance(message, sdk.RateLimitEvent):

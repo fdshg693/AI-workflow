@@ -164,8 +164,18 @@ def test_thread_config():
 
 
 def test_monitor_events_and_success(tmp_path):
-    cmd = NS(type="commandExecution", command="/bin/zsh -lc 'cat a.txt'")
-    patch = NS(type="fileChange", changes=[NS(path=str(tmp_path / "b.txt"), diff="+body")])
+    cmd = NS(
+        type="commandExecution",
+        command="/bin/zsh -lc 'cat a.txt'",
+        status=NS(value="completed"),
+        aggregated_output="body of a",
+        exit_code=0,
+    )
+    patch = NS(
+        type="fileChange",
+        changes=[NS(path=str(tmp_path / "b.txt"), diff="+body")],
+        status=NS(value="completed"),
+    )
     events_seen = []
     handle = FakeHandle(
         [
@@ -185,12 +195,18 @@ def test_monitor_events_and_success(tmp_path):
     assert [(e.kind, e.text) for e in events_seen] == [
         ("text", "考え中"),
         ("tool", "exec"),
+        ("tool_result", "exec"),
         ("tool", "apply_patch"),
+        ("tool_result", "apply_patch"),
         ("text", "answer"),
     ]
     assert [e.data["input"] for e in events_seen if e.kind == "tool"] == [
         "/bin/zsh -lc 'cat a.txt'",
         [str(tmp_path / "b.txt")],
+    ]
+    assert [e.data for e in events_seen if e.kind == "tool_result"] == [
+        {"output": "body of a", "is_error": False},
+        {"output": "completed", "is_error": False},
     ]
     r = finish(state, tmp_path)
     assert (r.status, r.terminal_reason, r.model, r.session_id) == (
@@ -203,6 +219,62 @@ def test_monitor_events_and_success(tmp_path):
     assert r.text == "answer" and r.extra["items"] == 4 and r.extra["thread_model"] == "m"
 
 
+COMMAND = {"type": "commandExecution", "command": "x", "status": NS(value="failed")}
+MCP = {"type": "mcpToolCall", "tool": "search", "arguments": {}, "status": NS(value="completed")}
+DYNAMIC = {
+    "type": "dynamicToolCall",
+    "tool": "dyn",
+    "arguments": {},
+    "status": NS(value="completed"),
+}
+
+
+def block(**fields):
+    return NS(model_dump=lambda mode: fields)
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        (
+            NS(**COMMAND, aggregated_output="no such file", exit_code=2),
+            ("exit code 2\nno such file", True),
+        ),
+        (NS(**{**COMMAND, "status": NS(value="declined")}, exit_code=None), ("declined", True)),
+        (
+            NS(**MCP, result=NS(content=[{"type": "text", "text": "hit"}, {"type": "image"}])),
+            ("hit\n[image]", False),
+        ),
+        (NS(**MCP, result=NS(content=[], structured_content={"n": 1})), ('{"n": 1}', False)),
+        (NS(**MCP, result=None, error=NS(message="boom")), ("boom", True)),
+        (
+            NS(
+                **DYNAMIC,
+                content_items=[block(type="inputText", text="a"), block(type="inputImage")],
+            ),
+            ("a\n[inputImage]", False),
+        ),
+        (NS(**DYNAMIC, content_items=None, success=False), ("", True)),
+        (NS(type="fileChange", changes=[], status=NS(value="failed")), ("failed", True)),
+    ],
+)
+def test_tool_result_of_each_item(tmp_path, item, expected):
+    seen = []
+    handle = FakeHandle([item_done(item), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=seen.append)))
+    assert [e.kind for e in seen] == ["tool", "tool_result"]
+    assert seen[1].text == seen[0].text
+    assert (seen[1].data["output"], seen[1].data["is_error"]) == expected
+
+
+def test_subagent_call_has_no_tool_result(tmp_path):
+    seen = []
+    item = NS(type="collabAgentToolCall", tool="spawn", prompt="p", status=NS(value="completed"))
+    handle = FakeHandle([item_done(item), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=seen.append)))
+    assert [(e.kind, e.text) for e in seen] == [("tool", "spawn")]
+
+
 def test_tool_items_pass_their_input(tmp_path):
     items = [
         NS(type="mcpToolCall", tool="search", arguments={"q": "x"}),
@@ -213,7 +285,7 @@ def test_tool_items_pass_their_input(tmp_path):
     events = []
     handle = FakeHandle([*map(item_done, items), completed()])
     asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=events.append)))
-    assert [(e.text, e.data["input"]) for e in events] == [
+    assert [(e.text, e.data["input"]) for e in events if e.kind == "tool"] == [
         ("search", {"q": "x"}),
         ("open", {"path": "a"}),
         ("spawn", "調べて"),

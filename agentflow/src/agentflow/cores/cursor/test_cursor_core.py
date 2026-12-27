@@ -39,7 +39,8 @@ class StubRun:
         self.events = [
             NS(type="system", model=NS(id="init-model")),
             NS(type="tool_call", name="edit", status="running", args={"path": "a.py"}),
-            NS(type="tool_call", name="edit", status="completed"),
+            NS(type="tool_call", name="edit", status="completed", result={"added": 1}),
+            NS(type="tool_call", name="read", status="error", result="not found"),
             NS(type="assistant", message=NS(content=[NS(type="text", text="progress")])),
             NS(type="usage", usage=token_usage(10)),
         ]
@@ -207,11 +208,17 @@ def test_fresh_agent_and_access_specific_tools(stub, request_data):
     assert first.cost_usd == 0.125
     assert first.model == "resolved-model"
     assert first.extra["run_id"] == "run"
-    assert [(event.kind, event.text) for event in events if event.kind != "session"][:2] == [
+    assert [(event.kind, event.text) for event in events if event.kind != "session"][:4] == [
         ("tool", "edit"),
+        ("tool_result", "edit"),
+        ("tool_result", "read"),
         ("text", "progress"),
     ]
     assert events[1].data == {"input": {"path": "a.py"}}
+    assert [event.data for event in events if event.kind == "tool_result"][:2] == [
+        {"output": '{"added": 1}', "is_error": False},
+        {"output": "not found", "is_error": True},
+    ]
     assert events[-1].kind == "result" and events[-1].data == {"status": "success"}
 
 

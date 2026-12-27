@@ -17,6 +17,7 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -193,6 +194,8 @@ class _RunState:
     text: str = ""
     deltas: dict[str, list[str]] = field(default_factory=dict)  # まだ完成していない応答の断片
     partial_emitted: bool = False
+    # 結果には ID しか無いので、呼び出しから名前を引く（並行した呼び出しは、違う順で終わることがある）
+    tool_names: dict[str, str] = field(default_factory=dict)
 
     def observe(self, event: Any, request: AgentRequest) -> tuple[Status, str] | None:
         kind, data = event.type.value, event.data
@@ -225,7 +228,18 @@ class _RunState:
             if text:
                 request.emit("text", text)
         elif kind == "tool.execution_start":
+            self.tool_names[data.tool_call_id] = data.tool_name
             request.emit("tool", data.tool_name, input=data.arguments)
+        elif kind == "tool.execution_complete":
+            output = data.result.content if data.result is not None else ""
+            if not data.success and data.error is not None:
+                output = data.error.message or output
+            request.emit(
+                "tool_result",
+                self.tool_names.get(data.tool_call_id, UNKNOWN_TOOL),
+                output=output,
+                is_error=not data.success,
+            )
         elif kind == "session.idle" and getattr(data, "aborted", False) and not event.agent_id:
             return "failed", "aborted"
         elif kind == "session.error":

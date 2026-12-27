@@ -16,6 +16,7 @@ Codex SDK を包み、`CORE` を公開する。コア共通の約束・確認の
 - 保護は事後検査だけ（`protection = post-check`）。`thread_start(config=)` で入れた PreToolUse フックは「未信頼」として実行されない。事後検査で戻せるのは書き換えだけで、シェルでの `todo.json` の読み取りは防げない
 - `limits.codex`: `max_items`（`item/completed` の数）/ `max_total_tokens`（`thread/tokenUsage/updated` の `total.total_tokens`）。超えたら `interrupt()` して `limit_exceeded`。USD は取れないので `cost_usd` は常に null、`num_turns` も null（item 数は `extra.items`）
 - タイムアウトは共通層が `thread_start` からターン完了までをまとめて強制する。キャンセル時は遮蔽したスコープで `interrupt()` と app-server の終了をする
+- ツールの結果: `item/completed` に入力と結果が同時に入っているので、`tool` と `tool_result` を続けて流す。コマンドは標準出力と標準エラーをまとめた `aggregated_output`（終了コードが 0 以外なら先頭に `exit code N`）、ファイルの変更は差分を渡さず状態（`completed` / `failed` / `declined`）だけ。サブエージェントの呼び出し（`collabAgentToolCall`）は出力に当たる項目が無いので、結果を流さない。実 API では未確認
 - `turn.status` が `completed` なら `success`、`failed` / `interrupted` は `failed`、`turn/completed` が来なければ `failed`（`no_result`）。`model` は `model/rerouted` があればその先、無ければ `thread.read()` のモデル
 - 専用の `<ログディレクトリ>/codex_home` に rollout を保存し、`CODEX_HOME` と `CODEX_SQLITE_HOME` を子プロセスに指定する。`extra.codex_home` に場所を記録する。プロンプトやツール結果を含むため取り扱いに注意する
 - 認証は専用 home で独立して `codex login` を行う。`provider` を付けたエイリアスは起動時にエラー

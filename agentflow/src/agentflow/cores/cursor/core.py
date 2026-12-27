@@ -11,6 +11,7 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 
 if TYPE_CHECKING:
@@ -192,6 +193,13 @@ class CursorCore(Core[dict, NoReturn, CursorLimits, CursorOptions]):
                                 request.emit("text", text)
                     elif kind == "tool_call" and message.status == "running" and message.name:
                         request.emit("tool", message.name, input=message.args)
+                    elif kind == "tool_call" and message.status in ("completed", "error"):
+                        request.emit(
+                            "tool_result",
+                            message.name or UNKNOWN_TOOL,
+                            output=output_text(message.result),
+                            is_error=message.status == "error",
+                        )
             if limit is None:
                 sdk_result = await run.wait()
                 cost = await billed_cost(agent)

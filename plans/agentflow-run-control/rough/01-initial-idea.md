@@ -1,6 +1,6 @@
 ---
 type: Rough Plan
-status: drafting
+status: promoted
 ---
 
 # 待つ・止める・聞き直す処理の共通化 ラフプラン

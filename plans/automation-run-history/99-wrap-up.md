@@ -10,6 +10,7 @@ type: Plan Step
 
 - [ ] `agent-log-archive-upload` が `export incomplete` で失敗し続けている（プラン作成時、終了コード 2）
 - [ ] 動かなかった回は自動では分からない（対象外にした）
+- [ ] Step 1 の残りの確認: 2026-12-28 以降の 14:00 の回の後に `timer history` を見て、`agent-log-archive-upload` が「スケジューラー」の起動として残っていること
 - [ ] Windows と Linux は自動テストだけで、実機では確認していない（再同期の後、起動元が「スケジューラー」と記録されること）
 
 ## 完了記録

@@ -77,7 +77,7 @@ type: Plan Step
 
 - [x] コアの新しいメソッドと、`auto_refactor` の `call_cap` の載せ替え
 - [x] ループの判定・2 つの引数・起動時に断る処理と、文書
-- [ ] スキルと backlog
+- [x] スキルと backlog
 
 確認:
 

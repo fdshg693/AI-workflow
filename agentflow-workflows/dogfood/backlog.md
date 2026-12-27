@@ -11,7 +11,6 @@
 - **agy の途中の発話を、中断した回にも残す** — 応答が終わるまで溜めるので、タイムアウトした回の本文が画面と記録から消える。copilot コアの `emit_partial` と同じく、キャンセル時に溜めた分を 1 回流す（場所は `_flush_pending_tools` を呼んでいる `finally`）
 - **claude コアの検索の拒否を、保護ファイルが検索範囲にあるときだけにする** — `protected_hit()` はファイル名と glob だけを比べるので、`config.toml` が作業ディレクトリの外にあっても `**/*` の Glob を拒否する。sonnet の実行で最初の Glob が拒否された（エージェントは直接 Read して続けた）。`path` を基点に範囲を決め、`..` を含む pattern は今のまま止める。範囲の中にある `todo.json` などへの拒否は変えない
 - **ツールの結果を実モデルで見る（cursor・copilot・codex・cline）** — 単体テストだけで、実モデルでは未確認。それぞれのコアを次に使う回で `runs show <run_id> --iteration N --events` を見て、結果の行と中身が出ていれば消す。このためだけに走らせなくてよい
-- **ワークフロー全体のコスト上限** — 1 呼び出しの `max_budget_usd` しか無い。`--max-total-cost-usd` で実行全体を止めたい
 - **中断した実行の再開** — `--resume <run_id>` で同じ worktree・todo.json から続ける
 - **振り返りの反復** — 実行の最後にエージェント自身に「やりにくかった点」を書かせる（自己申告なので findings の補助として扱う）
 - **検証の失敗の扱い** — 今は記録とプロンプトへの注入だけ。止めるか・前進判定に使うかを findings を見て決める。sonnet・terra の 26 実行で出た fail 8 反復は、どれもモデルの誤りではなかった（タスクの順番 4・検査の欠陥 3・不安定なテスト 1。[比較](model-comparison.md)）。fail で止める前に、下の「start で検証を base に流す」を先にやる
@@ -40,3 +39,4 @@ haiku（simple 役割）で取った 2026-12-02〜03 の findings 4 件は、結
 - `runs show` のトークンをキャッシュの読み取りと分けて出す — 新規の入力・キャッシュの読み取り・出力にそろえて、冒頭の合計と `--iteration` に出した（[比較](model-comparison.md)）。同じコミット
 - todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる — 起動する人が選ぶものを `LoopOptions`、ワークフローが渡す処理を `LoopHooks` にまとめた。選択肢を足すときに直すのは `command.py`・`LoopOptions`・使う処理の 3 か所（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）。コミット「refactor(agentflow): group run_loop arguments into LoopOptions and LoopHooks」
 - `common/loop.py` の `_iterate` を分割する — 状態を持つ内部クラス `_Loop` とメソッドに分けた。終わり方ごとの検査（`test_loop_endings.py`）を先に作り、前後で同じことを確かめた。コミット「refactor(agentflow): split the loop body into a stateful _Loop class」
+- ワークフロー全体のコスト上限 — `--max-total-cost-usd`（claude だけ）と `--max-total-minutes`（全コア）を足した。次の反復を始める前に判定し、`max_cost`・`max_minutes` で止める。コミット「feat(agentflow): stop a loop at a total cost or time limit」

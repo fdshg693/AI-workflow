@@ -130,6 +130,11 @@ def _parser() -> argparse.ArgumentParser:
     test = commands.add_parser("test", help="クローンの中でテストを流す")
     test.add_argument("id")
     test.add_argument("groups", nargs="*", help="グループ名（省くと全部）")
+    test.add_argument(
+        "--undeclared",
+        action="store_true",
+        help="自分のフォルダと scope.toml の reads の外で開いたファイルを挙げる（あれば終了コード 1）",
+    )
 
     measured = commands.add_parser("measure", help="クローンの静的解析を流す")
     measured.add_argument("id")
@@ -272,13 +277,19 @@ def _list(home: Path) -> int:
     return 0
 
 
-def _test(ws: Workspace, names: list[str]) -> int:
+def _test(ws: Workspace, names: list[str], *, trace: bool = False) -> int:
     config = load_gate()
     groups = testing.load_groups(ws, load_scope())
     if unknown := set(names) - {group.name for group in groups}:
         raise ConfigError(f"知らないグループ: {', '.join(sorted(unknown))}")
     chosen = [group for group in groups if not names or group.name in names]
-    results = testing.run_groups(ws, chosen, timeout=config.test_timeout_seconds, jobs=config.jobs)
+    if trace and (other := [group.name for group in chosen if not group.is_pytest]):
+        raise ConfigError(
+            f"開いたファイルを記録できるのは pytest のグループだけ: {', '.join(other)}"
+        )
+    results = testing.run_groups(
+        ws, chosen, timeout=config.test_timeout_seconds, jobs=config.jobs, trace=trace
+    )
     failed = False
     for result in sorted(results.values(), key=lambda r: -r.seconds):
         ok = result.exit in testing.OK_EXITS
@@ -287,6 +298,11 @@ def _test(ws: Workspace, names: list[str]) -> int:
         print(f"{result.seconds:6.1f}s {status} {result.group}: {len(result.outcomes)} 件")
         if not ok:
             print("\n".join(f"    {test}" for test in sorted(result.failed())) or result.log)
+    for group in chosen if trace else []:
+        if outside := testing.undeclared(ws, group, results[group.name].opened):
+            failed = True
+            print(f"{group.name}: 宣言の外で開いたファイル {len(outside)} 件")
+            print("\n".join(f"    {path}" for path in outside))
     return int(failed)
 
 
@@ -358,7 +374,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ws.reset()
             return 0
         if args.command == "test":
-            return _test(ws, args.groups)
+            return _test(ws, args.groups, trace=args.undeclared)
         if args.command == "measure":
             return _measure(ws)
         return _gate(ws, args)

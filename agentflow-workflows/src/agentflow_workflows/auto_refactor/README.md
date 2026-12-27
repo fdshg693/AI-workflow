@@ -74,6 +74,7 @@ just auto-refactor run a3 --package tools/textgraph --problem temp/problem.md
 ```sh
 just auto-refactor create demo              # クローンを作り、依存を入れる（約 25 秒）
 just auto-refactor test demo                # クローンの中で全テスト（グループ名で絞れる）
+just auto-refactor test demo workflow/agentflow-workflows --undeclared   # scope.toml の reads の外で開いたファイルを挙げる
 just auto-refactor gate demo --spec spec.json --out result.json
 just auto-refactor gate demo --spec spec.json --commit <SHA>   # コミットを親と比べる
 just auto-refactor list                     # クローンごとの、未コミットの変更と、作ったあとに増えたコミットの数

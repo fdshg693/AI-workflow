@@ -145,6 +145,21 @@ class Workspace:
             for status, path in zip(items[::2], items[1::2], strict=True)
         ]
 
+    def ignored(self, paths: set[str]) -> set[str]:
+        """paths のうち、gitignore されたもの。"""
+        by_repo: dict[str, list[str]] = {}
+        for path in paths:
+            repo = self.repo_of(path)
+            by_repo.setdefault(repo, []).append(self.inner(repo, path))
+        found: set[str] = set()
+        for repo, names in by_repo.items():
+            args = ["git", "check-ignore", "-z", "--stdin"]
+            done = run(args, self.repo_dir(repo), stdin="\0".join(names), check=False)
+            if done.returncode not in (0, 1):  # 1 は「1 つも無い」
+                raise WorkspaceError(f"gitignore を調べられません: {repo}: {done.stderr.strip()}")
+            found |= {self.outer(repo, name) for name in _split_z(done.stdout)}
+        return found
+
     def read_at(self, repo: str, rev: str, path: str) -> str | None:
         """rev の時点の内容。無ければ None。"""
         directory = self.repo_dir(repo)

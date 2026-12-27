@@ -14,7 +14,7 @@ from pathlib import Path
 
 import subprocess
 
-from agentflow_workflows.auto_refactor.config import Group, Scope
+from agentflow_workflows.auto_refactor.config import Group, Scope, matches
 from agentflow_workflows.auto_refactor.proc import kill_marked, run
 from agentflow_workflows.auto_refactor.workspace import Workspace
 
@@ -32,6 +32,7 @@ class GroupResult:
     outcomes: dict[str, str]
     seconds: float
     log: str = ""
+    opened: set[str] = field(default_factory=set)  # 開いたファイル（trace のときだけ。絶対パス）
 
     @property
     def completed(self) -> bool:
@@ -180,14 +181,19 @@ def run_group(
     fail_fast: bool = False,
     coverage_dir: Path | None = None,
     python_path: list[Path] | None = None,
+    trace: bool = False,
 ) -> GroupResult:
-    """グループを 1 回流す。root を渡すと、クローンの写しの中で流す。"""
+    """グループを 1 回流す。root を渡すと、クローンの写しの中で流す。trace で、開いたファイルを記録する。"""
     # /var のリンクではなく実パスを使い、同時に流す別のグループと分ける。
     scratch = Path(tempfile.mkdtemp(prefix="auto-refactor-")).resolve()
     tmp = scratch / "tmp"
     tmp.mkdir()
     report = scratch / "report.json"
     env = ws.env(TMPDIR=str(tmp), AR_REPORT=str(report))
+    opened_dir = scratch / "opened"
+    if trace:
+        opened_dir.mkdir()
+        env["AR_OPENED"] = str(opened_dir)
     if group.is_pytest:
         env["PYTHONPATH"] = ":".join(str(p) for p in [*(python_path or []), PLUGIN_DIR])
         args = _command(ws, group)
@@ -223,9 +229,12 @@ def run_group(
         else:
             outcomes = {COMMAND_ID: "passed" if code == 0 else "failed"}
             code = code if code in (0, TIMEOUT) else FAILED_EXIT
+        opened = {
+            path for file in opened_dir.glob("*.json") for path in json.loads(file.read_text())
+        }
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    return GroupResult(group.name, code, outcomes, time.monotonic() - started, log)
+    return GroupResult(group.name, code, outcomes, time.monotonic() - started, log, opened)
 
 
 def run_groups(
@@ -235,6 +244,7 @@ def run_groups(
     timeout: float,
     jobs: int,
     coverage_dir: Path | None = None,
+    trace: bool = False,
 ) -> dict[str, GroupResult]:
     """グループを並列に流し、分割したものは 1 つの結果にまとめる。"""
     tasks = [(group, files) for group in groups for files in _shards(ws.root, group)]
@@ -242,7 +252,12 @@ def run_groups(
         parts = list(
             pool.map(
                 lambda task: run_group(
-                    ws, task[0], files=task[1], timeout=timeout, coverage_dir=coverage_dir
+                    ws,
+                    task[0],
+                    files=task[1],
+                    timeout=timeout,
+                    coverage_dir=coverage_dir,
+                    trace=trace,
                 ),
                 tasks,
             )
@@ -254,11 +269,23 @@ def run_groups(
             continue
         whole = merged[part.group]
         whole.outcomes |= part.outcomes
+        whole.opened |= part.opened
         whole.seconds = max(whole.seconds, part.seconds)
         whole.log += part.log
         if part.exit not in OK_EXITS and (whole.completed or not part.completed):
             whole.exit = part.exit  # 途中で止まったものを、失敗より優先して残す
     return merged
+
+
+def undeclared(ws: Workspace, group: Group, opened: set[str]) -> list[str]:
+    """opened のうち、クローンの中で、group の dir と reads の外にあるもの。
+
+    gitignore されたもの（``.venv`` や ``*.egg-info``）は、採用のコミットに入らないので除く。
+    """
+    paths = {Path(name).resolve() for name in opened}
+    inside = {p.relative_to(ws.root).as_posix() for p in paths if p.is_relative_to(ws.root)}
+    outside = {path for path in inside if not matches(path, group.inputs)}
+    return sorted(outside - ws.ignored(outside))
 
 
 def collect(

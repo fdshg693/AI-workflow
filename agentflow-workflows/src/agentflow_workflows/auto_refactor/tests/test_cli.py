@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 
 import pytest
 
 from agentflow_workflows.auto_refactor import cli
-from agentflow_workflows.auto_refactor.config import PROJECT_DIR, load_gate
+from agentflow_workflows.auto_refactor.config import PROJECT_DIR, Group, load_gate
 
-from .conftest import PACKAGE, commit
+from .conftest import OTHER, PACKAGE, commit
 from .test_samples import CLASSIFY, GOOD_CLASSIFY
 
 
@@ -79,3 +80,23 @@ def test_help_and_real_settings():
         cli.main(["--help"])
     assert done.value.code == 0
     assert load_gate().jobs >= 1
+
+
+def test_undeclared_files_are_listed(ws, run, scope, monkeypatch, other_tests, capsys):
+    """宣言の外を読むと挙がる。import だけのものも挙がり、宣言すれば挙がらない。"""
+    other_tests(
+        "def test_read():\n"
+        f"    import sys; sys.path.insert(0, {PACKAGE!r})\n"
+        "    import shapes.report\n"
+        "    Path('README.md').read_text()\n"
+        "    Path('.venv/bin/python').read_text()\n"
+    )
+    group = Group(OTHER, OTHER)
+    for reads, code in (((), 1), ((f"{PACKAGE}/", "README.md"), 0)):
+        declared = replace(scope, groups=(replace(group, reads=reads),))
+        monkeypatch.setattr(cli, "load_scope", lambda declared=declared: declared)
+        assert run("test", ws.id, OTHER, "--undeclared") == code
+        out = capsys.readouterr().out
+        for path in ("README.md", f"{PACKAGE}/shapes/report.py", f"{PACKAGE}/shapes/core.py"):
+            assert (f"    {path}\n" in out) is bool(code)
+        assert f"{OTHER}/test_other.py\n" not in out and ".venv" not in out

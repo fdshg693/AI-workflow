@@ -114,6 +114,32 @@ def test_bad_gate_settings(tmp_path, old, new, message):
         config.load_gate(path)
 
 
+@pytest.mark.parametrize(
+    ("directory", "reads", "loose"),
+    [
+        ("judge/tests", ["judge/", "root.toml", "own/x/", "own/x/SKILL.md"], ""),
+        ("judge/tests", ["tools/a.py"], "tools/a.py"),
+        ("judge/tests", ["own/"], "own/"),  # 一部だけが対象外
+        ("judge/tests", ["judge/*.py"], r"judge/\*.py"),
+        ("tools/a", ["judge/"], "tools/a/"),
+    ],
+    ids=["frozen", "target", "partly", "pattern", "own-folder"],
+)
+def test_reads_must_be_out_of_reach(tmp_path, directory, reads, loose):
+    """対象になりうるパスを宣言できると、採用した変更が壊したテストを省いてしまう。"""
+    path = tmp_path / "scope.toml"
+    path.write_text(
+        'judge_paths = ["judge/", "root.toml"]\n'
+        '[[exclude]]\npaths = ["own/x/", "*/SKILL.md"]\nreason = "r"\n'
+        f'[[groups]]\nname = "g"\ndir = "{directory}"\nreads = {json.dumps(reads)}\n'
+    )
+    if not loose:
+        assert config.load_scope(path).groups[0].reads == tuple(reads)
+        return
+    with pytest.raises(config.ConfigError, match=f"変えられない場所のときだけ: {loose}$"):
+        config.load_scope(path)
+
+
 def test_spec_validation():
     base = {"kind": "design", "repo": "libs", "files": ["a.py"]}
     assert config.Spec.from_dict(base).files == ("a.py",)

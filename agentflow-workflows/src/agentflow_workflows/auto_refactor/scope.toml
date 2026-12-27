@@ -83,6 +83,9 @@ shards = 5
 name = "workflow/agentflow-workflows"
 dir = "workflow/agentflow-workflows"
 shards = 4
+# 1 回 7 分かかる。reads を変えるときと、このグループのテストを変えたときは、
+# `just auto-refactor test <id> workflow/agentflow-workflows --undeclared` で漏れが無いことを確かめる。
+reads = ["maintenance/", "workflow/agentflow/"]
 
 [[groups]]
 name = "tools/skill-tools"

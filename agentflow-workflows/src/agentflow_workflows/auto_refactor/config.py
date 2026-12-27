@@ -41,6 +41,8 @@ class Group:
     - packages: ``uv`` と ``uv-project`` のときに ``--with`` で足すもの
     - shards: テストのファイルを分けて並列に流す数
     - used_by: このフォルダを使う別のグループの dir（pyproject の依存から分かるものは書かない）
+    - reads: dir の外で、テストが読むもの。書くと、dir と reads が開始時のままの間は流さない。
+      自動リファクタが変えられない場所だけで閉じるグループにだけ書ける（``load_scope`` が確かめる）
     """
 
     name: str
@@ -51,6 +53,12 @@ class Group:
     python: str = ""
     shards: int = 1
     used_by: tuple[str, ...] = ()
+    reads: tuple[str, ...] = ()
+
+    @property
+    def inputs(self) -> tuple[str, ...]:
+        """結果を決める場所。reads を書いたグループでだけ意味がある。"""
+        return (f"{self.dir}/", *self.reads)
 
     @property
     def is_pytest(self) -> bool:
@@ -85,6 +93,14 @@ class Scope:
 
     def excluded(self, path: str) -> Exclusion | None:
         return next((e for e in self.exclusions if matches(path, e.paths)), None)
+
+    def frozen(self, path: str) -> bool:
+        """自動リファクタが変えられない場所か。`/` で終わる path は、その下すべてが変えられないとき。"""
+        patterns = [*self.judge_paths, *(p for e in self.exclusions for p in e.paths)]
+        if path.endswith("/"):
+            # `*` を含むものがフォルダの下すべてに当たるかは決められないので、数えない。
+            return any(p.endswith("/") and path.startswith(p) for p in patterns)
+        return matches(path, tuple(patterns))
 
 
 @dataclass(frozen=True)
@@ -196,13 +212,24 @@ def load_scope(path: Path = PROJECT_DIR / "scope.toml") -> Scope:
     names = [group.name for group in groups]
     if duplicated := sorted({n for n in names if names.count(n) > 1}):
         raise ConfigError(f"{path.name}: 同じ名前のグループ: {', '.join(duplicated)}")
-    return Scope(
+    scope = Scope(
         judge_paths=_convert(data.get("judge_paths", []), "tuple[str, ...]", "judge_paths"),
         exclusions=tables("exclude", Exclusion),
         generators=tables("generated", Generator),
         groups=groups,
         checkpoints=tables("checkpoint", Command),
     )
+    for group in groups:
+        if not group.reads:
+            continue
+        if not group.is_pytest:
+            raise ConfigError(f"{path.name}: {group.name}: reads は pytest のグループにだけ書ける")
+        if loose := [p for p in group.inputs if set(p) & set("*?[") or not scope.frozen(p)]:
+            raise ConfigError(
+                f"{path.name}: {group.name}: reads を書けるのは、dir も reads も自動リファクタが"
+                f"変えられない場所のときだけ: {', '.join(loose)}"
+            )
+    return scope
 
 
 def plan_warnings(scope: Scope, folders: Iterable[Path]) -> list[str]:

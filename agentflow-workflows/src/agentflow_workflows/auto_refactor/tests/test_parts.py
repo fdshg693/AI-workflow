@@ -5,8 +5,11 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import os
+import signal
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +20,7 @@ from agentflow_workflows.auto_refactor import (
     config,
     guard,
     measure,
+    proc,
     shape,
     surface,
     testing,
@@ -204,6 +208,90 @@ def test_command_group_and_timeout(ws):
     assert result.completed and result.failed() == {"command"}
     slow = dataclasses.replace(group, command=("sleep", "5"))
     assert not testing.run_group(ws, slow, timeout=0.2).completed
+
+
+# --- 残ったプロセスの片付け ---
+
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+@pytest.fixture
+def sleeper():
+    """目印を持つ、別のセッションの子を起動する。最後に必ず止める。"""
+    children = []
+
+    def start(value: str) -> subprocess.Popen:
+        env = proc.clean_env({"AR_REPORT": value})
+        children.append(subprocess.Popen(SLEEPER, env=env, start_new_session=True))
+        return children[-1]
+
+    yield start
+    for child in children:
+        child.kill()
+        child.wait()
+
+
+def _gone(pid: int) -> bool:
+    """止めた直後は、親が引き取るまで番号が残ることがある。"""
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("hang", [False, True])
+def test_leaked_processes_are_killed(ws, tmp_path, sleeper, hang):
+    """正常に終わっても、時間切れでも、別のセッションに移った子を残さない。"""
+    other = sleeper(str(tmp_path / "other" / "report.json"))
+    pid_file = tmp_path / "pid"
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        f"child = subprocess.Popen({SLEEPER!r}, start_new_session=True,"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(child.pid))\n"
+        f"time.sleep({60 if hang else 0})\n"
+    )
+    group = config.Group("c", PACKAGE, runner="command", command=(sys.executable, "-c", script))
+    result = testing.run_group(ws, group, timeout=5 if hang else 30)
+    pid = int(pid_file.read_text())
+    try:
+        assert result.completed is not hang
+        assert _gone(pid)
+        assert other.poll() is None
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def test_kill_marked_needs_the_whole_value(tmp_path, sleeper):
+    value = str(tmp_path / "report.json")
+    longer, target = sleeper(f"{value}.bak"), sleeper(value)
+    assert proc.kill_marked("AR_REPORT", value) == {target.pid}
+    assert target.wait(timeout=5) == -signal.SIGKILL
+    assert longer.poll() is None
+
+
+def test_kill_failure_is_only_a_warning(monkeypatch, capsys):
+    def broken(name, value):
+        raise OSError("boom")
+
+    monkeypatch.setattr(proc, "_marked", broken)
+    assert proc.kill_marked("AR_REPORT", "/x") == set()
+    assert "boom" in capsys.readouterr().err
+
+
+def test_marked_linux_reads_proc(tmp_path):
+    for pid, environ in {"11": b"A=1\0AR_REPORT=/x\0", "12": b"AR_REPORT=/x.bak\0"}.items():
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "environ").write_bytes(environ)
+    (tmp_path / "13").mkdir()  # 読めないもの
+    (tmp_path / "self").mkdir()
+    assert proc._marked_linux(tmp_path, b"AR_REPORT=/x") == {11}
 
 
 # --- 守りの強さ ---

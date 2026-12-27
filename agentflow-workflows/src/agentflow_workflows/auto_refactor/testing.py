@@ -15,7 +15,7 @@ from pathlib import Path
 import subprocess
 
 from agentflow_workflows.auto_refactor.config import Group, Scope
-from agentflow_workflows.auto_refactor.proc import run
+from agentflow_workflows.auto_refactor.proc import kill_marked, run
 from agentflow_workflows.auto_refactor.workspace import Workspace
 
 PLUGIN_DIR = Path(__file__).resolve().parent / "pytest_plugin"
@@ -200,6 +200,9 @@ def run_group(
         code, log = done.returncode, (done.stdout + done.stderr)[-6000:]
     except subprocess.TimeoutExpired:
         code, log = TIMEOUT, f"{timeout:.0f} 秒で打ち切り"
+    finally:
+        # テストが起動して残したもの。別のセッションに移った子も、環境変数は引き継いでいる。
+        kill_marked("AR_REPORT", str(report))
     try:
         if group.is_pytest:
             outcomes = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {}

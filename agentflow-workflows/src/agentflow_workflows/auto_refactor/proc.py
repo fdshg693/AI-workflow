@@ -1,9 +1,12 @@
-"""子プロセスの起動。環境変数の掃除をここに集める。"""
+"""子プロセスの起動と片付け。環境変数の掃除をここに集める。"""
 
 from __future__ import annotations
 
 import os
+import re
+import signal
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -58,3 +61,53 @@ def run(
 
 def git(cwd: Path, *args: str, check: bool = True) -> str:
     return run(["git", *args], cwd, check=check).stdout
+
+
+# --- 残ったプロセスの片付け ---
+
+_SWEEPS = 5  # 止める直前に子を作られることがあるので、新しく見つからなくなるまで探し直す
+
+
+def kill_marked(name: str, value: str) -> set[int]:
+    """環境変数 name が value のプロセスをすべて止め、止めた番号を返す。
+
+    value は実行ごとに違う値にする。失敗しても例外にせず、警告だけを出す。
+    """
+    killed: set[int] = set()
+    try:
+        for _ in range(_SWEEPS):
+            found = _marked(name, value) - killed - {os.getpid()}
+            if not found:
+                break
+            for pid in found:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # 探した後に自分で終わった
+            killed |= found
+    except (OSError, subprocess.SubprocessError, ProcError) as exc:
+        print(f"警告: テストが残したプロセスを片付けられません: {exc}", file=sys.stderr)
+    return killed
+
+
+def _marked(name: str, value: str) -> set[int]:
+    if sys.platform == "linux":
+        return _marked_linux(Path("/proc"), f"{name}={value}".encode())
+    # -E は、コマンドラインの後ろに環境変数を空白区切りで並べる。
+    listing = run(["ps", "-axww", "-E", "-o", "pid=,command="], Path("/"), timeout=30).stdout
+    mark = re.compile(rf"\s{re.escape(f'{name}={value}')}(?!\S)")
+    return {int(line.split(None, 1)[0]) for line in listing.splitlines() if mark.search(line)}
+
+
+def _marked_linux(proc: Path, entry: bytes) -> set[int]:
+    found = set()
+    for directory in proc.iterdir():
+        if not directory.name.isdigit():
+            continue
+        try:
+            environ = (directory / "environ").read_bytes()
+        except OSError:
+            continue  # 終わったか、ほかのユーザーのプロセス
+        if entry in environ.split(b"\0"):
+            found.add(int(directory.name))
+    return found

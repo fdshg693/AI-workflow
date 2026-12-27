@@ -59,7 +59,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] クラスへの置き換えと AGENTS・backlog
+- [x] クラスへの置き換えと AGENTS・backlog
 
 確認:
 

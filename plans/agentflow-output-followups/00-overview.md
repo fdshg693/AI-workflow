@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-minimal-agent-limit: done
   02-agy-input: done
-  03-copilot-text: todo
+  03-copilot-text: done
   04-tool-result: todo
   05-tool-result-cores: todo
   99-wrap-up: todo

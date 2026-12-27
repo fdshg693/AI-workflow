@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-events: done
   02-show-option: done
-  99-wrap-up: todo
+  99-wrap-up: paused # 削除の了承待ち
 ---
 
 # agentflow の出力の細かさを選べるようにする 実装プラン

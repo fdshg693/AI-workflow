@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-minimal-agent-limit: todo
+  01-minimal-agent-limit: done
   02-agy-input: todo
   03-copilot-text: todo
   04-tool-result: todo

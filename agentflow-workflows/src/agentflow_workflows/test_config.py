@@ -19,7 +19,7 @@ def test_example_loads():
     assert config.workflow("todo_runner").settings == {"max_iterations": 20, "max_stagnant": 3}
     resolved = config.resolve_component("minimal_agent", "agent")
     assert resolved.alias == "sonnet"
-    assert (resolved.limits.max_turns, resolved.limits.max_budget_usd) == (1, 5.0)
+    assert (resolved.limits.max_turns, resolved.limits.max_budget_usd) == (5, 5.0)
     assert resolved.timeout_seconds == 1800
 
 

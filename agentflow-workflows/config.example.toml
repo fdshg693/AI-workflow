@@ -198,12 +198,13 @@ note = "通常は選ばない。opus の約 2 倍高く、性能の指標は opu
 # ---------------------------------------------------------------------------
 
 # 一回限りのクエリを送る動作確認。agent は読み取り専用で 1 回呼ぶ。
+# max_turns が 1 だと、ファイルを読むなどツールを 1 回使った時点で止まり、答えまで届かない。暴走は金額・トークンの上限で止まる。
 [workflows.minimal_agent.components.agent]
 limits.timeout_seconds = 1800
-limits.claude = { max_turns = 1, max_budget_usd = 5.0 }
-# limits.cursor = { max_turns = 1, max_total_tokens = 200000 }
+limits.claude = { max_turns = 5, max_budget_usd = 5.0 }
+# limits.cursor = { max_turns = 5, max_total_tokens = 200000 }
 # options.cursor.variant = { effort = "medium" }
-# limits.copilot = { max_turns = 1, max_total_tokens = 200000 }
+# limits.copilot = { max_turns = 5, max_total_tokens = 200000 }
 # limits.copilot_cli = { max_turns = 6, max_total_tokens = 200000 } # ツールを呼ぶたびに 1 ターン増える
 # limits.cline = { max_iterations = 3, max_total_tokens = 200000 } # ツールを1回呼んでから答えるモデルがある
 # limits.agy = { max_steps = 3, max_total_tokens = 200000 }

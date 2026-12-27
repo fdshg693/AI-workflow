@@ -1,0 +1,14 @@
+---
+type: Plan Step
+---
+
+# 最後のステップ: 報告と削除の確認
+
+手順は [plan-execution.md「完了後の後片付け」](../../../plans/guides/plan-execution.md#完了後の後片付け最後のステップ)。
+
+## 報告事項
+
+- [ ] `agent-log-archive-upload` が `export incomplete` で失敗し続けている（プラン作成時、終了コード 2）
+- [ ] 動かなかった回は自動では分からない（対象外にした）
+
+## 完了記録

@@ -1,6 +1,6 @@
 ---
 type: Rough Plan
-status: drafting
+status: promoted
 ---
 
 # 定期実行の履歴と失敗の通知 ラフプラン

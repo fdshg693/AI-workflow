@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-started
 steps: # 上から実行順
-  01-run-history: todo
+  01-run-history: in-progress
   02-on-change: todo
   99-wrap-up: todo
 ---

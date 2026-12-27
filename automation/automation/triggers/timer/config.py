@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...runner import CommandSpec
 
@@ -74,11 +74,20 @@ class TimerJob(CommandSpec):
 
 
 class TimerConfig(BaseModel):
-    """設定 YAML 全体（ジョブのリスト）。"""
+    """設定 YAML 全体（ジョブのリストと、実行履歴の置き場所・残す回数）。"""
 
     model_config = ConfigDict(extra="forbid")
 
     jobs: list[TimerJob] = Field(default_factory=list)
+    history_dir: Path = Path("timer-history")
+    keep_runs: int = Field(default=100, ge=1, strict=True)
+
+    @field_validator("history_dir", mode="before")
+    @classmethod
+    def _check_history_dir(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("history_dir は空にできません")
+        return value
 
     @model_validator(mode="after")
     def _check_unique_names(self) -> TimerConfig:
@@ -90,7 +99,10 @@ class TimerConfig(BaseModel):
 
 
 def load_config(path: Path) -> TimerConfig:
+    """設定を読み込む。相対の ``history_dir`` は設定ファイルのディレクトリ基準にする。"""
     if not path.exists():
         raise FileNotFoundError(f"設定ファイルが見つかりません: {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return TimerConfig.model_validate({} if data is None else data)
+    config = TimerConfig.model_validate({} if data is None else data)
+    history_dir = (path.resolve().parent / config.history_dir).resolve()
+    return config.model_copy(update={"history_dir": history_dir})

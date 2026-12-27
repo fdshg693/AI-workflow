@@ -72,7 +72,7 @@ type: Plan Step
 - ジョブが終わってから記録を書くまでの間に停止要求が来ると、その回は「終了の記録なし」になる。短い間なので許容する。
 - Linux の環境変数は子にも引き継がれる。読んだらすぐ消し、ジョブの中から呼んだ `timer run` が「スケジューラー」と記録されないようにする。
 - 手動では成功し、定期実行では PATH の違いで失敗することがある。`list` に最後の成功の起動元を出すのはこのため。
-- Windows の `/TR` には長さの上限がある（261 文字のはず。未確認）。`--scheduled` で伸びる分をドキュメントで確かめ、超えそうなら短い名前にする。
+- Windows の `/TR` の上限は 262 文字（[schtasks create](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks-create)）。`--scheduled` で伸びるのは 12 文字で、ふつうのパスなら収まるので、この名前にする。
 
 ## ルール更新ポイント
 
@@ -82,7 +82,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] 設定キーと `history.py`（記録・読み出し・削除・フォルダ内の `.gitignore`）とテスト
+- [x] 設定キーと `history.py`（記録・読み出し・削除・フォルダ内の `.gitignore`）とテスト
 - [ ] `timer run` からの記録とログの保存、停止要求の区別、起動元の判定（バックエンド 2 つの変更を含む）
 - [ ] `timer history` と `timer list` の表示
 - [ ] 見本・AGENTS・README・コーディング規約

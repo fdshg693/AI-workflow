@@ -15,7 +15,7 @@ import pytest
 
 from agentflow.common.ask import Answer, close_question, read_answer, read_asks
 from agentflow.common.run_record import RunRecorder
-from agentflow.common.test_ask import make_question, put
+from agentflow.common.test_ask import make_question, put, put_approval
 from agentflow_workflows import asks, cli
 
 
@@ -305,3 +305,49 @@ def test_reply_answers_each_question_until_the_run_ends(make_run):
     assert "実行が終わった（finished、stop_reason=all_done）" in "".join(seen)
     assert errors == ""
     assert read_asks(recorder.asks_dir)[0].answer.selected == (2,)
+
+
+# --- 承認の依頼 ---
+def test_wait_shows_an_approval_with_usable_commands(make_run, capsys):
+    recorder, run = make_run()
+    put_approval(recorder.asks_dir)
+    _, out, _ = run_cli(capsys, "wait", *run)
+    assert out.startswith("状態: question") and "承認 1: このプランで進めてよいですか" in out
+    commands = [line.strip() for line in out.splitlines() if " asks answer " in line]
+    assert [c.split(" --select ")[1] for c in commands] == ["1", '2 --text "直す内容"', "3"]
+    _, out, _ = run_cli(capsys, "wait", *run, "--json")
+    assert json.loads(out)["questions"][0]["kind"] == "approval"
+
+    assert cli.main(shlex.split(commands[1])[1:]) == 0
+    assert "承認 1 に答えた: 直す / 直す内容" in capsys.readouterr().out
+    _, out, _ = run_cli(capsys, "list", *run)
+    assert "1. [直す] 承認の依頼: このプラン" in out
+
+
+def test_approval_cannot_be_delegated(make_run, capsys):
+    recorder, run = make_run()
+    put_approval(recorder.asks_dir)
+    code, _, err = run_cli(capsys, "answer", run[0], 1, "--delegate", *run[1:])
+    assert code == 1 and "選択肢の番号で" in err
+    assert read_answer(recorder.asks_dir, 1) is None
+
+
+def test_wait_tells_that_the_run_ended_without_an_approval(make_run, capsys):
+    recorder, run = make_run()
+    recorder.finish(3, "awaiting_approval")
+    _, out, _ = run_cli(capsys, "wait", *run)
+    assert "exit_code=3 stop_reason=awaiting_approval" in out and "同じ承認から始まる" in out
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("1", {"selected": [1], "text": ""}),
+        ("2 名前を変える", {"selected": [2], "text": "名前を変える"}),
+        ("2. 3 件にする", {"selected": [2], "text": "3 件にする"}),
+        ("よさそう", {"selected": [], "text": "よさそう"}),
+        ("/d", {"delegate": True}),
+    ],
+)
+def test_parse_reply_to_an_approval(tmp_path, line, expected):
+    assert asks.parse_reply(put_approval(tmp_path), line) == expected

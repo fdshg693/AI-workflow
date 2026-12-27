@@ -1,4 +1,4 @@
-"""実行中のエージェントからの質問（`--ask`）を待つ・見る・答える CLI。使い方は docs/asks.md。
+"""実行中のエージェントからの質問（`--ask`）と承認の依頼を待つ・見る・答える CLI。使い方は docs/asks.md。
 
     agentflow-workflows asks wait <run_id> [--timeout-seconds N]   質問が来るか、実行が終わるまで待つ
     agentflow-workflows asks answer <run_id> <番号> --select N | --text T | --text-file F | --delegate
@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from agentflow.common.ask import (
+    APPROVAL_OPTIONS,
     ASKS_DIR,
     AskClosed,
     AskEntry,
@@ -75,6 +76,9 @@ def ask_data(entry: AskEntry) -> dict[str, Any]:
 
 
 def outcome_label(entry: AskEntry) -> str:
+    """終わり方の短い名前。承認の答えは、選んだもの（承認・直す・やめる）。"""
+    if entry.question.kind == "approval" and entry.answer and entry.answer.outcome == "answered":
+        return " / ".join(entry.question.options[n - 1].label for n in entry.answer.selected)
     return OUTCOME_LABELS[entry.answer.outcome] if entry.answer is not None else "答えなし"
 
 
@@ -137,6 +141,12 @@ def _wait(run_dir: Path, timeout_seconds: float | None) -> dict[str, Any]:
 def _answer_help(question: Question, command: str) -> str:
     """その質問に、そのまま使える答え方のコマンド。"""
     lines = ["答え方（どれか 1 つ）:"]
+    if question.kind == "approval":
+        for number, (decision, option) in enumerate(APPROVAL_OPTIONS, 1):
+            text = ' --text "直す内容"' if decision == "revise" else ""
+            lines += [f"- {option.label}", f"  {command} --select {number}{text}"]
+        lines.append("（長い内容は --text-file <パス か ->。「任せる」--delegate は使えない）")
+        return "\n".join(lines)
     if question.options:
         several = "。複数は空白で区切る" if question.multi_select else ""
         lines += [
@@ -181,6 +191,8 @@ def cmd_wait(args: argparse.Namespace) -> int:
             f"状態: finished（実行が終わった。exit_code={result['exit_code']}"
             f" stop_reason={result['stop_reason']}）"
         )
+        if result["stop_reason"] == "awaiting_approval":
+            print("承認の答えが無いまま期限が来た。起動し直すと、同じ承認から始まる")
         print(f"結果:\n  {_command(args, 'runs', 'show', run_dir.name)}")
     elif status == "lost":
         print("状態: lost（終わりの記録を残さずに、実行が消えた。強制終了か端末の停止）")
@@ -203,7 +215,7 @@ def _submit(run_dir: Path, question: Question, **answer: Any) -> str:
         raise AskError(f"{exc}{detail}") from exc
     except ValueError as exc:
         raise AskError(str(exc)) from exc
-    return f"質問 {question.number} に答えた: {describe_answer(question, placed)}"
+    return f"{question.label} に答えた: {describe_answer(question, placed)}"
 
 
 def _read_text_file(source: str) -> str:
@@ -248,7 +260,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     for entry in entries:
         q = entry.question
         label = "答え待ち" if q.number in waiting else outcome_label(entry)
-        print(f"{q.number}. [{label}] {q.question}（反復 {q.iteration}・{q.component}）")
+        mark = "承認の依頼: " if q.kind == "approval" else ""
+        print(f"{q.number}. [{label}] {mark}{q.question}（反復 {q.iteration}・{q.component}）")
         if entry.answer is not None and entry.answer.outcome != "cancelled":
             print(f"   → {describe_answer(q, entry.answer)}")
     return 0
@@ -278,13 +291,16 @@ def _start_reading() -> queue.Queue[str | None]:
 def parse_reply(question: Question, line: str) -> dict[str, Any] | None:
     """入力の 1 行を submit_answer() の引数にする。空行は None。
 
-    選択肢のある質問では、数字だけの行を選択肢の番号として読む。
+    選択肢のある質問では、数字だけの行を選択肢の番号として読む。承認では、番号の後に文章を続けられる。
     """
     line = line.strip()
     if not line:
         return None
     if line == DELEGATE_INPUT:
         return {"delegate": True}
+    if question.kind == "approval":
+        number, text = re.fullmatch(r"(\d*)[\s,、.:：]*(.*)", line).groups()
+        return {"selected": [int(number)] if number else [], "text": text}
     if question.options and re.fullmatch(r"\d+(?:[\s,、]+\d+)*", line):
         return {"selected": [int(n) for n in re.findall(r"\d+", line)]}
     return {"text": line}
@@ -293,6 +309,9 @@ def parse_reply(question: Question, line: str) -> dict[str, Any] | None:
 def _show_for_reply(question: Question) -> None:
     how = "番号か文章" if question.options else "文章"
     print(f"\n{format_question(question)}")
+    if question.kind == "approval":
+        print("番号を入力（直すなら「2 直す内容」）> ", end="", flush=True)
+        return
     print(f"{how}を入力（{DELEGATE_INPUT} で任せる）> ", end="", flush=True)
 
 
@@ -320,7 +339,7 @@ def cmd_reply(args: argparse.Namespace) -> int:
         if current is not None and current not in pending:
             closed = next((e for e in read_asks(asks_dir) if e.question == current), None)
             label = outcome_label(closed) if closed is not None else "答えなし"
-            print(f"\n質問 {current.number} は締め切られた（{label}）", flush=True)
+            print(f"\n{current.label} は締め切られた（{label}）", flush=True)
             current = None
         if current is None and pending:
             current = pending[0]
@@ -351,7 +370,7 @@ def cmd_reply(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"{PROG} asks",
-        description="実行中のエージェントからの質問（--ask）を待つ・見る・答える",
+        description="実行中のエージェントからの質問（--ask）と承認の依頼を待つ・見る・答える",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("run_id", help="run_id かその前方一致")
@@ -387,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_wait.set_defaults(func=cmd_wait)
 
-    p_answer = sub.add_parser("answer", parents=[common], help="質問に答える")
+    p_answer = sub.add_parser("answer", parents=[common], help="質問か承認の依頼に答える")
     p_answer.add_argument("number", type=int, help="質問の番号")
     p_answer.add_argument(
         "--select",
@@ -404,7 +423,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="自由記述の答えを読む UTF-8 のファイル。- なら標準入力（長い答え・改行や引用符を含む答え）",
     )
     p_answer.add_argument(
-        "--delegate", action="store_true", help="任せる（「答えが無いときの進め方」で進んでよい）"
+        "--delegate",
+        action="store_true",
+        help="任せる（「答えが無いときの進め方」で進んでよい。承認には使えない）",
     )
     p_answer.set_defaults(func=cmd_answer)
 

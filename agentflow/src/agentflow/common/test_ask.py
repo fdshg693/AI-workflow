@@ -10,6 +10,8 @@ import pytest
 
 from agentflow.common.ask import (
     Answer,
+    ApprovalAnswer,
+    ApprovalRequest,
     AskClosed,
     AskEntry,
     AskLimits,
@@ -17,6 +19,8 @@ from agentflow.common.ask import (
     Question,
     RunLock,
     add_question,
+    approval_answer,
+    approval_question,
     ask_guidance,
     close_call,
     close_question,
@@ -190,3 +194,86 @@ def test_texts():
     assert "取り消した質問" not in history and "待っている質問" not in history
     assert history_prompt(entries[2:]) is None
     assert "3 回まで" in ask_guidance(AskLimits(max_questions=3))
+
+
+# --- 承認の依頼 ---
+def put_approval(asks_dir, **kw):
+    asks_dir.mkdir(parents=True, exist_ok=True)
+    request = ApprovalRequest("このプランで進めてよいですか", "決定事項: A", lambda _: None)
+    times = {"asked_at": time.time(), "deadline": time.time() + 60, **kw}
+    return add_question(
+        asks_dir,
+        lambda number: approval_question(
+            request, number, iteration=1, component="plan_runner", **times
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kw", "expected"),
+    [
+        ({"selected": [1]}, ApprovalAnswer("approve")),
+        ({"selected": [2], "text": "範囲を狭める"}, ApprovalAnswer("revise", "範囲を狭める")),
+        ({"selected": [3]}, ApprovalAnswer("stop")),
+        ({"selected": [3], "text": "不要になった"}, ApprovalAnswer("stop", "不要になった")),
+    ],
+)
+def test_approval_answers(tmp_path, kw, expected):
+    question = put_approval(tmp_path)
+    submit_answer(tmp_path, question, **kw)
+    [entry] = read_asks(tmp_path)
+    assert entry.question == question and approval_answer(entry.answer) == expected
+
+
+@pytest.mark.parametrize(
+    ("kw", "message"),
+    [
+        ({"delegate": True}, "任せる"),
+        ({"text": "よさそう"}, "番号で"),
+        ({}, "番号で"),
+        ({"selected": [1], "text": "ただし名前は変える"}, "添えられません"),
+        ({"selected": [2]}, "直す内容"),
+        ({"selected": [1, 3]}, "1 つ"),
+        ({"selected": [4]}, "選択肢 4"),
+    ],
+)
+def test_approval_refuses_ambiguous_answers(tmp_path, kw, message):
+    question = put_approval(tmp_path)
+    with pytest.raises(ValueError, match=message):
+        submit_answer(tmp_path, question, **kw)
+    assert read_answer(tmp_path, 1) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer("timeout"),
+        Answer("cancelled"),
+        Answer("delegated"),
+        Answer("answered", (), "はい"),
+        Answer("answered", (1, 2)),
+        Answer("answered", (0,)),
+    ],
+)
+def test_only_a_chosen_option_counts_as_an_approval(answer):
+    assert approval_answer(answer) is None
+
+
+def test_approval_texts(tmp_path):
+    question = put_approval(tmp_path)
+    text = format_question(question)
+    assert text.startswith("承認 1: このプラン") and "決定事項: A" in text and "先に進まず" in text
+    assert "進め方" not in text
+    close_question(tmp_path, 1, Answer("timeout"))
+    with pytest.raises(AskClosed, match="承認 1 は時間切れ"):
+        submit_answer(tmp_path, question, selected=[1])
+    assert history_prompt([AskEntry(question, Answer("answered", (1,)))]) is None
+
+
+def test_records_without_a_kind_are_questions(tmp_path):
+    put(tmp_path)
+    path = tmp_path / "001.question.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["kind"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert read_asks(tmp_path)[0].question.kind == "question"

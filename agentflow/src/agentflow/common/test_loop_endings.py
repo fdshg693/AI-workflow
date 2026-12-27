@@ -12,10 +12,19 @@ from dataclasses import dataclass, replace
 
 import pytest
 
+from agentflow.common import loop as loop_module
+from agentflow.common.ask import (
+    ApprovalAnswer,
+    ApprovalRequest,
+    AskOptions,
+    read_asks,
+    submit_answer,
+)
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.loop import RETRY_NOTE
 from agentflow.common.run import print_event
+from agentflow.common.run_record import read_events
 from agentflow.common.test_git_step import git
 from agentflow.common.test_loop import (
     ALWAYS_FAIL,
@@ -1028,3 +1037,119 @@ def test_exception_is_not_retried(loop):
     actual = loop.run(step(raise_exc=RuntimeError("boom")), **WAITING)
 
     assert (actual.code, actual.meta["stop_reason"], actual.calls) == (RuntimeError, "error", 1)
+
+
+# --- 承認（ApprovalRequest） ---
+
+
+class Approval:
+    """答えが記録されるまで承認を求める prepare と、待っている間に答える人。"""
+
+    def __init__(self, loop, *answers, after=600.0):
+        self.loop = loop
+        self.answers = list(answers)  # submit_answer の引数。尽きたら答えない
+        self.after = after  # 承認を求めてから答えるまでの秒数
+        self.seen = []
+        self.asked = None
+
+    def prepare(self, iteration):
+        print(f"prepare {iteration}")
+        if self.seen and self.seen[-1].decision == "stop":
+            return 1
+        if self.seen and self.seen[-1].decision == "approve":
+            return self.loop.call
+        self.asked = self.loop.now
+        return ApprovalRequest("進めてよいですか", "背景", self.seen.append)
+
+    async def sleep(self, seconds):
+        self.loop.now += max(seconds, 60)  # 期限までの 30 分を、少ない回数で進める
+        if self.answers and self.loop.now - self.asked >= self.after:
+            asks_dir = self.loop.recorder.asks_dir
+            submit_answer(asks_dir, read_asks(asks_dir)[-1].question, **self.answers.pop(0))
+
+    def run(self, *steps, **options):
+        hints = AskOptions(question_hint="answer {run_id} {number}")
+        options = {"ask": hints, "sleep": self.sleep, "max_iterations": 1, **options}
+        return self.loop.run(*steps, prepare=self.prepare, **options)
+
+
+def test_approval_timeout_ends_the_run_without_calling_the_agent(loop):
+    approval = Approval(loop)
+    actual = approval.run(step(), remaining_message=lambda: "再開: --plan x")
+
+    assert (actual.code, actual.meta["exit_code"]) == (3, 3)
+    assert (actual.meta["stop_reason"], actual.calls) == ("awaiting_approval", 0)
+    assert actual.files == {"01": BEFORE | STOP}
+    assert approval.seen == []
+    assert "[承認] 承認 1: 進めてよいですか" in actual.out
+    assert "answer <run_id> 1\n" in actual.out
+    assert "期限までに承認が無かった" in actual.out and "再開: --plan x\n" in actual.out
+    [entry] = read_asks(loop.recorder.asks_dir)
+    assert entry.answer.outcome == "timeout"
+    stop = json.loads((loop.recorder.iteration_dir(1) / "stop.json").read_text(encoding="utf-8"))
+    assert stop == {"reason": "awaiting_approval"}
+
+
+def test_approval_answers_reach_prepare_in_the_same_iteration(loop):
+    """「直す」の後にもう一度求められ、承認されたら、反復を使わずにエージェントを呼ぶ。"""
+    approval = Approval(loop, {"selected": [2], "text": "狭める"}, {"selected": [1]})
+    actual = approval.run(step())
+
+    assert (actual.meta["stop_reason"], actual.calls) == ("max_iterations", 1)
+    assert actual.files == {"01": RAN}
+    assert approval.seen == [ApprovalAnswer("revise", "狭める"), ApprovalAnswer("approve")]
+    assert actual.out.count("prepare 1\n") == 3
+    assert "これまでの質問と答え" not in loop.core.requests[0].prompt
+    events = [e for e in read_events(loop.recorder.run_dir) if e["kind"] in ("question", "answer")]
+    assert [(e["kind"], e["ask"]) for e in events] == [
+        *(("question", 1), ("answer", 1)),
+        *(("question", 2), ("answer", 2)),
+    ]
+
+
+def test_approval_can_stop_the_run(loop):
+    actual = Approval(loop, {"selected": [3]}).run(step())
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (1, "prepare_stopped", 0)
+
+
+def test_time_waiting_for_an_approval_is_not_counted(loop):
+    """合計 10 分の上限で 20 分待っても止まらず、その後の質問の期限も 10 分残っている。"""
+    approval = Approval(loop, {"selected": [1]}, after=1200)
+    actual = approval.run(step(), step(), max_iterations=2, max_total_minutes=10)
+
+    assert (actual.meta["stop_reason"], actual.calls) == ("max_iterations", 2)
+    assert loop.now - 1000 >= 1200
+    assert loop.core.requests[0].ask is not None
+    deadline = next(a for a in loop.core.requests[0].ask.args if a.startswith("--run-deadline="))
+    assert float(deadline.split("=")[1]) == pytest.approx(loop.now + 600)
+
+
+def test_answer_placed_at_the_deadline_wins(loop, monkeypatch):
+    """時間切れを置く直前に答えが置かれたら、答えを使う。"""
+    approval = Approval(loop)
+    real = loop_module.close_question
+
+    def close_late(asks_dir, number, answer):
+        if answer.outcome == "timeout":
+            submit_answer(asks_dir, read_asks(asks_dir)[-1].question, selected=[1])
+        return real(asks_dir, number, answer)
+
+    monkeypatch.setattr(loop_module, "close_question", close_late)
+    actual = approval.run(step())
+    assert approval.seen == [ApprovalAnswer("approve")] and actual.calls == 1
+
+
+def test_cancelled_while_waiting_for_an_approval(loop):
+    async def interrupt(_):
+        raise KeyboardInterrupt
+
+    actual = Approval(loop).run(sleep=interrupt)
+    assert (actual.code, actual.meta["stop_reason"]) == (KeyboardInterrupt, "cancelled")
+    [entry] = read_asks(loop.recorder.asks_dir)
+    assert entry.answer.outcome == "cancelled"
+
+
+def test_approval_needs_ask(loop):
+    actual = Approval(loop).run(ask=None)
+    assert (actual.code, actual.meta["stop_reason"]) == (ValueError, "error")
+    assert "LoopOptions.ask" in actual.meta["error"]

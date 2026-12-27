@@ -17,7 +17,7 @@ Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy
 | 共通層のファイル、設定・`.env`・ログの解決順                                   | [`common/`](src/agentflow/common/AGENTS.md)                                          |
 | 実行記録のファイル                                                             | [`common/docs/run-records.md`](src/agentflow/common/docs/run-records.md)             |
 | `--commit` / `--verify` の仕様                                                 | [`common/docs/commit-and-verify.md`](src/agentflow/common/docs/commit-and-verify.md) |
-| 実行中のエージェントからの質問（`LoopOptions.ask`）                            | [`common/docs/ask.md`](src/agentflow/common/docs/ask.md)                             |
+| 起動者への質問（`LoopOptions.ask`）と承認                                      | [`common/docs/ask.md`](src/agentflow/common/docs/ask.md)                             |
 
 `src/agentflow/` 直下の [`core_views.py`](src/agentflow/core_views.py) は、記録のうちコアごとに違う部分の読み方。
 

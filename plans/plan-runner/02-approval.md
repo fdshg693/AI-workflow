@@ -10,6 +10,14 @@ type: Plan Step
 
 今の質問ツールは承認に使えない。エージェントが聞くもので、時間切れや「任せる」なら `fallback` で進むため。
 
+## 計画との差分
+
+- `prepare` が返すのは `ApprovalRequest`（`question`・`context`・`on_answer`）。答えは `on_answer` で受け取り、使う側が記録してから `prepare` が呼び直される。使うには `LoopOptions.ask` が要る。
+- 「やめる」の終わらせ方はコアが決めない。使う側が、次の `prepare` で 0 か 1 を返す。
+- 「承認」に文章は添えられない。「承認。ただし…」の条件が落ちるため。文章だけの答えも断る。
+- 終了コードは 3。待つ時間の上限は、質問と同じ `[ask] timeout_minutes`。
+- 承認の文の中身（プランの場所、決定事項など）は、使う側が `context` に書く（Step 3）。
+
 ## 読むべきファイル・実行推奨Grep
 
 **今の仕様に合わせるため（優先度: 高）**
@@ -53,8 +61,8 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] コア: `prepare` からの承認の依頼、終わり方 `awaiting_approval`、時間の数え方
-- [ ] `asks`・`runs` の表示と答え方
+- [x] コア: `prepare` からの承認の依頼、終わり方 `awaiting_approval`、時間の数え方
+- [x] `asks`・`runs` の表示と答え方
 
 ## 進め方
 

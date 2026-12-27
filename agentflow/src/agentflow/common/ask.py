@@ -1,4 +1,4 @@
-"""実行中のエージェントからの質問（`LoopOptions.ask`）の型と、置き場の読み書き。仕様は docs/ask.md。
+"""起動者への質問（`LoopOptions.ask`）と承認の依頼の型と、置き場の読み書き。仕様は docs/ask.md。
 
 質問と答えは `<実行ディレクトリ>/asks/` に 1 件ずつ別のファイルで置く。エージェント側の MCP サーバー
 （ask_mcp.py）・ワークフロー・答える人のコマンドは別のプロセスなので、このファイルだけで受け渡す。
@@ -27,6 +27,9 @@ TOOL_NAME = "ask"
 
 # answered = 選択肢か自由記述、delegated = 「任せる」。ほかの 2 つは答えが来なかった終わり方。
 Outcome = Literal["answered", "delegated", "timeout", "cancelled"]
+# question = エージェントの質問、approval = アプリの承認の依頼（答えが無ければ先に進まない）
+AskKind = Literal["question", "approval"]
+Decision = Literal["approve", "revise", "stop"]
 
 # 時間切れの次の質問を待つ秒数。答える人がいないときに、質問のたびに上限まで待たないようにする。
 SHORT_WAIT_SECONDS = 60
@@ -81,13 +84,47 @@ class Option:
     description: str = ""
 
 
+# 承認の選択肢。並びが --select の番号になる。
+APPROVAL_OPTIONS: tuple[tuple[Decision, Option], ...] = (
+    ("approve", Option("承認", "このまま先に進む")),
+    ("revise", Option("直す", "直す内容を文章で添える")),
+    ("stop", Option("やめる", "先に進まずに終える")),
+)
+
+
+@dataclass(frozen=True)
+class ApprovalAnswer:
+    """承認の依頼への答え。"""
+
+    decision: Decision
+    text: str = ""
+    """直す内容（revise では必ずある）か、やめる理由。"""
+
+
+@dataclass(frozen=True)
+class ApprovalRequest:
+    """LoopHooks.prepare が返す承認の依頼。答えがあるまで、エージェントを呼ばない。"""
+
+    question: str
+    """何を承認するか（1 文）。"""
+
+    context: str
+    """判断の材料（Markdown）。相手がファイルを開かずに決められるように書く。"""
+
+    on_answer: Callable[[ApprovalAnswer], None]
+    """答えを使う側の記録に残す。この後に同じ反復の prepare を呼び直すので、残さないと同じ承認を繰り返す。
+
+    時間切れでは呼ばない（実行が「承認待ち」で終わる）。
+    """
+
+
 @dataclass(frozen=True)
 class Question:
     number: int
     """実行の中で 1 から始まる番号。"""
 
     call_id: str
-    """質問したエージェントの呼び出し（run_agent 1 回）。"""
+    """質問したエージェントの呼び出し（run_agent 1 回）。承認では空。"""
 
     iteration: int | None
     component: str
@@ -96,11 +133,18 @@ class Question:
     options: tuple[Option, ...]
     multi_select: bool
     fallback: str
-    """答えが無いときの進め方。"""
+    """答えが無いときの進め方。承認では空（進まない）。"""
 
     asked_at: float
     deadline: float
     """答えを締め切る時刻（Unix 秒）。"""
+
+    kind: AskKind = "question"
+
+    @property
+    def label(self) -> str:
+        """画面に出す呼び名（「質問 1」「承認 2」）。番号は両方を通して振る。"""
+        return f"{'承認' if self.kind == 'approval' else '質問'} {self.number}"
 
 
 @dataclass(frozen=True)
@@ -126,12 +170,12 @@ class AskEntry:
 class AskClosed(RuntimeError):
     """答えようとした質問が、答え済みか締め切り済み。answer が先に置かれていたもの。"""
 
-    def __init__(self, number: int, answer: Answer):
+    def __init__(self, question: Question, answer: Answer):
         reason = {
             "timeout": "時間切れで締め切り済みです",
-            "cancelled": "取り消し済みです（エージェントの呼び出しが終わりました）",
+            "cancelled": "取り消し済みです（待っていた側が終わりました）",
         }.get(answer.outcome, "すでに答えがあります")
-        super().__init__(f"質問 {number} は{reason}")
+        super().__init__(f"{question.label} は{reason}")
         self.answer = answer
 
 
@@ -220,6 +264,8 @@ def submit_answer(
     """起動者の答えを置く。形の誤りは ValueError、答え済み・締め切り済みなら AskClosed。"""
     chosen = tuple(dict.fromkeys(selected))
     text = text.strip()
+    if question.kind == "approval":
+        _check_approval(chosen, text, delegate)
     if delegate and (chosen or text):
         raise ValueError("「任せる」は、選択肢や自由記述と一緒には使えません")
     if not delegate and not chosen and not text:
@@ -232,8 +278,56 @@ def submit_answer(
     answer = Answer("delegated" if delegate else "answered", chosen, text, time.time())
     if not close_question(asks_dir, question.number, answer):
         current = read_answer(asks_dir, question.number)
-        raise AskClosed(question.number, current or Answer("cancelled"))
+        raise AskClosed(question, current or Answer("cancelled"))
     return answer
+
+
+def _check_approval(chosen: Sequence[int], text: str, delegate: bool) -> None:
+    """承認の答えの形を確かめる。誤りは ValueError。範囲外の番号と複数の番号は submit_answer が断る。"""
+    if delegate:
+        raise ValueError("承認は「任せる」では答えられません。選択肢の番号で答えてください")
+    if not chosen:
+        raise ValueError("承認には、選択肢の番号で答えてください（文章だけでは決められません）")
+    if chosen == (1,) and text:  # 「承認。ただし…」の条件を落とさない
+        raise ValueError("「承認」に文章は添えられません。直してほしいなら「直す」を選んでください")
+    if chosen == (2,) and not text:
+        raise ValueError("「直す」には、直す内容を文章で添えてください")
+
+
+def approval_question(
+    request: ApprovalRequest,
+    number: int,
+    *,
+    iteration: int,
+    component: str,
+    asked_at: float,
+    deadline: float,
+) -> Question:
+    """承認の依頼を、質問と同じ置き場に置く形にする。"""
+    return Question(
+        number=number,
+        call_id="",
+        iteration=iteration,
+        component=component,
+        question=request.question,
+        context=request.context,
+        options=tuple(option for _, option in APPROVAL_OPTIONS),
+        multi_select=False,
+        fallback="",
+        asked_at=asked_at,
+        deadline=deadline,
+        kind="approval",
+    )
+
+
+def approval_answer(answer: Answer) -> ApprovalAnswer | None:
+    """承認の答え。時間切れ・取り消しと、submit_answer() が作らない形は None（承認とみなさない）。"""
+    if answer.outcome != "answered" or len(answer.selected) != 1:
+        return None
+    number = answer.selected[0]
+    if not 1 <= number <= len(APPROVAL_OPTIONS):
+        return None
+    return ApprovalAnswer(APPROVAL_OPTIONS[number - 1][0], answer.text)
 
 
 def is_call_closed(asks_dir: Path, call_id: str) -> bool:
@@ -388,7 +482,9 @@ def option_text(option: Option) -> str:
 def describe_answer(question: Question, answer: Answer) -> str:
     """答えの中身（画面・記録・次の反復のプロンプトで共有する）。"""
     if answer.outcome == "cancelled":
-        return "取り消し（エージェントの呼び出しが終わった）"
+        return "取り消し（待っていた側が終わった）"
+    if question.kind == "approval" and answer.outcome != "answered":
+        return "時間切れ（承認されていないので、先に進まない）"
     if answer.outcome != "answered":
         label = "任せる" if answer.outcome == "delegated" else "時間切れ"
         return f"{label}（答えが無いときの進め方で進む: {question.fallback}）"
@@ -398,14 +494,19 @@ def describe_answer(question: Question, answer: Answer) -> str:
 
 def format_question(question: Question) -> str:
     """質問の全文。"""
-    lines = [f"質問 {question.number}: {question.question}"]
+    lines = [f"{question.label}: {question.question}"]
     if question.context:
         lines += ["", question.context, ""]
     lines += [f"  {i}. {option_text(o)}" for i, o in enumerate(question.options, 1)]
     if question.multi_select:
         lines.append("  （複数選べる）")
+    without_answer = (
+        "期限までに答えが無いとき: 先に進まず、承認待ちで実行を終える"
+        if question.kind == "approval"
+        else f"答えが無いときの進め方: {question.fallback}"
+    )
     lines += [
-        f"答えが無いときの進め方: {question.fallback}",
+        without_answer,
         f"期限: {datetime.fromtimestamp(question.deadline):%m-%d %H:%M:%S}",
     ]
     return "\n".join(lines)
@@ -415,9 +516,10 @@ def format_event(event: AgentEvent) -> str:
     """question・answer のイベントの、画面に出す文。"""
     question: Question = event.data["question"]
     if event.kind == "answer":
-        return f"\n[答え] 質問 {question.number}: {event.text}"
+        return f"\n[答え] {question.label}: {event.text}"
     hint = event.data.get("hint")
-    return f"\n[質問] {format_question(question)}" + (f"\n{hint}" if hint else "")
+    tag = "承認" if question.kind == "approval" else "質問"
+    return f"\n[{tag}] {format_question(question)}" + (f"\n{hint}" if hint else "")
 
 
 def ask_guidance(limits: AskLimits) -> str:
@@ -442,10 +544,13 @@ def ask_guidance(limits: AskLimits) -> str:
 def history_prompt(entries: Sequence[AskEntry]) -> str | None:
     """この起動でのこれまでの質問と答え。プロンプトの末尾に足す。無ければ None。
 
-    取り消した質問は、答えが無く、進め方も決まっていないので載せない。
+    取り消した質問は、答えが無く、進め方も決まっていないので載せない。承認の答えは、使う側が要る分だけ
+    プロンプトに入れるので載せない。
     """
     lines = []
     for entry in entries:
+        if entry.question.kind == "approval":
+            continue
         if entry.answer is not None and entry.answer.outcome != "cancelled":
             lines.append(f"- 質問: {entry.question.question}")
             lines.append(f"  答え: {describe_answer(entry.question, entry.answer)}")

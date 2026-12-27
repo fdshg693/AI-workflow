@@ -12,10 +12,21 @@ from typing import Any, Generic, Literal, NamedTuple, TypeVar
 import anyio
 
 from agentflow.common.ask import (
+    WATCH_SECONDS,
+    Answer,
+    ApprovalAnswer,
+    ApprovalRequest,
     AskChannel,
     AskOptions,
+    Question,
+    add_question,
+    approval_answer,
+    approval_question,
     ask_guidance,
+    close_question,
+    describe_answer,
     history_prompt,
+    read_answer,
     read_asks,
 )
 from agentflow.common.budget import Budget
@@ -37,6 +48,9 @@ PostRun = TypeVar("PostRun")
 
 # 待つときの 1 回の sleep の上限（秒）。端末が眠ると sleep も延びるので、刻んで時計を見直す。
 WAIT_STEP_SECONDS = 60
+
+# 承認の答えが無いまま終わったとき（awaiting_approval）の終了コード。完了（0）・中断（1）・引数の誤り（2）と分ける。
+AWAITING_APPROVAL_EXIT_CODE = 3
 
 # やり直しのプロンプトの末尾に足す文。作業フォルダは巻き戻さないので、途中の変更があることを伝える。
 RETRY_NOTE = (
@@ -128,6 +142,7 @@ class LoopOptions:
 
     次の反復の記録を始める前に、起動からの時間が達していれば、stop_reason=max_minutes で止める。
     動いている呼び出しは途中で止めない。時計の時刻で測るので、端末が眠っていた間も入る。
+    承認（ApprovalRequest）の答えを待った時間は数えない。
     """
 
     wait: bool = False
@@ -143,6 +158,7 @@ class LoopOptions:
 
     recorder が要る（質問は実行ディレクトリで受け渡す）。答えを待つ時間は 1 回の上限（timeout_seconds）に数えず、
     max_total_minutes には数える。質問ツールを渡せないコアの回は ValueError になる。
+    prepare が承認を求める（ApprovalRequest を返す）ときも要る。
     """
 
     def __post_init__(self) -> None:
@@ -163,10 +179,12 @@ class LoopOptions:
 class LoopHooks(Generic[PostRun]):
     """反復について、ワークフローが渡す処理と文。"""
 
-    prepare: Callable[[int], IterationCall | Literal[0, 1]]
+    prepare: Callable[[int], IterationCall | ApprovalRequest | Literal[0, 1]]
     """1 始まりの回数を受け取り、その回の IterationCall を返す。
 
     終了するときは、表示を済ませて 0（完了）か 1（中断）を返す。その回は stop.json に理由を残す。
+    先に進む前に起動者の承認が要るときは ApprovalRequest を返す（LoopOptions.ask が要る）。答えを on_answer に
+    渡した後、同じ回数でもう一度呼ぶ。時間切れなら、呼び直さずに stop_reason=awaiting_approval で終わる。
     """
 
     after_run: Callable[[AgentResult], PostRun]
@@ -191,9 +209,9 @@ class LoopHooks(Generic[PostRun]):
     """
 
     remaining_message: Callable[[], str | None] | None = None
-    """上限（max_iterations・max_cost・max_minutes）で止まるときに呼ぶ。
+    """上限（max_iterations・max_cost・max_minutes）か承認待ち（awaiting_approval）で止まるときに呼ぶ。
 
-    返した文（残りの量や再開の方法）を、上限の表示の次の行に出す。None なら上限の表示だけにする。
+    返した文（残りの量や再開の方法）を、止まった理由の次の行に出す。None なら理由だけにする。
     """
 
     fix_call: Callable[[int], IterationCall] | None = None
@@ -232,11 +250,11 @@ async def run_loop(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
 ) -> int:
-    """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了、1 = 中断）。
+    """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了、1 = 中断、3 = 承認待ち）。
 
     options（起動する人が選ぶもの）と hooks（ワークフローが渡す処理）の項目ごとの説明は、それぞれの定義にある。
 
-    1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
+    1 回の順序: state の写し（before/）→ prepare（承認が要れば答えを待って呼び直す）→ プロンプトの保存 → run_agent →
     結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
     コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
     wait のときは、失敗した run_agent を、写し（agent/）の前に待ってやり直す。
@@ -351,7 +369,7 @@ class _Loop(Generic[PostRun]):
         self._last_failure: str | None = None  # 直前の検証の失敗（次のプロンプトに足す）
         self._last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
         self._budget = Budget(options.max_total_cost_usd, options.max_total_minutes)
-        self._started = 0.0  # run() を始めた時刻
+        self._started = 0.0  # run() を始めた時刻。承認を待った分だけ後ろへずらす
         self._spent = 0.0  # 使った額。分からない回は 1 回の上限で数える
         self._estimated = False  # _spent に、1 回の上限で数えた回があるか
 
@@ -404,6 +422,12 @@ class _Loop(Generic[PostRun]):
         if self._recorder is not None:
             self._recorder.begin_iteration(iteration)
         call = self._hooks.prepare(iteration)
+        while isinstance(call, ApprovalRequest):
+            approval = await self._ask_approval(iteration, call)
+            if approval is None:
+                return self._awaiting_approval()
+            call.on_answer(approval)
+            call = self._hooks.prepare(iteration)
         if isinstance(call, int):
             return self._stopped_by_prepare(call)
         turn = await self._execute(iteration, call, fix=False)
@@ -413,6 +437,57 @@ class _Loop(Generic[PostRun]):
         if self._hooks.finished is not None and self._hooks.finished():
             return await self._fix_and_finish(iteration, turn)
         return self._check_progress(turn)
+
+    async def _ask_approval(
+        self, iteration: int, request: ApprovalRequest
+    ) -> ApprovalAnswer | None:
+        """承認の依頼を置き、答えを待つ。期限までに答えが無ければ None。"""
+        ask, recorder = self._options.ask, self._recorder
+        if ask is None or recorder is None:
+            raise ValueError("承認の依頼（ApprovalRequest）には LoopOptions.ask が必要です")
+        asked_at = self._clock()
+        question = add_question(
+            recorder.asks_dir,
+            lambda number: approval_question(
+                request,
+                number,
+                iteration=iteration,
+                component=recorder.workflow,
+                asked_at=asked_at,
+                deadline=asked_at + ask.limits.timeout_minutes * 60,
+            ),
+        )
+        hint = ask.question_hint.replace("{run_id}", recorder.run_id)
+        hint = hint.replace("{number}", str(question.number))
+        self._emit(AgentEvent("question", question.question, {"question": question, "hint": hint}))
+        answer = Answer("cancelled")  # 待っている間に止められたとき
+        try:
+            answer = await self._wait_for_answer(recorder.asks_dir, question)
+        finally:
+            answer = replace(answer, answered_at=answer.answered_at or self._clock())
+            if not close_question(recorder.asks_dir, question.number, answer):
+                # 締め切るのと同時に答えが置かれたら、そちらを使う（答えた人には受け付けたと出ている）
+                answer = read_answer(recorder.asks_dir, question.number) or answer
+            text = describe_answer(question, answer)
+            self._emit(AgentEvent("answer", text, {"question": question, "answer": answer}))
+            # 人の返事の遅れで作業の時間を減らさない（_over_budget と、質問の期限の両方に効く）
+            self._started += self._clock() - asked_at
+        return approval_answer(answer)
+
+    async def _wait_for_answer(self, asks_dir: Path, question: Question) -> Answer:
+        """答えが置かれるまで待つ。期限が来たら、時間切れの答えを返す（置くのは呼び出し側）。"""
+        while True:
+            answer = read_answer(asks_dir, question.number)
+            if answer is not None:
+                return answer
+            left = question.deadline - self._clock()
+            if left <= 0:
+                return Answer("timeout")
+            await self._sleep(min(left, WATCH_SECONDS))
+
+    def _emit(self, event: AgentEvent) -> None:
+        if self._on_event is not None:
+            self._on_event(event)
 
     async def _execute(
         self, iteration: int, call: IterationCall, *, fix: bool
@@ -623,10 +698,25 @@ class _Loop(Generic[PostRun]):
     def _limit_reached(self, text: str, reason: StopReason) -> _End:
         """実行全体の上限（回数・費用・時間）に達したときの終わり方。text は何に達したかの説明。"""
         print(f"\n{text}。中断します。", flush=True)
+        self._print_remaining()
+        return _End(1, reason)
+
+    def _awaiting_approval(self) -> _End:
+        """承認の答えが無いまま期限が来たときの終わり方。エージェントは呼んでいない。"""
+        print(
+            "\n期限までに承認が無かったので、先に進まずに終わります。"
+            "起動し直すと、同じ承認から始まります。",
+            flush=True,
+        )
+        self._print_remaining()
+        if self._recorder is not None:
+            self._recorder.save_stop("awaiting_approval")
+        return _End(AWAITING_APPROVAL_EXIT_CODE, "awaiting_approval")
+
+    def _print_remaining(self) -> None:
         remaining = self._hooks.remaining_message() if self._hooks.remaining_message else None
         if remaining:
             print(remaining, flush=True)
-        return _End(1, reason)
 
 
 def _with_ask_prompts(call: IterationCall, channel: AskChannel) -> IterationCall:

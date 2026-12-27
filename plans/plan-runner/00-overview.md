@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-full-access: done
-  02-approval: todo
+  02-approval: done
   03-plan-runner: todo
   04-dogfood-refactor: todo
   05-dogfood-feature: todo

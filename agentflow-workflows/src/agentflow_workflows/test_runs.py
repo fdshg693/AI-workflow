@@ -16,7 +16,7 @@ from agentflow.common.run_record import (
     read_iterations,
     resolve_run_dir,
 )
-from agentflow.common.test_ask import put
+from agentflow.common.test_ask import put, put_approval
 from agentflow.common.test_run_record import make_run
 from agentflow.test_core_views import AGY_USAGE, CLINE_USAGE
 from agentflow_workflows import runs
@@ -764,3 +764,20 @@ def test_runs_without_ask_show_nothing_about_questions(tmp_path, capsys):
     for extra in ([], ["--iteration", "1"]):
         _, out, _ = run_cli(capsys, "show", run_id, *extra, "--log-file", str(log_file))
         assert "質問" not in out
+
+
+def test_run_waiting_for_an_approval(ask_run, capsys):
+    recorder, where = ask_run
+    put_approval(recorder.asks_dir)
+    assert "承認待ち" in run_cli(capsys, "list", *where)[1]
+    [row] = json.loads(run_cli(capsys, "list", *where, "--json")[1])
+    assert (row["open_approvals"], row["open_questions"]) == ([1], [])
+    assert "承認待ち: 承認 1（" in run_cli(capsys, "show", recorder.run_id, *where)[1]
+
+    recorder.save_stop("awaiting_approval")
+    close_question(recorder.asks_dir, 1, Answer("timeout"))
+    recorder.finish(3, "awaiting_approval")
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, *where)
+    assert "stop_reason: awaiting_approval" in out and "stop: awaiting_approval" in out
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "-i", "2", *where)
+    assert "期限までに承認が無かったため" in out

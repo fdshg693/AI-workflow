@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from agentflow import core_views
-from agentflow.common.ask import ASKS_DIR, AskEntry, read_asks
+from agentflow.common.ask import ASKS_DIR, AskEntry, AskKind, read_asks
 from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.retry import REASON_LABELS
 from agentflow.common.run import format_tool_result
@@ -53,6 +53,11 @@ from agentflow_workflows.todo.todo_file import load_todo_state, newly_done_title
 GOAL_WIDTH = 40
 VERIFY_SUMMARY_WIDTH = 48
 FINAL_NEXT_LINES = 20
+# エージェントを呼ばずに止まった回（stop.json）の理由。ほかは prepare の中断
+STOP_REASONS = {
+    "all_done": "起動時点で全タスクが完了した",
+    "awaiting_approval": "期限までに承認が無かった",
+}
 
 
 # --- 表示の小道具 ---
@@ -205,10 +210,12 @@ def _reason_label(reason: str | None) -> str:
 
 
 def _stop_cell(meta: dict[str, Any]) -> str:
-    """終わった理由（_summary() の戻り値から）。終わっていなければ、質問待ちか、待機中か、
+    """終わった理由（_summary() の戻り値から）。終わっていなければ、承認待ちか、質問待ちか、待機中か、
     実行中/中断（記録からは見分けられない）。"""
     if meta.get("stop_reason"):
         return meta["stop_reason"]
+    if meta.get("open_approvals"):
+        return "承認待ち"
     if meta.get("open_questions"):
         return "質問待ち"
     if waiting := _waiting(meta):
@@ -216,11 +223,11 @@ def _stop_cell(meta: dict[str, Any]) -> str:
     return "実行中/中断" if meta.get("finished_at") is None else "?"
 
 
-def _open_questions(run_dir: Path, meta: dict[str, Any]) -> list[int]:
-    """答えを待っている質問の番号。記録には持たず、質問の置き場と実行のロックから決める。"""
+def _open_asks(run_dir: Path, meta: dict[str, Any], kind: AskKind) -> list[int]:
+    """答えを待っている質問か承認の番号。記録には持たず、質問の置き場と実行のロックから決める。"""
     if meta.get("finished_at") is not None:
         return []
-    return [entry.question.number for entry in pending_asks(run_dir)]
+    return [e.question.number for e in pending_asks(run_dir) if e.question.kind == kind]
 
 
 def _retries_text(retries: Sequence[dict[str, Any]]) -> str:
@@ -243,7 +250,8 @@ def _summary(run_dir: Path) -> dict[str, Any]:
         "exit_code": meta.get("exit_code"),
         "stop_reason": meta.get("stop_reason"),
         "waiting": meta.get("waiting"),
-        "open_questions": _open_questions(run_dir, meta),
+        "open_questions": _open_asks(run_dir, meta, "question"),
+        "open_approvals": _open_asks(run_dir, meta, "approval"),
         "cost_usd": (meta.get("totals") or {}).get("cost_usd"),
         "goal": meta.get("goal"),
         "run_dir": str(run_dir),
@@ -283,9 +291,12 @@ def _print_asks_summary(run_dir: Path, meta: dict[str, Any], entries: list[AskEn
     if not (run_dir / ASKS_DIR).is_dir():
         return
     print(f"質問: {count_text(entries)}")
-    if numbers := _open_questions(run_dir, meta):
-        joined = "・".join(map(str, numbers))
-        print(f"質問待ち: 質問 {joined}（全文と答え方は {PROG} asks wait {run_dir.name}）")
+    kinds: tuple[tuple[AskKind, str], ...] = (("approval", "承認"), ("question", "質問"))
+    for kind, label in kinds:
+        if numbers := _open_asks(run_dir, meta, kind):
+            joined = "・".join(map(str, numbers))
+            how = f"全文と答え方は {PROG} asks wait {run_dir.name}"
+            print(f"{label}待ち: {label} {joined}（{how}）")
 
 
 def _print_run_header(
@@ -539,7 +550,7 @@ def _print_result(it: IterationRecord) -> None:
     """反復の結果を表示する。"""
     if it.result is None and it.stop is not None:
         reason = it.stop.get("reason")
-        why = "起動時点で全タスクが完了" if reason == "all_done" else "prepare が中断を返した"
+        why = STOP_REASONS.get(reason, "prepare が中断を返した")
         print(f"結果: なし（stop: {reason}。{why}ため、エージェントを呼ばずに止まった回）")
     elif it.result is None:
         print("結果: なし（prepare で止まったか、コアが例外を投げた回）")

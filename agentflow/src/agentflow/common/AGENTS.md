@@ -2,7 +2,7 @@
 
 使う側のパッケージ（`agentflow-workflows` など）と cores の両方から import される。common からどちらも import しない（コアは `registry.py` の登録表から名前で引き、遅延 import する）。全体の構成は [`agentflow/AGENTS.md`](../../../AGENTS.md)。
 
-詳しい仕様: [実行記録](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)、[起動者への質問](docs/ask.md)
+詳しい仕様: [実行記録](docs/run-records.md)、[`--commit` と `--verify`](docs/commit-and-verify.md)、[起動者への質問と承認](docs/ask.md)
 
 ## ファイル
 
@@ -14,7 +14,7 @@
 - `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`。`resume_note` を渡すと続きにあたる前の実行を `resumed_from` に残す）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（許可した接頭辞のブランチ。既定 `dogfood/`・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
-- `ask.py` — 起動者への質問（`LoopOptions.ask`）の型、置き場 `asks/` の読み書き、実行が生きている印、`run_agent` の見張り、プロンプトに足す文
+- `ask.py` — 起動者への質問（`LoopOptions.ask`）と承認の依頼（`ApprovalRequest`）の型、置き場 `asks/` の読み書き、実行が生きている印、`run_agent` の見張り、プロンプトに足す文
 - `ask_mcp.py` — 質問ツールを配る stdio の MCP サーバー。コアがエージェントの CLI に起動させる。標準ライブラリだけで書く
 - `env.py` — `.env` の最小ローダ（`paths.env_files()` を順に全部読む。既存の環境変数・先に読んだ値を優先）
 - `paths.py` — 設定・`.env`・ログの場所の解決（`project_root()`・`resolve_config_path()`・`env_files()`・`resolve_log_dir()`・`use_app_dir()`・`.agentflow/.gitignore` の作成・`core_home()`・`state_protected_paths()`）。解決順は[設定とログの場所](#設定とログの場所)
@@ -31,17 +31,18 @@
 
 コアは state ファイルの中身を読まない。中身で決まることは、使う側が次の引数で渡す（`LoopHooks` は `run_loop()` に渡す）。
 
-| 決めること                                       | 渡し方                                                                                             |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| 写しを取り、コミットから外す state ファイル      | `RunRecorder(state_files=)`                                                                        |
-| 前の実行の続きか                                 | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                 |
-| 完了したか・前進したか                           | `LoopHooks(finished=, made_progress=)`                                                             |
-| コミットの件名に載せる、その回に終わったもの     | `LoopHooks(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
-| 上限（回数・費用・時間）で止まったときに添える文 | `LoopHooks(remaining_message=)`                                                                    |
-| 最後の検証の修正反復で何を頼むか                 | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
-| やり直し（`--wait`）の前に片付けるもの           | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
-| 書き換えさせないファイル（修正反復も同じ）       | 返す `IterationCall` の `protected_paths`                                                          |
-| 質問に答えるコマンドの案内                       | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |
+| 決めること                                                 | 渡し方                                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 写しを取り、コミットから外す state ファイル                | `RunRecorder(state_files=)`                                                                        |
+| 前の実行の続きか                                           | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                 |
+| 完了したか・前進したか                                     | `LoopHooks(finished=, made_progress=)`                                                             |
+| コミットの件名に載せる、その回に終わったもの               | `LoopHooks(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
+| 上限（回数・費用・時間）か承認待ちで止まったときに添える文 | `LoopHooks(remaining_message=)`                                                                    |
+| 最後の検証の修正反復で何を頼むか                           | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
+| やり直し（`--wait`）の前に片付けるもの                     | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
+| 書き換えさせないファイル（修正反復も同じ）                 | 返す `IterationCall` の `protected_paths`                                                          |
+| 先に進む前に起動者の承認を取る                             | `prepare` から `ApprovalRequest` を返す（[承認](docs/ask.md#承認)）                                |
+| 質問に答えるコマンドの案内                                 | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |
 
 ## 設定とログの場所
 

@@ -6,10 +6,10 @@
   終わり方（exit_code・stop_reason・合計）。やり直しを待っている間だけ waiting（理由と再開の予定時刻）
 - events.jsonl: エージェントの進捗イベント（1 行 1 件。ts / iteration / kind / text。
   入力のあるツール呼び出しには、その要約の input も。ツールの結果には、縮めた output と is_error も）
-- asks/: エージェントからの質問と答え（質問を有効にした実行だけ。common/ask.py）
+- asks/: エージェントからの質問と承認の依頼、その答え（質問を有効にした実行だけ。common/ask.py）
 - iterations/NN/: before/（prepare の前の state）・agent/（エージェント直後）・after/（after_run の後）の写しと、
   prompt.md・system_prompt.md・result.json（`--fix-final-verify` の修正反復なら `fix_final_verify: true`）、`--commit` のときは commit.json、`--verify` のときは verify.json・verify.log、
-  prepare がエージェントを呼ばずに止めた回は stop.json（{"reason": "all_done" | "prepare_stopped"}）、
+  エージェントを呼ばずに止まった回（prepare が止めた・承認の答えが無い）は stop.json（{"reason": "all_done" | "prepare_stopped" | "awaiting_approval"}）、
   `--wait` でやり直した回は retries.jsonl（やり直す前に失敗した呼び出し。result.json と prompt.md は最後の呼び出しだけ）
 
 agent.jsonl の各行には run_id / iteration が入り（RunContext）、この記録と結び付く。
@@ -47,6 +47,7 @@ StopReason = Literal[
     "max_cost",
     "max_minutes",
     "commit_failed",
+    "awaiting_approval",
     "cancelled",
     "error",
 ]
@@ -63,7 +64,7 @@ RESULT_FILE = "result.json"
 COMMIT_FILE = "commit.json"  # Step3（--commit）で書く
 VERIFY_FILE = "verify.json"  # --verify のときだけ。要約（ok・コマンドごとの終了コード・出力の末尾）
 VERIFY_LOG_FILE = "verify.log"  # --verify のときだけ。全出力
-STOP_FILE = "stop.json"  # prepare が 0/1 を返して止めた回だけ。{"reason": ...}
+STOP_FILE = "stop.json"  # エージェントを呼ばずに止まった回だけ。{"reason": ...}
 RETRIES_FILE = "retries.jsonl"  # --wait でやり直した回だけ。1 行が、やり直す前の呼び出し 1 回の結果
 
 
@@ -411,7 +412,7 @@ class RunRecorder:
         (directory / VERIFY_LOG_FILE).write_text(verify.log_text(), encoding="utf-8")
 
     def save_stop(self, reason: StopReason) -> None:
-        """stop.json を書く（prepare がエージェントを呼ばずに止めた回だけ）。"""
+        """stop.json を書く（エージェントを呼ばずに止まった回だけ）。"""
         assert self._iteration is not None, "begin_iteration の前には呼べません"
         _write_json(self.iteration_dir(self._iteration) / STOP_FILE, {"reason": reason})
 

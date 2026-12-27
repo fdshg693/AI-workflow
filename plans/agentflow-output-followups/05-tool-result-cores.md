@@ -51,6 +51,7 @@ codex・cursor・copilot・copilot_cli・cline・agy で `tool_result` を流す
 - codex は完了時に入力と結果が同時に届くので、`tool` と `tool_result` を続けて流す。項目の数え方（`max_items`）は変えない。
 - cursor は今、`running` のときだけ通知している。`completed` で入力をもう一度流さない。
 - agy で保留した入力（Step 2）は、結果より前に出す。
+- agy の `read_file` の `output` は、中身ではなく `1 lines, 40 bytes` のような要約（1.6.4 の実機で確認）。そのまま流す。この Mac で実機を試せるので、実装後に `minimal_agent` で 1 回確かめる。
 - cline の `tool-result` には `toolName` の無いものがある（既存のテスト）。名前が無くても落とさない。
 - copilot_cli は、失敗でも `result` が付くことがある。失敗なら `error` を優先する。
 - cline のブリッジのテストはイベントを完全一致で比べている。ログ（`cline_home`）の書き方は変えない。
@@ -72,4 +73,4 @@ codex・cursor・copilot・copilot_cli・cline・agy で `tool_result` を流す
 
 - **実行主体**: メイン。
 - copilot_cli は、この Mac の `copilot` を、コアと同じフラグ・専用 home で直接 1 回動かし、ファイルを 1 つ読ませて標準出力を取る（課金 1 回）。`minimal_agent` 経由ではコアが行を捨てるので残らない。項目名を確かめてから実装する。
-- 検証: 概要の「進め方」の 3 つを同時に流す。cursor・copilot・codex・cline・agy は実モデルでは流さない（報告事項に記載）。
+- 検証: 概要の「進め方」の 3 つを同時に流す。agy は 1 回流す。cursor・copilot・codex・cline は実モデルでは流さない（報告事項に記載）。

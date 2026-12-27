@@ -74,5 +74,5 @@ steps: # 上から実行順
   - `uv run --directory workflow/agentflow-workflows pytest --ignore src/agentflow_workflows/auto_refactor`
   - `pnpm --filter agentflow-cline-bridge test`
 - `auto_refactor` のテストは時間がかかるので、共通層を変え終わる Step 4 の最後に 1 回だけ流す。イベントの記録を使うため。
-- 実モデルの確認は課金がある。回数は各ステップに書いた。合計は claude（haiku）3 回と copilot_cli 1 回。
+- 実モデルの確認は課金がある。回数は各ステップに書いた。合計は claude（haiku）3 回、copilot_cli 1 回、agy 1 回（Step 5。Step 2 の確認の 2 回は済み）。
 - `agentflow-workflows` の版は、コミット時のフックが上げる。スキルに書く「<版> 以降」は、上がった後の値に合わせる。

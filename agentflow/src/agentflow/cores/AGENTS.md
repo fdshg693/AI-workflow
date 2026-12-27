@@ -12,7 +12,7 @@
 | [copilot](copilot/AGENTS.md)         | GitHub Copilot SDK               | extra `copilot` | SDK スタブのみ。実 API は未確認            |
 | [copilot_cli](copilot_cli/AGENTS.md) | `copilot` コマンド（子プロセス） | CLI             | 実 API（2026-12-04、CLI 1.0.119）          |
 | [cline](cline/AGENTS.md)             | Cline SDK（Node のブリッジ経由） | pnpm            | 実 API（2026-11-26）                       |
-| [agy](agy/AGENTS.md)                 | `agy` コマンド（子プロセス）     | CLI             | 実 CLI（2026-12-04、Windows）              |
+| [agy](agy/AGENTS.md)                 | `agy` コマンド（子プロセス）     | CLI             | 実 CLI（2026-12-27、macOS）                |
 
 「実 API」「実 CLI」は、3 ワークフローと `todo.json` の保護を確かめたもの。claude 以外は Claude との混在も含む。各コアの挙動（権限・保護・上限・認証）と確認の詳細は各フォルダの AGENTS.md。日付付きの確認記録は当時のモデル ID のまま残す（書き換えると事実と食い違う）。
 

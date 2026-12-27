@@ -1,7 +1,7 @@
 """``timer run`` の起動ごとの記録を SQLite に、出力をログファイルに残す。
 
 開始を先に書き、終わったら同じ行を更新する。途中で強制終了された回は、終了の無い行として残る。
-ジョブの最後の成功は回の記録とは別の表に持つので、古い回を消しても失われない。
+ジョブの最後の成功と最後に知らせた状態は、回の記録とは別の表に持つので、古い回を消しても失われない。
 
 書き込みも読み出しも、失敗は ``HISTORY_ERRORS`` のまま呼び出し側へ返す。
 """
@@ -18,11 +18,12 @@ from typing import Literal
 
 Source = Literal["scheduler", "manual"]
 Outcome = Literal["success", "failed", "timeout", "launch_error", "stopped"]
+Event = Literal["failure", "recovery"]
 
 HISTORY_ERRORS = (OSError, sqlite3.Error)
 DB_NAME = "history.db"
 
-# jobs.notified_state は on_change（未実装）の「最後に知らせた状態」。作成済みの DB を後から変えずに済むよう先に置く。
+# jobs.notified_state は on_change で最後に知らせた Event。まだ知らせていなければ NULL。
 _SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS runs (
@@ -112,6 +113,24 @@ class History:
         if not updated and has_log:
             # 実行中に後の回が始まり、この回の行が古い回として消されていた。
             self.log_path(run).unlink(missing_ok=True)
+
+    def notified_state(self, job_name: str) -> Event | None:
+        """``on_change`` で最後に知らせた状態。まだ知らせていなければ ``None``。"""
+        with self._read() as conn:
+            if conn is None:
+                return None
+            row = conn.execute(
+                "SELECT notified_state FROM jobs WHERE job_name = ?", (job_name,)
+            ).fetchone()
+            return None if row is None else row["notified_state"]
+
+    def set_notified_state(self, job_name: str, event: Event) -> None:
+        with self._write() as conn:
+            conn.execute(
+                "INSERT INTO jobs (job_name, notified_state) VALUES (?, ?) "
+                "ON CONFLICT (job_name) DO UPDATE SET notified_state = excluded.notified_state",
+                (job_name, event),
+            )
 
     def log_path(self, run: Run) -> Path:
         return self.directory / run.log_file

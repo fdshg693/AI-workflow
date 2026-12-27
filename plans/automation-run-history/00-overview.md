@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-run-history: done
-  02-on-change: todo
+  02-on-change: in-progress
   99-wrap-up: todo
 ---
 

@@ -15,6 +15,8 @@ VALID_DAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 TRIGGER_FIELDS = ("job_name", "started_at")
 """時刻トリガーが ``{trigger: …}`` で公開する値。"""
+ON_CHANGE_FIELDS = (*TRIGGER_FIELDS, "event", "result", "exit_code", "log_file")
+"""``on_change`` のコマンドに公開する値。"""
 
 
 class Schedule(BaseModel):
@@ -73,14 +75,27 @@ class TimerJob(CommandSpec):
         return self
 
 
+class OnChange(CommandSpec):
+    """ジョブが失敗に変わったときと直ったときに起動するコマンド。全ジョブ共通。"""
+
+    # 固まっても次の回を長く妨げないよう、省略時も上限を持つ。
+    timeout_seconds: float = Field(default=60, strict=True, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _check_on_change(self) -> OnChange:
+        self.check_triggers(ON_CHANGE_FIELDS)
+        return self
+
+
 class TimerConfig(BaseModel):
-    """設定 YAML 全体（ジョブのリストと、実行履歴の置き場所・残す回数）。"""
+    """設定 YAML 全体（ジョブのリスト、実行履歴の置き場所・残す回数、状態が変わったときのコマンド）。"""
 
     model_config = ConfigDict(extra="forbid")
 
     jobs: list[TimerJob] = Field(default_factory=list)
     history_dir: Path = Path("timer-history")
     keep_runs: int = Field(default=100, ge=1, strict=True)
+    on_change: OnChange | None = None
 
     @field_validator("history_dir", mode="before")
     @classmethod

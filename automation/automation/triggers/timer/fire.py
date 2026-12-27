@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ...runner import RunResult, run_command, save_log
-from .config import TimerJob, load_config
+from .config import OnChange, TimerJob, load_config
 from .history import HISTORY_ERRORS, History, Outcome, Run, Source
 
 EXIT_LAUNCH_ERROR = 1
@@ -17,8 +17,18 @@ EXIT_TIMEOUT = 124
 
 @dataclass(frozen=True)
 class Fired:
+    """1 回の実行の結果と、通知に要る値。YAML の実行中の編集が混ざらないよう、起動時に読んだ設定を持つ。"""
+
     job: TimerJob
     result: RunResult
+    started_at: datetime
+    on_change: OnChange | None
+    base_dir: Path
+    """設定 YAML のディレクトリ。"""
+    history: History
+    recorded: bool = False
+    """開始と終了の両方を履歴に書けた。"""
+    log_file: Path | None = None
 
     @property
     def exit_code(self) -> int:
@@ -75,10 +85,8 @@ def fire(
         timeout_seconds=resolved.timeout_seconds,
         handle_sigterm=handle_sigterm,
     )
-    fired = Fired(job, result)
-    if run is not None:
-        _record_finish(history, run, fired)
-    return fired
+    fired = Fired(job, result, started_at, settings.on_change, config.parent, history)
+    return fired if run is None else _record_finish(history, run, fired)
 
 
 def _record_start(
@@ -91,7 +99,8 @@ def _record_start(
         return None
 
 
-def _record_finish(history: History, run: Run, fired: Fired) -> None:
+def _record_finish(history: History, run: Run, fired: Fired) -> Fired:
+    """終了とログを残し、残せたかどうかを ``fired`` に反映して返す。"""
     has_log = False
     try:
         save_log(fired.result, history.log_path(run), fired.detail)
@@ -102,6 +111,10 @@ def _record_finish(history: History, run: Run, fired: Fired) -> None:
         history.finish(run, fired.outcome, fired.exit_code, has_log=has_log)
     except HISTORY_ERRORS as exc:
         _warn(history, exc)
+        return fired
+    log_file = history.log_path(run)
+    # 実行中に後の回が進み、古い回としてログごと消されていることがある。
+    return replace(fired, recorded=True, log_file=log_file if log_file.is_file() else None)
 
 
 def _warn(history: History, exc: Exception) -> None:

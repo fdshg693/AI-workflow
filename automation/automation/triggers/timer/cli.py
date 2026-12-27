@@ -17,6 +17,7 @@ from .backends.systemd import SCHEDULED_ENV
 from .config import load_config
 from .fire import fire
 from .history import HISTORY_ERRORS, History, JobSummary, Run
+from .notify import notify
 from .sync import scheduler_backend, sync as sync_jobs
 
 app = typer.Typer(
@@ -100,12 +101,13 @@ def run(
     """有効なジョブを設定ファイルから読み込んで1回実行する。"""
     # 子に引き継ぐと、ジョブの中から呼んだ timer run までスケジューラーの起動と記録される。
     from_systemd = os.environ.pop(SCHEDULED_ENV, None) is not None
+    handle_sigterm = launch_agent and system() == "Darwin"
     try:
         fired = fire(
             config,
             job_name,
             source="scheduler" if launch_agent or scheduled or from_systemd else "manual",
-            handle_sigterm=launch_agent and system() == "Darwin",
+            handle_sigterm=handle_sigterm,
         )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         typer.echo(f"エラー ({config.resolve()}): {exc}", err=True)
@@ -117,6 +119,7 @@ def run(
     relay(fired.result)
     if fired.detail:
         typer.echo(fired.detail, err=True)
+    notify(fired, handle_sigterm=handle_sigterm)
     if fired.exit_code:
         raise typer.Exit(code=fired.exit_code)
 

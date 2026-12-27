@@ -72,7 +72,7 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `on_change` の設定・判定・起動とテスト
+- [x] `on_change` の設定・判定・起動とテスト
 - [ ] LaunchAgent から macOS の通知が出るかの実機確認と、結果に合わせた見本・AGENTS・README
 
 確認:

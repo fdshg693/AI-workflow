@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-ask-core: done
   03-cli: done
   04-docs-and-trial: done
-  99-wrap-up: todo
+  99-wrap-up: paused # 削除の了承待ち
 ---
 
 # 実行中のエージェントが質問できるようにする（`--ask`）実装プラン - 概要

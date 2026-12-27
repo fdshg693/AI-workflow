@@ -27,6 +27,7 @@ from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import core_home, env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -250,6 +251,8 @@ class _RunState:
     started_session_id: str | None = None
     already_in_use: bool | None = None
     tool_failures: int = 0
+    # 結果には ID しか無いので、呼び出しから名前を引く（並行した呼び出しは、違う順で終わることがある）
+    tool_names: dict[str, str] = field(default_factory=dict)
     non_json_lines: int = 0
     errors: list[str] = field(default_factory=list)
     result: dict[str, Any] | None = None
@@ -304,14 +307,27 @@ class _RunState:
                 return "max_total_tokens"
         elif kind == "tool.execution_start":
             name = str(data.get("toolName") or "?")
+            self.tool_names[str(data.get("toolCallId"))] = name
             self.request.emit("tool", name, input=data.get("arguments"))
-        elif kind == "tool.execution_complete" and data.get("success") is False:
-            self.tool_failures += 1
+        elif kind == "tool.execution_complete":
+            self._tool_done(data)
         elif kind in ("session.error", "session.warning") and data.get("message"):
             self.errors.append(f"{kind}: {data['message']}")
         elif kind == "result":
             self.result = event
         return None
+
+    def _tool_done(self, data: dict[str, Any]) -> None:
+        failed = data.get("success") is False
+        result, error = data.get("result"), data.get("error")
+        output = output_text(result.get("content") if isinstance(result, dict) else result)
+        if failed:
+            self.tool_failures += 1
+            # 失敗でも result が付くことがある
+            message = error.get("message") if isinstance(error, dict) else error
+            output = output_text(message) or output
+        name = self.tool_names.get(str(data.get("toolCallId")), UNKNOWN_TOOL)
+        self.request.emit("tool_result", name, output=output, is_error=failed)
 
 
 class _Tail:

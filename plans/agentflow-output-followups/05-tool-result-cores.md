@@ -77,7 +77,7 @@ codex・cursor・copilot・copilot_cli・cline・agy で `tool_result` を流す
 ## 作業単位
 
 - [x] codex・cursor・copilot
-- [ ] copilot_cli（先に標準出力の項目名を確かめる）
+- [x] copilot_cli（先に標準出力の項目名を確かめる）
 - [ ] cline（ブリッジを含む）・agy、`--help` とスキルの断りを外す
 
 ## 進め方

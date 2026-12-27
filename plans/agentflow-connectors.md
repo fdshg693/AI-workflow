@@ -3,8 +3,8 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   hide-in-core: done # コアで外し、テストと AGENTS.md を直す。実際の呼び出しで確かめる
-  remove-workaround: paused # without_connectors と関連するテスト・規則を消す
-  wrap-up: todo
+  remove-workaround: done # without_connectors と関連するテスト・規則を消す
+  wrap-up: paused # 報告済み。プランを削除してよいかの返事待ち
 ---
 
 # agentflow の claude コアでコネクタを外す 実装プラン
@@ -68,15 +68,12 @@ claude コアが起動する子プロセスに `ENABLE_CLAUDEAI_MCP_SERVERS=fals
 - 直した不具合ごとに、直す前のコードで落ちるテストを付ける。1 つの不具合を 1 コミットにする（単独で戻せるように）。
 - ほかのエージェントも同じツリーで作業しているので、着手前とコミット前に、このリポジトリで `git status` を見る。自分のものでない変更は、ステージも退避もしない。
 
-## 中断メモ
-
-- **済んだこと**: コアでコネクタを外す変更とテスト（`029639b`）。実際の呼び出しの `init` の `mcp_servers` は、変更前が Docs・Calendar・Gmail の 3 つ、変更後は空。利用者の環境変数が `true` でも空だった
-- **残り**: `without_connectors` と関連するテスト・規則の削除、アンブレラのポインタの更新
-- **次にやること**: 「触るファイル」の `auto_refactor` の 4 ファイルを直し、そのテストを流す
-- **再開条件**: なし（すぐ再開できる）。待っていた自動リファクタの高速化は、2026-12-27 に完了してコミット済み
-
 ## 報告事項
 
-- `init` の時点ではコネクタの状態が `pending` で、変更前でも `tools` にはコネクタのツールが出ない。効果は `mcp_servers` で判定する。
+- [x] `init` の時点ではコネクタの状態が `pending` で、変更前でも `tools` にはコネクタのツールが出ない。効果は `mcp_servers` で判定する → 報告のみ
 
 ## 完了記録
+
+- **範囲**: claude コアが子プロセスの `env` で常にコネクタを外す（`029639b`）。自動リファクタの `without_connectors` と、関連するテスト・規則を削除（`ea07871`）
+- **検証**: `agentflow` の `cores` のテスト 222 件と、`agentflow-workflows` の全テスト 463 件が通過。実際の呼び出しの `mcp_servers` は、変更前が Docs・Calendar・Gmail の 3 つ、変更後は空（コアの変更時に確認。回避策の削除後は、実際の呼び出しをしていない）
+- **計画との差分**: 差分なし

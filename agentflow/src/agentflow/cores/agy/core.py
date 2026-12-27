@@ -24,6 +24,7 @@ from anyio.abc import Process
 from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
+from agentflow.common.process import group_options, kill_group, terminate_group
 from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
 
@@ -436,24 +437,26 @@ async def _drain_stderr(process: Process, chunks: bytearray) -> None:
 
 
 async def _close_process(process: Process, *, force_terminate: bool, grace: float) -> None:
-    """子プロセスを確実に終了・回収する。キャンセルされても遮蔽スコープで最後まで行う。"""
+    """子プロセスを子孫ごと確実に終了・回収する。キャンセルされても遮蔽スコープで最後まで行う。
+
+    `force_terminate` でなければ、自分で終わるのを `grace` 秒まで待つ。
+    """
     with anyio.CancelScope(shield=True):
         if process.stdin is not None:
             with suppress(Exception):
                 await process.stdin.aclose()
         if force_terminate and process.returncode is None:
-            with suppress(ProcessLookupError, OSError):
-                process.terminate()
+            terminate_group(process)
             with anyio.move_on_after(min(grace, TERMINATE_WAIT_SECONDS)):
                 await process.wait()
         elif process.returncode is None:
             with anyio.move_on_after(grace):
                 await process.wait()
         if process.returncode is None:
-            with suppress(ProcessLookupError, OSError):
-                process.kill()
+            kill_group(process)
             with anyio.move_on_after(grace):
                 await process.wait()
+        kill_group(process)  # 親が終わっても残った孫プロセス
         with suppress(Exception):
             await process.aclose()
 
@@ -616,7 +619,10 @@ class AgyCore(Core[AgyConfig, NoReturn, AgyLimits, AgyOptions]):
             try:
                 with anyio.CancelScope(shield=True):
                     process = await anyio.open_process(
-                        argv, cwd=request.workdir, env={**os.environ, **CHILD_ENV}
+                        argv,
+                        cwd=request.workdir,
+                        env={**os.environ, **CHILD_ENV},
+                        **group_options(),
                     )
             finally:
                 await anyio.lowlevel.checkpoint_if_cancelled()

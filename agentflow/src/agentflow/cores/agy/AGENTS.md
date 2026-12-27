@@ -20,6 +20,7 @@ Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE
 - ツールの通知: 入力は `step_update` の `tool_info.parameters` から取る。最初のイベントに入力があればその場で通知し、無ければ、入力が届くかそのステップが終わるまで保留して 1 回だけ通知する。保留したまま終わった回（上限・タイムアウト・異常終了を含む）は、入力なしで通知する。`step_index` の無いイベントは保留しない
 - ツールの結果: `DONE` のとき `tool_info.output` を `tool_result` で 1 回流す（無ければ空）。失敗は `tool_result` にせず、次の項のとおり `tool` で出す
 - ツールの失敗: `state` が `ERROR` のとき、または `DONE` で `tool_info.error` があるとき。`ツール名: エラー` を呼び出しの通知の後に 1 回出し、`extra.tool_errors` に残す。項目名は[公式ドキュメント](https://antigravity.google/docs/cli/headless)による。実 CLI（1.6.4）では、入力は最初の `ACTIVE` に載り、失敗は `ERROR` と `tool_info.error` の両方で届いた。保留と `DONE` の失敗は、実 CLI ではまだ起きていない
+- 停止: 新しいプロセスグループで起動し、グループごと止める。正常終了では自分で終わるのを 5 秒まで待ち、上限・キャンセル（タイムアウトを含む）では SIGTERM を送って 2 秒待つ。終わらなければ SIGKILL を送る。`agy` が終わった後にも SIGKILL を送り、フックなどが残した子孫を止める（Windows で止まるのは直接の子だけ）。端末の Ctrl+C は `agy` に直接届かず、コアのキャンセルの処理が止める
 - 認証: 事前の `agy auth login` または `GEMINI_API_KEY` 等の環境変数を使う。`provider` は非対応（エイリアスに付けると設定読み込み時にエラー）
 - ログ・セッション: `init` から `conversation_id`（`session_id`）と `model`、`result` から `num_turns`・`usage` を記録する。反復ワークフローのセッション全文は `agentflow-workflows runs show` が出す `agent-logs show antigravity:<session_id>` で参照できる
 
@@ -29,6 +30,7 @@ Antigravity CLI バイナリ（`agy`）を子プロセス実行で包み、`CORE
 - 2026-12-20（Linux、`gemini-4-hydrogen` の `low` / `medium`）: 別リポジトリの TypeScript / Vue のファイル分割を `todo_runner` で実行し、どちらも最後の検証が pass、手直し無し。1 反復の最大は 24 ステップ・213,168 トークン
 - 2026-12-20（Linux / `agy` 1.6.1、`gemini-helium`）: effort 無しと `low` の `minimal_agent` が成功し、記録の `model` は `gemini-helium`。`todo_runner`（`low` / `medium`）の Python の修正と関数の整理はどちらも最後の検証に通ったが、`low` は複雑度の条件を外した。1 反復の最大は 11 ステップ・148,426 トークン。effort の既定は `high` なので `medium` を明示して使う
 - 2026-12-27（macOS / `agy` 1.6.4、`gemini-helium` の `medium`）: `minimal_agent --show tools` で、ファイルの読み取りの入力（パス）と、存在しないファイルの失敗が表示された。1 ファイルを読んで答えるのに 3 ステップ（ツールの前の空の応答も数える）。`read_file` の `tool_info.output` は中身ではなく `1 lines, 40 bytes` という要約。`--show results` で、成功は `[tool_result]`、作業ディレクトリの外の読み取りの拒否は `[tool]` の行に出た
+- 2026-12-28（macOS / `agy` 1.6.4、`gemini-helium` の `medium`）: 新しいプロセスグループでの起動に変えた後、`minimal_agent` が成功（終了コード 0）。`agy` は独立したグループで動き、終わった後にプロセスは残らなかった
 - 比較は [model-comparison.md](../../../../../agentflow-workflows/dogfood/model-comparison.md)
 
 ## 変更するとき

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import textwrap
 import time
@@ -25,10 +26,11 @@ from agentflow.cores.agy.core import (
 )
 
 checker = Checker(Path("config.toml"))
+posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows では直接の子だけを止める")
 
 FAKE_AGY = textwrap.dedent(
     r"""
-    import json, os, sys, time
+    import json, os, subprocess, sys, time
 
     scenario = os.environ["FAKE_AGY_SCENARIO"]
     record_path = os.environ["FAKE_AGY_RECORD"]
@@ -43,12 +45,19 @@ FAKE_AGY = textwrap.dedent(
         with open(settings_path, "r", encoding="utf-8") as fp:
             settings_data = json.load(fp)
 
+    # 孫プロセス（フックなどに当たる）。stdout / stderr も受け継ぐ
+    grandchild = None
+    if os.environ.get("FAKE_AGY_GRANDCHILD"):
+        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]).pid
+
     stdin_lines = sys.stdin.read().splitlines()
     with open(record_path, "w", encoding="utf-8") as fp:
         json.dump(
             {
                 "argv": argv,
                 "cwd": os.getcwd(),
+                "pid": os.getpid(),
+                "grandchild": grandchild,
                 "mailbox_disable": os.environ.get("AGENT_MAILBOX_DISABLE"),
                 "settings_path": settings_path,
                 "settings": settings_data,
@@ -401,6 +410,41 @@ def test_cancel_terminates_process_cleans_settings_and_reraises(tmp_path, fake_a
     assert time.monotonic() - t0 < 4.0
     rec = read_record()
     assert not Path(rec["settings_path"]).exists()
+
+
+def _gone(pid: int, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("scenario", "status"),
+    [("one_step_ok", "success"), ("many_tokens_step", "limit_exceeded"), ("hang", None)],
+)
+def test_grandchild_is_stopped(tmp_path, fake_agy, monkeypatch, scenario, status):
+    """正常終了・上限・キャンセルのどれでも、agy が起動した子孫を残さない。"""
+    read_record = fake_agy(scenario)
+    monkeypatch.setenv("FAKE_AGY_GRANDCHILD", "1")
+    results: list = []
+
+    async def main():
+        with anyio.move_on_after(1.5 if status is None else 30) as scope:
+            results.append(await CORE.run(make_request(tmp_path)))
+        return scope.cancelled_caught
+
+    assert anyio.run(main) is (status is None)
+    assert [result.status for result in results] == ([] if status is None else [status])
+    if status == "success":
+        assert results[0].extra["returncode"] == 0  # 自分で終わるのを待ってから止めた
+    record = read_record()
+    assert _gone(record["pid"]) and _gone(record["grandchild"])
 
 
 @pytest.mark.parametrize(

@@ -55,7 +55,7 @@ agy を新しいプロセスグループで起動し、終わるときはグル�
 
 ## 作業単位
 
-- [ ] `common/process.py` を作って copilot_cli を載せ替え、agy をグループで止める（テストと文書を含む）
+- [x] `common/process.py` を作って copilot_cli を載せ替え、agy をグループで止める（テストと文書を含む）
 
 確認:
 

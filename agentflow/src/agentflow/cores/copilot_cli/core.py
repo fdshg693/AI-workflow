@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import uuid
 from collections import deque
@@ -27,6 +26,7 @@ from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import core_home, env_hint
+from agentflow.common.process import group_options, kill_group, terminate_group
 from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 
@@ -356,34 +356,18 @@ async def _drain(stream: ByteReceiveStream | None, tail: _Tail) -> None:
             tail.add(chunk.decode("utf-8", errors="replace"))
 
 
-def _process_options() -> dict[str, Any]:
-    """シェルや MCP の孫プロセスごと止められるよう、新しいプロセスグループで起動する。"""
-    if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
-
-
-def _signal_group(process: Process, sig: int) -> None:
-    with suppress(ProcessLookupError, PermissionError, OSError):
-        if os.name == "nt":
-            process.kill() if sig == getattr(signal, "SIGKILL", None) else process.terminate()
-        else:
-            os.killpg(process.pid, sig)
-
-
 async def _stop(process: Process) -> None:
     """SIGTERM（Step 1 で abort して exit 143 になるのを確認）→ 待つ → kill。キャンセルされても最後まで行う。"""
     with anyio.CancelScope(shield=True):
         if process.returncode is None:
-            _signal_group(process, signal.SIGTERM)
+            terminate_group(process)
             with anyio.move_on_after(STOP_SECONDS):
                 await process.wait()
-        kill = getattr(signal, "SIGKILL", signal.SIGTERM)
         if process.returncode is None:
-            _signal_group(process, kill)
+            kill_group(process)
             with anyio.move_on_after(STOP_SECONDS):
                 await process.wait()
-        _signal_group(process, kill)  # 親が終わっても残った孫プロセス
+        kill_group(process)  # 親が終わっても残った孫プロセス
 
 
 async def _launch(argv: list[str], cwd: Path, env: dict[str, str]) -> Process:
@@ -393,7 +377,7 @@ async def _launch(argv: list[str], cwd: Path, env: dict[str, str]) -> Process:
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,  # パイプの stdin はプロンプトに足されるので渡さない
-            **_process_options(),
+            **group_options(),  # シェルや MCP の孫プロセスごと止められるように
         )
     except OSError as exc:
         if exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206:

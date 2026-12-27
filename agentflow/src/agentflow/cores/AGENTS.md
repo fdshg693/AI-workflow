@@ -52,6 +52,7 @@ agentflow-workflows todo_detail_runner "hello.txt に hello と書くタスク�
 | 手元の CLI              | copilot_cli・agy               | 場所を `[cores.<name>] command` で変えられるようにする。`shutil.which` は `run()` の中だけで呼び、無ければインストール方法を添えた `RuntimeError` にする | `CLI_BINARIES`（コア名 → 既定のバイナリ名） |
 
 - extra のコアは、`Core.missing_dependency()` を使って使う側が起動時に（`agentflow-workflows` なら `command.py` の `check_core_dependencies`）欠けた extra を再インストールのコマンド付きで知らせる。ほかの 2 種類は `sdk_module` / `sdk_extra` を `None` のままにし、`run()` の中で確かめる
+- CLI のコアは [`common/process.py`](../common/process.py) で新しいプロセスグループとして起動し、終わるときは最後に `kill_group()` を呼んで子孫を残さない（copilot_cli が呼ぶのは上限・キャンセルのときだけで、正常終了では呼ばない。Windows で止まるのは直接の子だけ。cline の Node のブリッジは対象外）
 - CLI のコアのテストは偽の CLI のスクリプトを `command` に指定し、本物の CLI を起動しない
 - `provider` が必須のコアは `requires_provider = True` にする（設定の読み込みで止まる）
 

@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-stop-agy-children: todo
+  01-stop-agy-children: done
   02-shared-parts: todo
   03-loop-budget: todo
   04-loop-wait: todo

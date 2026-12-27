@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from agentflow import core_views
+from agentflow.common.ask import ASKS_DIR, AskEntry, read_asks
 from agentflow.common.paths import log_file_in, resolve_log_dir
 from agentflow.common.retry import REASON_LABELS
 from agentflow.common.run import format_tool_result
@@ -44,6 +45,7 @@ from agentflow.common.run_record import (
     resolve_run_dir,
 )
 from agentflow.core_views import cut
+from agentflow_workflows.asks import ask_data, ask_text, count_text, pending_asks
 from agentflow_workflows.command import PROG
 from agentflow_workflows.todo.handoff import NEXT_FILE
 from agentflow_workflows.todo.todo_file import load_todo_state, newly_done_titles
@@ -203,12 +205,22 @@ def _reason_label(reason: str | None) -> str:
 
 
 def _stop_cell(meta: dict[str, Any]) -> str:
-    """終わった理由。終わっていなければ、待機中か、実行中/中断（記録からは見分けられない）。"""
+    """終わった理由（_summary() の戻り値から）。終わっていなければ、質問待ちか、待機中か、
+    実行中/中断（記録からは見分けられない）。"""
     if meta.get("stop_reason"):
         return meta["stop_reason"]
+    if meta.get("open_questions"):
+        return "質問待ち"
     if waiting := _waiting(meta):
         return f"待機中（〜{waiting[1]}）"
     return "実行中/中断" if meta.get("finished_at") is None else "?"
+
+
+def _open_questions(run_dir: Path, meta: dict[str, Any]) -> list[int]:
+    """答えを待っている質問の番号。記録には持たず、質問の置き場と実行のロックから決める。"""
+    if meta.get("finished_at") is not None:
+        return []
+    return [entry.question.number for entry in pending_asks(run_dir)]
 
 
 def _retries_text(retries: Sequence[dict[str, Any]]) -> str:
@@ -231,6 +243,7 @@ def _summary(run_dir: Path) -> dict[str, Any]:
         "exit_code": meta.get("exit_code"),
         "stop_reason": meta.get("stop_reason"),
         "waiting": meta.get("waiting"),
+        "open_questions": _open_questions(run_dir, meta),
         "cost_usd": (meta.get("totals") or {}).get("cost_usd"),
         "goal": meta.get("goal"),
         "run_dir": str(run_dir),
@@ -265,6 +278,16 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 
 # --- show ---
+def _print_asks_summary(run_dir: Path, meta: dict[str, Any], entries: list[AskEntry]) -> None:
+    """質問の数と内訳、答えを待っている質問。`--ask` の付いていない実行では何も出さない。"""
+    if not (run_dir / ASKS_DIR).is_dir():
+        return
+    print(f"質問: {count_text(entries)}")
+    if numbers := _open_questions(run_dir, meta):
+        joined = "・".join(map(str, numbers))
+        print(f"質問待ち: 質問 {joined}（全文と答え方は {PROG} asks wait {run_dir.name}）")
+
+
 def _print_run_header(
     run_id: str, run_dir: Path, meta: dict[str, Any], iterations: list[IterationRecord]
 ) -> None:
@@ -437,6 +460,7 @@ def cmd_show(args: argparse.Namespace) -> None:
     newly_done = {it.number: _newly_done(it) for it in iterations}
     final_next = _final_next(iterations)
     mismatches = _model_mismatches(meta, iterations)
+    asks = read_asks(run_dir / ASKS_DIR)
 
     if args.json:
         data = {
@@ -445,6 +469,7 @@ def cmd_show(args: argparse.Namespace) -> None:
             "iterations": [_iteration_data(it, newly_done[it.number]) for it in iterations],
             "final_next": final_next,
             "model_mismatches": mismatches,
+            "asks": [ask_data(entry) for entry in asks],
             "agent_records": agent_records(run_id, args.log_file),
             "commits": commits,
             "transcripts": transcripts,
@@ -453,6 +478,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         return
 
     _print_run_header(run_id, run_dir, meta, iterations)
+    _print_asks_summary(run_dir, meta, asks)
     _print_model_mismatches(mismatches)
     print()
 
@@ -600,6 +626,14 @@ def _print_final_answer(events: list[dict[str, Any]]) -> None:
         print("\n".join("  " + line for line in str(final).splitlines()))
 
 
+def _print_asks(entries: list[AskEntry]) -> None:
+    """反復の質問と答えの全文を表示する。無ければ何も出さない。"""
+    if entries:
+        print(f"\n質問と答え: {count_text(entries)}")
+        text = "\n\n".join(ask_text(entry) for entry in entries)
+        print("\n".join(f"  {line}".rstrip() for line in text.splitlines()))
+
+
 def _print_events(events: list[dict[str, Any]]) -> None:
     """イベントを表示する。"""
     print(f"\nイベント（{len(events)} 件）:")
@@ -631,6 +665,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
     prompt = _read_text(it.path / PROMPT_FILE) if args.prompt or args.json else None
     system_prompt = _read_text(it.path / SYSTEM_PROMPT_FILE) if args.prompt or args.json else None
     transcript = core_views.transcript(it.result, args.log_file.parent)
+    asks = [e for e in read_asks(run_dir / ASKS_DIR) if e.question.iteration == it.number]
     retry_transcripts = [core_views.transcript(r, args.log_file.parent) for r in it.retries]
 
     if args.json:
@@ -644,6 +679,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             "verify": it.verify,
             "stop": it.stop,
             "retries": it.retries,
+            "asks": [ask_data(entry) for entry in asks],
             "state_diffs": diffs,
             "events": events,
             "prompt": prompt,
@@ -665,6 +701,7 @@ def show_iteration(run_dir: Path, args: argparse.Namespace) -> None:
             f"セッションの全文: {transcript['command'] or transcript['path'] or 'なし（--events を見る）'}"
         )
 
+    _print_asks(asks)
     _print_final_answer(events)
     _print_state_diffs(diffs)
 

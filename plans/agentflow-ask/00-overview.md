@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-verify-transport: done
   02-ask-core: done
-  03-cli: in-progress
+  03-cli: done
   04-docs-and-trial: todo
   99-wrap-up: todo
 ---

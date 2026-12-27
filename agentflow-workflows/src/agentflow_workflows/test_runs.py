@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+from agentflow.common.ask import Answer, close_question
 from agentflow.common.interface import AgentEvent, AgentResult
 from agentflow.common.run_record import (
     COMMIT_FILE,
@@ -15,6 +16,7 @@ from agentflow.common.run_record import (
     read_iterations,
     resolve_run_dir,
 )
+from agentflow.common.test_ask import put
 from agentflow.common.test_run_record import make_run
 from agentflow.test_core_views import AGY_USAGE, CLINE_USAGE
 from agentflow_workflows import runs
@@ -696,3 +698,69 @@ def test_waiting_run_is_shown_until_the_planned_time(tmp_path, capsys, minutes, 
     assert ("実行中/中断" in out) is not waiting
     _, out, _ = run_cli(capsys, "show", recorder.run_id, "--log-file", str(log_file))
     assert (f"待機中: 利用上限のため {clock} まで" in out) is waiting
+
+
+# --- 質問（--ask） ---
+
+
+@pytest.fixture
+def ask_run(tmp_path, capsys):
+    """反復 2 で動いている、質問を有効にした実行。"""
+    log_file = tmp_path / "logs" / "agent.jsonl"
+    recorder = RunRecorder(
+        "todo_runner", goal="goal", workdir=tmp_path, state_files=(), log_file=log_file
+    )
+    recorder.start(ask=True)
+    for number in (1, 2):
+        recorder.begin_iteration(number)
+    yield recorder, ("--log-file", str(log_file))
+    recorder._lock.release()
+
+
+def test_run_waiting_for_an_answer(ask_run, capsys):
+    """質問待ちと出すのは、実行が生きている間だけ（強制終了で質問が残っても出し続けない）。"""
+    recorder, where = ask_run
+    assert "実行中/中断" in run_cli(capsys, "list", *where)[1]
+    put(recorder.asks_dir)
+    assert "質問待ち" in run_cli(capsys, "list", *where)[1]
+    assert json.loads(run_cli(capsys, "list", *where, "--json")[1])[0]["open_questions"] == [1]
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, *where)
+    assert "質問: 1 件（答えなし 1）\n質問待ち: 質問 1（" in out
+    assert f"asks wait {recorder.run_id}" in out
+
+    recorder._lock.release()  # 強制終了
+    assert "実行中/中断" in run_cli(capsys, "list", *where)[1]
+    assert "質問待ち" not in run_cli(capsys, "show", recorder.run_id, *where)[1]
+
+
+def test_show_questions_and_answers(ask_run, capsys):
+    recorder, where = ask_run
+    answers = [
+        Answer("answered", (2,), "濃いめ"),
+        Answer("answered", (1,)),
+        Answer("delegated"),
+        Answer("timeout"),
+    ]
+    for number, answer in enumerate(answers, 1):
+        put(recorder.asks_dir, iteration=1 if number == 1 else 2, context=f"背景 {number}")
+        close_question(recorder.asks_dir, number, answer)
+    recorder.finish(0, "all_done")
+
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, *where)
+    assert "質問: 4 件（答え 2・任せる 1・時間切れ 1）\n" in out and "質問待ち" not in out
+    _, out, _ = run_cli(capsys, "show", recorder.run_id, "--iteration", "1", *where)
+    assert "質問と答え: 1 件（答え 1）\n  質問 1: どちらにしますか\n" in out
+    assert "  背景 1\n" in out and "  答え: 青 / 濃いめ\n" in out and "背景 2" not in out
+
+    data = json.loads(run_cli(capsys, "show", recorder.run_id, *where, "--json")[1])
+    assert [a["answer"]["outcome"] for a in data["asks"]] == [a.outcome for a in answers]
+    data = json.loads(run_cli(capsys, "show", recorder.run_id, "-i", "2", *where, "--json")[1])
+    assert [a["number"] for a in data["asks"]] == [2, 3, 4]
+
+
+def test_runs_without_ask_show_nothing_about_questions(tmp_path, capsys):
+    run_id = "20261201T000000Z-todo_runner-aaaa"
+    _, log_file = make_run(tmp_path, run_id)
+    for extra in ([], ["--iteration", "1"]):
+        _, out, _ = run_cli(capsys, "show", run_id, *extra, "--log-file", str(log_file))
+        assert "質問" not in out

@@ -108,6 +108,19 @@ FAKE_AGY = textwrap.dedent(
         send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ok"}})
         send({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "ok", "num_turns": 1, "usage": {"input_tokens": 900, "output_tokens": 200, "total_tokens": 1100}}})
 
+    elif scenario.startswith("pending_tool_"):
+        send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "read_file"}})
+        if scenario == "pending_tool_result":
+            send({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "ok", "num_turns": 1}})
+        elif scenario == "pending_tool_limit":
+            send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "big", "usage": {"input_tokens": 900, "output_tokens": 200}}})
+            time.sleep(5)
+        elif scenario == "pending_tool_crash":
+            sys.exit(2)
+        elif scenario == "pending_tool_hang":
+            while True:
+                time.sleep(0.5)
+
     elif scenario == "error_result":
         send({"event": "result", "result": {"conversation_id": "conv-123", "status": "ERROR", "finished_reason": "error", "error": "invalid model selection", "num_turns": 0, "usage": {}}})
         sys.exit(1)
@@ -389,6 +402,37 @@ def test_cancel_terminates_process_cleans_settings_and_reraises(tmp_path, fake_a
     assert not Path(rec["settings_path"]).exists()
 
 
+@pytest.mark.parametrize(
+    ("scenario", "status", "kinds"),
+    [
+        ("pending_tool_result", "success", ["tool", "result"]),
+        ("pending_tool_limit", "limit_exceeded", ["text", "tool", "result"]),
+        ("pending_tool_crash", "failed", ["tool", "result"]),
+    ],
+)
+def test_pending_tool_is_emitted_once_before_result(tmp_path, fake_agy, scenario, status, kinds):
+    fake_agy(scenario)
+    events: list = []
+    assert run(make_request(tmp_path, events)).status == status
+    assert [e.kind for e in events] == kinds
+    assert [e.text for e in events if e.kind == "tool"] == ["read_file"]
+
+
+def test_pending_tool_is_emitted_when_cancelled(tmp_path, fake_agy, monkeypatch):
+    fake_agy("pending_tool_hang")
+    monkeypatch.setattr(core_module, "CLOSE_SECONDS", 0.5)
+    monkeypatch.setattr(core_module, "TERMINATE_WAIT_SECONDS", 0.3)
+    events: list = []
+
+    async def main():
+        with anyio.move_on_after(1.5) as scope:
+            await CORE.run(make_request(tmp_path, events))
+        return scope.cancelled_caught
+
+    assert anyio.run(main) is True
+    assert [(e.kind, e.text) for e in events] == [("tool", "read_file")]
+
+
 def test_missing_command_raises_runtime_error_with_install_hint(tmp_path):
     with pytest.raises(RuntimeError, match="https://antigravity.google/docs/install"):
         run(make_request(tmp_path, core_config=AgyConfig(command="no-such-agy-binary-xyz")))
@@ -508,6 +552,64 @@ def test_process_event_tool_emitted_once_per_step_but_error_always(tmp_path):
     ]
     assert state.tool_errors == ["write_file: denied", "tool: boom"]
     assert state.steps == 3
+
+
+def feed_tools(tmp_path, msgs):
+    """ツールの通知を (text, input) で返す。"""
+    events: list = []
+    request = make_request(tmp_path, events)
+    state = core_module.RunState()
+    for msg in msgs:
+        core_module._process_event(msg, request, AgyLimits(50, 1000), state)
+    return [(e.text, e.data.get("input")) for e in events], state
+
+
+def test_tool_input_in_active_is_emitted_immediately_and_once(tmp_path):
+    info = {"name": "read_file", "parameters": {"path": "a.md"}}
+    active = step(1, "ACTIVE", "tool", tool_name="read_file", tool_info=info)
+    done = step(1, "DONE", "tool", tool_name="read_file", tool_info={**info, "output": "x"})
+    assert feed_tools(tmp_path, [active])[0] == [("read_file", {"path": "a.md"})]
+    assert feed_tools(tmp_path, [active, done])[0] == [("read_file", {"path": "a.md"})]
+
+
+def test_tool_input_only_in_done_is_held_until_it_arrives(tmp_path):
+    active = [step(i, "ACTIVE", "tool", tool_name=f"t{i}") for i in (1, 2)]
+    done = [
+        step(i, "DONE", "tool", tool_name=f"t{i}", tool_info={"parameters": {"n": i}})
+        for i in (2, 1)
+    ]
+    emitted, state = feed_tools(tmp_path, active)
+    assert emitted == []
+    assert state.pending_tools == {1: "t1", 2: "t2"}
+    emitted, state = feed_tools(tmp_path, active + done)
+    assert emitted == [("t2", {"n": 2}), ("t1", {"n": 1})]
+    assert state.pending_tools == {}
+
+
+@pytest.mark.parametrize("fields", [{}, {"tool_info": "bad"}, {"tool_info": {"parameters": "bad"}}])
+def test_tool_without_usable_input_is_emitted_at_done(tmp_path, fields):
+    msgs = [
+        step(1, "ACTIVE", "tool", tool_name="ls", **fields),
+        step(1, "DONE", "tool", tool_name="ls", **fields),
+    ]
+    assert feed_tools(tmp_path, msgs[:1])[0] == []
+    assert feed_tools(tmp_path, msgs)[0] == [("ls", None)]
+
+
+def test_tool_without_step_index_is_not_held(tmp_path):
+    emitted, state = feed_tools(tmp_path, [step(None, "ACTIVE", "tool", tool_name="ls")])
+    assert emitted == [("ls", None)]
+    assert state.pending_tools == {}
+
+
+@pytest.mark.parametrize("final_state", ["DONE", "ERROR"])
+def test_tool_failure_follows_the_held_call(tmp_path, final_state):
+    info = {"parameters": {"path": "a"}, "error": {"type": "denied", "message": "no"}}
+    failure = step(1, final_state, "tool", tool_name="write_file", tool_info=info)
+    msgs = [step(1, "ACTIVE", "tool", tool_name="write_file"), failure, failure]
+    emitted, state = feed_tools(tmp_path, msgs)
+    assert emitted == [("write_file", {"path": "a"}), ("write_file: no", None)]
+    assert state.tool_errors == ["write_file: no"]
 
 
 def test_process_event_init_and_conversation_id_updates(tmp_path):

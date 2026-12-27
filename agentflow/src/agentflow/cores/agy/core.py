@@ -184,6 +184,8 @@ class RunState:
     counted_steps: set[int] = field(default_factory=set)
     counted_usage_steps: set[int] = field(default_factory=set)
     seen_tools: set[int] = field(default_factory=set)
+    failed_tools: set[int] = field(default_factory=set)
+    pending_tools: dict[int, str] = field(default_factory=dict)  # 入力を待っているツールの名前
     text_buffers: dict[int, list[str]] = field(default_factory=dict)
     texts: list[str] = field(default_factory=list)
     tool_errors: list[str] = field(default_factory=list)
@@ -265,18 +267,60 @@ def _buffer_text(payload: dict[str, Any], step: _Step, state: RunState) -> None:
         state.text_buffers.setdefault(step.key, []).append(text_delta)
 
 
+def _tool_input(payload: dict[str, Any]) -> dict[str, Any] | None:
+    tool_info = payload.get("tool_info")
+    parameters = tool_info.get("parameters") if isinstance(tool_info, dict) else None
+    return parameters if isinstance(parameters, dict) and parameters else None
+
+
+def _tool_failed(payload: dict[str, Any], step: _Step) -> bool:
+    """`ERROR` のほか、公式ドキュメントの形（`DONE` で `tool_info.error` がある）も失敗とみなす。"""
+    if step.state == "ERROR":
+        return True
+    tool_info = payload.get("tool_info")
+    return step.state == "DONE" and isinstance(tool_info, dict) and bool(tool_info.get("error"))
+
+
 def _notify_tool(
     payload: dict[str, Any], step: _Step, request: AgentRequest, state: RunState
 ) -> None:
-    """ツールの通知は 1 ステップに 1 回。ただし ERROR は、開始を通知した後でも出す。"""
-    name = str(step.tool_name or "tool")
-    if step.state == "ERROR":
+    """ツールの通知は 1 ステップに 1 回。失敗は、呼び出しを通知した後でも別に 1 回出す。
+
+    入力がまだ無ければ、入力が届くかステップが終わるまで保留する（残りは `_flush_pending_tools`）。
+    `step_index` の無いイベントは別のツールと区別できないので、保留しない。
+    """
+    pending = state.pending_tools.get(step.key)
+    name = str(step.tool_name or pending or "tool")
+    tool_input = _tool_input(payload)
+    failed = _tool_failed(payload, step)
+
+    if step.key not in state.seen_tools:
+        if failed:
+            # 失敗だけが届いたときは、失敗の通知がツール名を兼ねる
+            notify_call = pending is not None or tool_input is not None
+        else:
+            notify_call = tool_input is not None or step.state == "DONE" or step.key == -1
+        if notify_call or failed:
+            state.pending_tools.pop(step.key, None)
+            state.seen_tools.add(step.key)
+        else:
+            state.pending_tools[step.key] = name
+        if notify_call:
+            request.emit("tool", name, input=tool_input)
+
+    if failed and (step.key == -1 or step.key not in state.failed_tools):
+        state.failed_tools.add(step.key)
         entry = f"{name}: {_extract_tool_error(payload)}"
         state.tool_errors.append(entry)
-        state.seen_tools.add(step.key)
         request.emit("tool", entry)
-    elif step.key not in state.seen_tools:
-        state.seen_tools.add(step.key)
+
+
+def _flush_pending_tools(request: AgentRequest, state: RunState) -> None:
+    """入力が届かないまま監視が終わったツールを、入力なしで通知する。"""
+    while state.pending_tools:
+        key = next(iter(state.pending_tools))
+        name = state.pending_tools.pop(key)
+        state.seen_tools.add(key)
         request.emit("tool", name)
 
 
@@ -605,7 +649,11 @@ class AgyCore(Core[AgyConfig, NoReturn, AgyLimits, AgyOptions]):
 
             async with anyio.create_task_group() as tg:
                 tg.start_soon(_drain_stderr, process, stderr_buf)
-                await _read_stdout()
+                try:
+                    await _read_stdout()
+                finally:
+                    # 正常終了・上限・異常終了・キャンセルのどれでも、最後に呼んだツールを残す
+                    _flush_pending_tools(request, state)
                 await _close_process(process, force_terminate=force_terminate, grace=CLOSE_SECONDS)
                 tg.cancel_scope.cancel()
         except BaseException:

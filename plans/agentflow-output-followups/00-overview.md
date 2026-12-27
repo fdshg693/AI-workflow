@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-minimal-agent-limit: done
-  02-agy-input: todo
+  02-agy-input: done
   03-copilot-text: todo
   04-tool-result: todo
   05-tool-result-cores: todo

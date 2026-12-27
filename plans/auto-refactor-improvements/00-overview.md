@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-leaked-processes: done
   03-review-followup: done
   04-test-inputs: done
-  05-measure: in-progress
+  05-measure: done
   99-wrap-up: todo
 ---
 

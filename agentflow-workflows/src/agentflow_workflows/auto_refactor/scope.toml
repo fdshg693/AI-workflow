@@ -31,7 +31,7 @@ paths = [
 reason = "生成物、または版上げ・登録と一緒に手で変えるもの"
 
 [[exclude]]
-paths = ["templates/", "experiments/", "plans/", "*/_umbrella/*"]
+paths = ["templates/", "experiments/", "plans/", "*/plans/*", "*/_umbrella/*"]
 reason = "コピーして使う見本・試用の記録・プラン。意図的な複製を含む"
 
 [[exclude]]

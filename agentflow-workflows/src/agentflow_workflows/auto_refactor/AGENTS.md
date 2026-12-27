@@ -61,5 +61,5 @@
 - 子プロセスは `proc.run()` で起動する。環境変数の掃除をここに集めている。
 - テストが起動して残したプロセスは、`run_group` が実行ごとに違う `AR_REPORT` を目印に探して止める（`proc.kill_marked`）。`start_new_session=True` で起動した子は別のグループへ移るので、プロセスグループごと止めても残る。目印は完全なパスで比べ、一致の条件をゆるめない（無関係なプロセスを止めてしまう）。
 - `cognitive_threshold` は `maintenance/scripts/analysis/collectors/lizard.py`、`large_file_lines` は同じフォルダの `size.py`、`max_*` は ruff（`ruff-analysis.toml` と既定値）と同じ値にする（テストが確かめる）。`max_*` は `spec` に知らせるためだけに使い、判定は解析の結果でする。
-- `plans/` のプランが終わったら、`scope.toml` の `plan` 付きの対象外を消す。`create` が警告を出す。
+- `plans/`（アンブレラと各サブモジュール）のプランが終わったら、`scope.toml` の `plan` 付きの対象外を消す。`create` が警告を出す。
 - テストの無いパッケージにテストを足して起動方法が特殊なら、`scope.toml` の `groups` に書く。uv workspace のメンバーは自動で入る。

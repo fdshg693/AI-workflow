@@ -126,13 +126,15 @@ def test_plan_warnings(tmp_path):
     write(
         tmp_path,
         {
-            "one/00-overview.md": "---\nstatus: ready\n---\n",
-            "two.md": "---\nstatus: implementing-done\n---\n",
+            "plans/one/00-overview.md": "---\nstatus: ready\n---\n",
+            "plans/two.md": "---\nstatus: implementing-done\n---\n",
+            "libs/plans/three/00-overview.md": "---\nstatus: ready\n---\n",
         },
     )
-    entry = config.Exclusion(("x",), "r", plan="two")
-    scope = config.Scope((), (entry,), (), ())
-    warnings = config.plan_warnings(scope, tmp_path)
+    entries = tuple(config.Exclusion(("x",), "r", plan=name) for name in ("two", "three"))
+    scope = config.Scope((), entries, (), ())
+    folders = [tmp_path / "plans", tmp_path / "libs/plans", tmp_path / "none/plans"]
+    warnings = config.plan_warnings(scope, folders)
     assert len(warnings) == 2 and "one" in warnings[0] and "two" in warnings[1]
 
 

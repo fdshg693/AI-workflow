@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -204,10 +205,10 @@ def load_scope(path: Path = PROJECT_DIR / "scope.toml") -> Scope:
     )
 
 
-def plan_warnings(scope: Scope, plans: Path) -> list[str]:
-    """対象外の一覧と plans/ の status のずれ。止めずに、人に見せる。"""
+def plan_warnings(scope: Scope, folders: Iterable[Path]) -> list[str]:
+    """対象外の一覧と、各リポジトリの plans/ の status のずれ。止めずに、人に見せる。"""
     active: set[str] = set()
-    for path in [*plans.glob("*.md"), *plans.glob("*/00-overview.md")]:
+    for path in [p for f in folders for g in ("*.md", "*/00-overview.md") for p in f.glob(g)]:
         found = re.search(r"^status:\s*(\S+)", path.read_text(encoding="utf-8"), re.MULTILINE)
         if found and found[1] != "implementing-done":
             active.add(path.parent.name if path.name == "00-overview.md" else path.stem)

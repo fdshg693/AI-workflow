@@ -33,6 +33,7 @@ from agentflow_workflows.auto_refactor.settings import Settings, load_settings
 from agentflow_workflows.auto_refactor.state import Focus, Store
 from agentflow_workflows.auto_refactor.workspace import (
     DEFAULT_HOME,
+    UMBRELLA,
     Workspace,
     WorkspaceError,
     create,
@@ -40,6 +41,7 @@ from agentflow_workflows.auto_refactor.workspace import (
     open_workspace,
     remove,
     resolve_home,
+    submodules,
     unlock,
 )
 from agentflow_workflows.command import PROG
@@ -249,7 +251,8 @@ def _trial(args: argparse.Namespace) -> int:
 def _create(args: argparse.Namespace) -> int:
     for note in not_included(args.origin.resolve()):
         print(f"入らないもの: {note}", file=sys.stderr)
-    for warning in plan_warnings(load_scope(), args.origin / "plans"):
+    plans = [args.origin / repo / "plans" for repo in [UMBRELLA, *submodules(args.origin)]]
+    for warning in plan_warnings(load_scope(), plans):
         print(f"警告: {warning}", file=sys.stderr)
     ws = create(args.origin, args.id, base=args.home, at=getattr(args, "at", ""))
     print(ws.root)

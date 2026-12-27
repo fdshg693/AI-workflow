@@ -54,7 +54,6 @@ claude コアが起動する子プロセスに `ENABLE_CLAUDEAI_MCP_SERVERS=fals
 - `cores/AGENTS.md` のコア一覧の日付は更新しない。3 ワークフローを通した確認の日付で、ここでの 1 回の呼び出しは当たらない。
 - 自動リファクタの採用の基準（ゲート・プロンプト）は変えないので、`trial` の測り直しは要らない。
 - コネクタを有効に戻す設定キーは作らない（2026-12-26 ユーザー決定）。使っているワークフローが無く、要るときに足せばよい。
-- [auto-refactor-improvements](auto-refactor-improvements/00-overview.md) も `auto_refactor` の `AGENTS.md`・`test_campaign.py`・`test_loop_parts.py` を変える。内容は独立しているので順番は問わないが、同時には進めない。
 
 ## ルール更新ポイント
 

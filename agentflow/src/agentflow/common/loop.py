@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 import anyio
 
@@ -177,23 +177,21 @@ async def run_loop(
         if reason is not None:
             print(f"--commit で起動できません: {reason}", flush=True)
             return 1
+    loop = _Loop(
+        workdir,
+        options,
+        hooks,
+        on_event=on_event if recorder is None else recorder.wrap_on_event(on_event),
+        log_file=log_file,
+        recorder=recorder,
+    )
     if recorder is None:
-        code, _ = await _iterate(
-            workdir, options, hooks, on_event=on_event, log_file=log_file, recorder=None
-        )
-        return code
+        return (await loop.run()).code
 
     recorder.start(max_iterations=options.max_iterations, max_stagnant=options.max_stagnant)
     outcome: tuple[int | None, StopReason, str | None] = (None, "error", None)
     try:
-        code, reason = await _iterate(
-            workdir,
-            options,
-            hooks,
-            on_event=recorder.wrap_on_event(on_event),
-            log_file=log_file,
-            recorder=recorder,
-        )
+        code, reason = await loop.run()
         outcome = (code, reason, None)
         return code
     except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
@@ -206,42 +204,107 @@ async def run_loop(
         recorder.finish(*outcome)
 
 
-async def _iterate(
-    workdir: Path,
-    options: LoopOptions,
-    hooks: LoopHooks[PostRun],
-    *,
-    on_event: Callable[[AgentEvent], None] | None,
-    log_file: Path | None,
-    recorder: RunRecorder | None,
-) -> tuple[int, StopReason]:
-    """run_loop の本体。(終了コード, stop_reason) を返す。"""
-    stagnant = 0
-    last_failure: str | None = None  # 直前の反復の検証の失敗（次のプロンプトに足す）
-    last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
+class _End(NamedTuple):
+    """反復の終わり方。"""
 
-    def all_done() -> tuple[int, StopReason]:
-        nonlocal last_checked
-        # 起動時点で全完了: 一度だけ検証して決める
-        if options.require_verify and last_checked is None:
-            last_checked = run_verify(options.verify, workdir, options.verify_timeout)
-            print(last_checked.summary(), flush=True)
-            if recorder is not None:
-                recorder.save_verify(last_checked)
-        return all_done_exit_code(last_checked, options.require_verify), "all_done"
+    code: int
+    reason: StopReason
 
-    async def execute(
-        iteration: int, call: IterationCall, *, fix: bool
-    ) -> tuple[AgentResult, PostRun | None]:
-        """1 回分の保存・実行・写し・検証・コミット。(結果, after_run の戻り値) を返す。
 
-        after_run は成功した回だけ呼ぶ。fix（修正反復）では呼ばない（None）。
+@dataclass(frozen=True)
+class _Turn(Generic[PostRun]):
+    """最後まで進んだ 1 回分の結果。次へ進むかの判定に使う。"""
 
-        コミットに失敗したら GitStepError をそのまま投げる。
+    post: PostRun | None
+    """after_run の戻り値。修正反復では呼ばないので None。"""
+
+    checked: VerifyResult | None
+    """その回の検証の結果。verify が無ければ None。"""
+
+
+class _Loop(Generic[PostRun]):
+    """run_loop の本体。1 回の起動の間だけ使い、反復をまたぐ状態を持つ。
+
+    組み合わせの検査と、記録の開始・終了は run_loop が受け持つ。
+    """
+
+    def __init__(
+        self,
+        workdir: Path,
+        options: LoopOptions,
+        hooks: LoopHooks[PostRun],
+        *,
+        on_event: Callable[[AgentEvent], None] | None,
+        log_file: Path | None,
+        recorder: RunRecorder | None,
+    ) -> None:
+        self._workdir = workdir
+        self._options = options
+        self._hooks = hooks
+        self._on_event = on_event
+        self._log_file = log_file
+        self._recorder = recorder
+        self._stagnant = 0  # 前進しなかった連続回数
+        self._last_failure: str | None = None  # 直前の検証の失敗（次のプロンプトに足す）
+        self._last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
+
+    async def run(self) -> _End:
+        """終わり方が決まるまで反復する。"""
+        for iteration in range(1, self._options.max_iterations + 1):
+            end = await self._iterate(iteration)
+            if end is not None:
+                return end
+        return self._limit_reached()
+
+    async def _iterate(self, iteration: int) -> _End | None:
+        """通常の反復 1 回。続けるなら None。"""
+        if self._recorder is not None:
+            self._recorder.begin_iteration(iteration)
+        call = self._hooks.prepare(iteration)
+        if isinstance(call, int):
+            return self._stopped_by_prepare(call)
+        turn = await self._execute(iteration, call, fix=False)
+        if isinstance(turn, _End):
+            return turn
+        # コミットの後（その回の差分を残す）、停滞判定の前（全部 done にした回を stagnant にしない）
+        if self._hooks.finished is not None and self._hooks.finished():
+            return await self._fix_and_finish(iteration, turn)
+        return self._check_progress(turn)
+
+    async def _execute(
+        self, iteration: int, call: IterationCall, *, fix: bool
+    ) -> _Turn[PostRun] | _End:
+        """1 回分の実行・検証・コミット。中断するなら _End。fix は修正反復。
+
+        エージェントが失敗した回も、検証とコミットをしてから中断する。
         """
-        nonlocal last_failure, last_checked
-        if last_failure is not None:
-            call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{last_failure}")
+        if self._last_failure is not None:
+            call = replace(call, prompt=f"{call.prompt.rstrip()}\n\n{self._last_failure}")
+        result, post = await self._call_agent(call, fix=fix)
+        # after_run の後なので反映後の状態を検証する
+        checked = self._verify() if self._options.verify else None
+        try:
+            self._commit(iteration, call, result, checked, fix=fix)
+        except GitStepError as exc:
+            print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
+            return _End(1, "commit_failed")
+        if result.status != "success":
+            print(
+                f"\nエージェントが異常終了しました（status={result.status} "
+                f"reason={result.terminal_reason}）。中断します。",
+                flush=True,
+            )
+            return _End(1, "agent_failed")
+        return _Turn(post, checked)
+
+    async def _call_agent(
+        self, call: IterationCall, *, fix: bool
+    ) -> tuple[AgentResult, PostRun | None]:
+        """エージェントを呼んで記録する。(結果, after_run の戻り値) を返す。
+
+        after_run は成功した回だけ呼ぶ。修正反復では呼ばない（None）。
+        """
+        recorder = self._recorder
         if recorder is not None:
             recorder.save_call(
                 prompt=call.prompt,
@@ -252,113 +315,111 @@ async def _iterate(
                 fix_final_verify=fix,
                 limits=call.resolved.limits,
             )
-
         result = await run_agent(
             call.resolved,
             prompt=call.prompt,
             system_prompt=call.system_prompt,
-            workdir=workdir,
+            workdir=self._workdir,
             access=call.access,
             protected_paths=call.protected_paths,
-            on_event=on_event,
-            log_file=log_file,
+            on_event=self._on_event,
+            log_file=self._log_file,
             run_context=recorder.context() if recorder is not None else None,
         )
         if recorder is not None:
             recorder.save_result(result)
             recorder.snapshot("agent")
-        post = hooks.after_run(result) if result.status == "success" and not fix else None
+        post = self._hooks.after_run(result) if result.status == "success" and not fix else None
         if recorder is not None:
             recorder.snapshot("after")
-        checked: VerifyResult | None = None
-        if options.verify:  # after_run の後なので反映後の状態を検証する。異常終了の回も記録する
-            checked = run_verify(options.verify, workdir, options.verify_timeout)
-            print(checked.summary(), flush=True)
-            if recorder is not None:
-                recorder.save_verify(checked)
-            last_failure = failure_prompt(checked)
-            last_checked = checked
-        if options.commit and recorder is not None:
-            directory = recorder.iteration_dir(iteration)
-            titles = (
-                hooks.commit_titles(directory / "before", directory / "after")
-                if hooks.commit_titles
-                else ()
-            )
-            _commit(workdir, recorder, iteration, call, result, checked, titles=titles, fix=fix)
         return result, post
 
-    def agent_failed(result: AgentResult) -> tuple[int, StopReason]:
-        print(
-            f"\nエージェントが異常終了しました（status={result.status} "
-            f"reason={result.terminal_reason}）。中断します。",
-            flush=True,
-        )
-        return 1, "agent_failed"
+    def _verify(self) -> VerifyResult:
+        """検証を走らせ、表示と記録をして、結果を次の反復と終わり方の判定のために覚える。"""
+        checked = run_verify(self._options.verify, self._workdir, self._options.verify_timeout)
+        print(checked.summary(), flush=True)
+        if self._recorder is not None:
+            self._recorder.save_verify(checked)
+        self._last_failure = failure_prompt(checked)
+        self._last_checked = checked
+        return checked
 
-    async def fix_and_finish(iteration: int) -> tuple[int, StopReason]:
-        """全完了の後、最後の検証が失敗していれば修正反復を 1 回回してから終わり方を決める。"""
-        if not options.fix_final_verify or last_checked is None or last_checked.ok:
-            return all_done()
-        if iteration >= options.max_iterations:
+    def _commit(
+        self,
+        iteration: int,
+        call: IterationCall,
+        result: AgentResult,
+        checked: VerifyResult | None,
+        *,
+        fix: bool,
+    ) -> None:
+        """commit のとき、その回の差分をコミットする。失敗したら GitStepError。"""
+        recorder = self._recorder
+        if not self._options.commit or recorder is None:
+            return
+        titles: Sequence[str] = ()
+        if self._hooks.commit_titles is not None:
+            directory = recorder.iteration_dir(iteration)
+            titles = self._hooks.commit_titles(directory / "before", directory / "after")
+        _commit_turn(
+            self._workdir, recorder, iteration, call, result, checked, titles=titles, fix=fix
+        )
+
+    def _check_progress(self, turn: _Turn[PostRun]) -> _End | None:
+        """前進したかを見て、停滞が上限に達したら中断する。続けるなら None。"""
+        if self._hooks.made_progress(turn.post):  # type: ignore[arg-type]
+            self._stagnant = 0
+            return None
+        self._stagnant += 1
+        if self._stagnant < self._options.max_stagnant:
+            return None
+        print(self._hooks.stagnant_message(self._stagnant), flush=True)
+        return _End(1, "stagnant")
+
+    def _stopped_by_prepare(self, code: Literal[0, 1]) -> _End:
+        """prepare がエージェントを呼ばずに止めた回。stop.json は、起動時の検証より先に書く。"""
+        reason: StopReason = "all_done" if code == 0 else "prepare_stopped"
+        if self._recorder is not None:
+            self._recorder.save_stop(reason)
+        return self._all_done() if code == 0 else _End(code, reason)
+
+    async def _fix_and_finish(self, iteration: int, turn: _Turn[PostRun]) -> _End:
+        """全完了の後、その回の検証が失敗していれば修正反復を 1 回回してから終わり方を決める。"""
+        if not self._options.fix_final_verify or turn.checked is None or turn.checked.ok:
+            return self._all_done()
+        if iteration >= self._options.max_iterations:
             print(
-                f"最後の検証が失敗していますが、イテレーション上限（{options.max_iterations} 回）に達しているため"
+                "最後の検証が失敗していますが、"
+                f"イテレーション上限（{self._options.max_iterations} 回）に達しているため"
                 "修正の反復はしません。",
                 flush=True,
             )
-            return all_done()
+            return self._all_done()
         number = iteration + 1
-        if recorder is not None:
-            recorder.begin_iteration(number)
+        if self._recorder is not None:
+            self._recorder.begin_iteration(number)
         print(f"\n=== イテレーション {number}（最後の検証の修正） ===", flush=True)
-        assert hooks.fix_call is not None  # run_loop が起動前に確かめている
-        call = hooks.fix_call(number)
-        try:
-            result, _ = await execute(number, call, fix=True)
-        except GitStepError as exc:
-            print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
-            return 1, "commit_failed"
-        if result.status != "success":
-            return agent_failed(result)
-        return all_done()
+        assert self._hooks.fix_call is not None  # run_loop が起動前に確かめている
+        fixed = await self._execute(number, self._hooks.fix_call(number), fix=True)
+        return fixed if isinstance(fixed, _End) else self._all_done()
 
-    for iteration in range(1, options.max_iterations + 1):
-        if recorder is not None:
-            recorder.begin_iteration(iteration)
-        call = hooks.prepare(iteration)
-        if isinstance(call, int):
-            reason: StopReason = "all_done" if call == 0 else "prepare_stopped"
-            if recorder is not None:
-                recorder.save_stop(reason)
-            return all_done() if call == 0 else (call, reason)
-        try:
-            result, post = await execute(iteration, call, fix=False)
-        except GitStepError as exc:
-            print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
-            return 1, "commit_failed"
+    def _all_done(self) -> _End:
+        """全完了の終わり方。起動時点で全完了なら、require_verify のときだけ検証を 1 回走らせて決める。"""
+        if self._options.require_verify and self._last_checked is None:
+            self._verify()
+        code = all_done_exit_code(self._last_checked, self._options.require_verify)
+        return _End(code, "all_done")
 
-        if result.status != "success":
-            return agent_failed(result)
-
-        # コミットの後（その回の差分を残す）、停滞判定の前（全部 done にした回を stagnant にしない）
-        if hooks.finished is not None and hooks.finished():
-            return await fix_and_finish(iteration)
-
-        if hooks.made_progress(post):  # type: ignore[arg-type]
-            stagnant = 0
-        else:
-            stagnant += 1
-            if stagnant >= options.max_stagnant:
-                print(hooks.stagnant_message(stagnant), flush=True)
-                return 1, "stagnant"
-
-    print(
-        f"\nイテレーション上限（{options.max_iterations} 回）に達しました。中断します。", flush=True
-    )
-    remaining = hooks.remaining_message() if hooks.remaining_message is not None else None
-    if remaining:
-        print(remaining, flush=True)
-    return 1, "max_iterations"
+    def _limit_reached(self) -> _End:
+        """反復の上限に達したときの終わり方。"""
+        print(
+            f"\nイテレーション上限（{self._options.max_iterations} 回）に達しました。中断します。",
+            flush=True,
+        )
+        remaining = self._hooks.remaining_message() if self._hooks.remaining_message else None
+        if remaining:
+            print(remaining, flush=True)
+        return _End(1, "max_iterations")
 
 
 def all_done_exit_code(checked: VerifyResult | None, require_verify: bool) -> int:
@@ -374,7 +435,7 @@ def all_done_exit_code(checked: VerifyResult | None, require_verify: bool) -> in
     return 1 if require_verify else 0
 
 
-def _commit(
+def _commit_turn(
     workdir: Path,
     recorder: RunRecorder,
     iteration: int,

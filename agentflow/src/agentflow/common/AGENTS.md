@@ -10,7 +10,7 @@
 - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
 - `config.py` — `config.toml` の読み込み・検証（`[workflows.<name>]` の形は、使う側が `load_config(workflows=)` に `WorkflowSpec` で渡す。コアに個々のワークフロー名は書かない）、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
-- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断。引数は、起動する人が選ぶもの（`LoopOptions`。`resolve_loop_options()` が設定と指定から作る）と、ワークフローが渡す処理と文（`LoopHooks`）の 2 つにまとめる。項目ごとの説明はそれぞれの定義にある
+- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断。引数は、起動する人が選ぶもの（`LoopOptions`。`resolve_loop_options()` が設定と指定から作る）と、ワークフローが渡す処理と文（`LoopHooks`）の 2 つにまとめる。項目ごとの説明はそれぞれの定義にある。`run_loop()` は組み合わせの検査と記録の開始・終了を受け持ち、反復の本体と、反復をまたぐ状態（停滞の回数・最後の検証）は内部クラス `_Loop` が持つ。使う側は `run_loop()` だけを呼ぶ
 - `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`。`resume_note` を渡すと続きにあたる前の実行を `resumed_from` に残す）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（許可した接頭辞のブランチ。既定 `dogfood/`・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）

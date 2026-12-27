@@ -98,12 +98,6 @@ name = "workflow/agentflow"
 dir = "workflow/agentflow"
 shards = 2
 
-# agent-tooling のフックが、aim をファイルのパスから読み込む。
-[[groups]]
-name = "tools/llm/aim"
-dir = "tools/llm/aim"
-used_by = ["agent-compat/hooks/agent-tooling"]
-
 [[groups]]
 name = "workflow/claude-docker"
 dir = "workflow/claude-docker"
@@ -195,8 +189,8 @@ runner = "command"
 command = ["pnpm", "test"]
 
 [[groups]]
-name = "ts:tools/llm/aim2"
-dir = "tools/llm/aim2"
+name = "ts:tools/llm/aim"
+dir = "tools/llm/aim"
 runner = "command"
 command = ["pnpm", "test"]
 

@@ -26,7 +26,7 @@ just auto-refactor share-decisions demo --exclude 4 7   # 見送り・破棄の�
 ### 直す場所を指定する
 
 ```sh
-just auto-refactor run a1 --package tools/textgraph --package tools/llm/aim
+just auto-refactor run a1 --package tools/textgraph --package tools/skill-tools
 just auto-refactor run a2 --function tools/textgraph/textgraph/scan.py::scan   # メソッドは パス::クラス.メソッド
 just auto-refactor run a3 --package tools/textgraph --problem temp/problem.md
 ```

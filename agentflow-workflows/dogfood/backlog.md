@@ -21,6 +21,11 @@
 - **worktree で作った agent-tooling の生成物の整形がずれる** — `build.py` の `ruff format` は設定を出力先から上へ探すので、アンブレラの外の worktree では `line-length` が既定の 88 になる。直す場所は agent-compat の `build.py`（設定を明示する）。それまでは取り込み時にメインで `generate` を流し直す（[findings](findings/20261218T062347Z-todo_runner-86e5.md)）
 - **dogfood.py の start で検証を base に流す** — 起動前から落ちる検証があると、直るまでの反復がすべて fail になり、`verify` は最初の失敗で止まるので後ろの pytest も流れない。worktree を作った直後に 1 回流し、落ちたら知らせる。`--verify` に足した検査自体の欠陥（worktree のパスの違いで必ず落ちる）でも、3 反復すべて fail になり修正の反復が無駄に走った（[findings](findings/20261218T063519Z-todo_runner-64e2.md)、[同](findings/20261218T080051Z-todo_runner-3267.md)）
 - **dogfood.py に TS/JS 用の検証プリセットを足す** — worktree には `node_modules` が無く、型検査と `node --test` をそのまま流せない。パッケージを一時フォルダに写し、メインのチェックアウトの `node_modules` をリンクして流せば、worktree を汚さずに検証できた（[findings](findings/20261218T070421Z-todo_runner-4f46.md)）
+- **エージェントが失敗した回の NEXT.md の引継ぎを、次の起動に渡す** — `prepare` が `NEXT.md` を空にした後に `agent_failed` で止まると（`--wait` のやり直しを見送って `max_cost`・`max_minutes` で止まったときも）、起動し直した実行に前の引継ぎが渡らない。中身は記録の `iterations/NN/before/` に残る。直すなら、失敗で終わるときに `NEXT.md` が空のままなら `before/` の中身を書き戻す
+- **copilot_cli コアが正常終了のときに孫プロセスを残しうる** — `cores/copilot_cli/core.py` は、正常終了ではグループへ `kill_group()` を送らない。コードから分かっただけで、再現は試していない。agy コアの `_close_process` と同じく、終わった後に 1 回送ればよい。先に `testdata/fake_copilot.py` で再現させる
+- **`--wait` を本物の利用上限で確かめる** — 単体テストだけで、本物の利用上限では未確認。`--wait` の実行で次に起きたときに `runs show <run_id>` の「やり直し:」の行と、解けた後に同じ反復が続いたことを見て、合っていれば消す。このためだけに走らせなくてよい
+- **`RESULT.json` の聞き直しが要るかを数える** — `todo_detail_runner` の `RESULT.json` が不正だと、その反復が無駄になる。2026-12-28 の時点では手元の記録が 3 反復しか無く、判断できなかった。記録が増えたら不正だった回数を数え、多ければ `common/answer.py`（JSON の受け取りと聞き直しの判定）を使って足す
+- **`common/loop.py` と `command.py` を分ける** — どちらも 500 行を超え（648 行と 510 行）、解析の `large-file` に出る。`loop.py` は `LoopOptions`・`LoopHooks` と `resolve_loop_options` を、`command.py` は反復用の引数（`add_loop_args` と上限の検査）を別ファイルに移す。動きは変えない。次にどちらかへ選択肢を足すときに、先に行う
 
 ## 済
 

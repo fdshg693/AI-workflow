@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-shared-parts: done
   03-loop-budget: done
   04-loop-wait: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # 待つ・止める・聞き直す処理の共通化 実装プラン - 概要

@@ -3,6 +3,8 @@
     agentflow-workflows <workflow> [args...]   ワークフローを起動する（引数はワークフローの main にそのまま渡す）
     agentflow-workflows list                   ワークフローと説明
     agentflow-workflows runs list|show ...     実行記録を引く（runs.py）
+    agentflow-workflows asks wait|answer|list|reply ...
+                                               実行中のエージェントの質問を待つ・答える（asks.py）
     agentflow-workflows help [<workflow>]      この説明、またはワークフローの --help
     agentflow-workflows --version              `agentflow-workflows <pyproject.toml の version>` を 1 行出す
 
@@ -20,11 +22,12 @@ from agentflow_workflows.command import PACKAGE_ROOT, PROG
 from agentflow_workflows.entries import WORKFLOWS
 
 # サブコマンドとして先に使っている名前。ワークフロー名に使えない。
-RESERVED_NAMES = frozenset({"list", "runs", "help"})
+RESERVED_NAMES = frozenset({"list", "runs", "asks", "help"})
 
 USAGE = f"""usage: {PROG} <workflow> [args...]
        {PROG} list
        {PROG} runs list|show ...
+       {PROG} asks wait|answer|list|reply ...
        {PROG} help [<workflow>]
        {PROG} --version
 
@@ -72,6 +75,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from agentflow_workflows import runs
 
         return runs.main(rest)
+    if name == "asks":
+        from agentflow_workflows import asks
+
+        return asks.main(rest)
     if name == "list":
         if rest:
             print(f"{PROG} list: 引数は取りません: {' '.join(rest)}", file=sys.stderr)

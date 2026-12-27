@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -128,6 +129,15 @@ def workflow_parser(workflow: str, description: str) -> argparse.ArgumentParser:
 def recorded_argv(workflow: str, argv: Sequence[str]) -> list[str]:
     """meta.json に残す argv。起動のしかた（コマンド / python -m）によらず `agentflow-workflows <workflow> ...` にそろえる。"""
     return [PROG, workflow, *argv]
+
+
+def shown_command(*words: str, log_dir: Path | None = None) -> str:
+    """画面で案内する `agentflow-workflows ...`。log_dir は、--log-dir を付けて動かしているときだけ渡す。
+
+    words には、後で置き換える `{run_id}` などをそのまま渡せる（引用符を付けない）。
+    """
+    where = ["--log-dir", shlex.quote(str(log_dir))] if log_dir is not None else []
+    return " ".join([PROG, *words, *where])
 
 
 def load_config_or_exit(path: Path | None = None, *, workflow: str | None = None) -> Config:

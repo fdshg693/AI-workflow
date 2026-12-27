@@ -80,7 +80,7 @@ todo 系の 2 つのワークフローに `--ask` を足し、質問を待つ・
 
 ## 作業単位
 
-- [ ] `asks` コマンド（質問の置き場を直接作るテストで確かめる）と `docs/asks.md`
+- [x] `asks` コマンド（質問の置き場を直接作るテストで確かめる）と `docs/asks.md`
 - [ ] `--ask`・`--ask-timeout-minutes` と起動時の検査、画面の案内、`config.example.toml`
 - [ ] `runs list`・`runs show` の表示
 

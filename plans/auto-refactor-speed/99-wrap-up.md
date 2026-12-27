@@ -11,5 +11,6 @@ type: Plan Step
 - [ ] `tools/skill-tools` の `test_unusable_archive_falls_back_once_with_one_warning` は、gzip の作成時刻がテスト名に入り、流すたびに名前が変わる。このパッケージを対象にすると、毎回 1 分ほどの流し直しが起きる。固定の `ids` を付ければ消える（`tools` リポジトリの変更なので、このプランには入れない）（計測）
 - [ ] `maintenance/scripts` のテストは `tools/textgraph` と、登録済みの全ツールの版・起動コマンドを読むが、`scope.toml` の `used_by` に無い。足すとゲートが早く気づく代わりに、サイクルが延びる（計画時の調査）
 - [ ] `agent-compat/hooks/agent-hook-kit` のテストは、自動リファクタのどのグループにも入っていない。変えてもゲートは「テストの対応が分からない」で不合格にするが、節目では流れない（計測）
+- [ ] 後から測る変更前で、最初から skip になるテストは、環境の故障でも確かめない（`importorskip` など）。変更前も変更後も skip なら比較から外れるので、節目では見つからない。ふだんから skip は多く、毎回新しいクローンを作ることになるため入れていない。`main` への PR の CI では流れる（Step 1）
 
 ## 完了記録

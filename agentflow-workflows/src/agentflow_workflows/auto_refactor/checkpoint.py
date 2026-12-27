@@ -1,5 +1,7 @@
 """節目の検査: 全テスト・全解析・再生成・コミット時の検査を、開始時の結果と比べる。
 
+開始時の結果のうち、開始前に測っていないものは、要るときに開始時のコミットへ戻して測る。
+
 1 件ごとのゲートは、変えたパッケージとその利用者しか流さない。落ちたら、前の節目より後の採用から
 原因を探して外す。
 """
@@ -7,11 +9,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from agentflow_workflows.auto_refactor import measure, testing
-from agentflow_workflows.auto_refactor.config import GateConfig, Scope
+from agentflow_workflows.auto_refactor.config import GateConfig, Group, Scope
 from agentflow_workflows.auto_refactor.proc import ProcError, run
 from agentflow_workflows.auto_refactor.state import ADOPTED, REVERTED, Cycle, State, write_json
 from agentflow_workflows.auto_refactor.workspace import Workspace, WorkspaceError
@@ -19,32 +22,55 @@ from agentflow_workflows.auto_refactor.workspace import Workspace, WorkspaceErro
 ANALYSIS = "解析"
 REGENERATE = "再生成"
 MAX_ROUNDS = 20  # 揺れるテストで終わらなくなるのを防ぐ
+_INCOMPLETE = "最後まで流れない"
+
+
+class EnvironmentBroken(RuntimeError):
+    """開始時のコミットでも、使ってきたクローンでだけ落ちる。採用のせいではない。"""
 
 
 @dataclass
 class Snapshot:
-    """開始時の結果。"""
+    """開始時の結果。まだ測っていないグループとコマンドは入っていない。"""
 
     tests: dict[str, testing.Baseline]
     totals: dict[str, int]
     broken: list[str]  # 開始時から通らないコマンド
+    commands: list[str] = field(default_factory=list)  # 測ったコマンド
+    path: Path | None = None  # 測った分を足すたびに書く場所
 
     @property
     def lines(self) -> dict[str, tuple[list[int], list[int]]]:
         return {path: v for b in self.tests.values() for path, v in b.lines.items()}
 
-    def save(self, path: Path) -> None:
-        tests = {name: baseline.to_dict() for name, baseline in self.tests.items()}
-        write_json(path, {**asdict(self), "tests": tests})
+    def uncompared(self) -> list[str]:
+        """通らない・揺れるので、節目で比べないもの。"""
+        found = [f"コマンド {name}" for name in self.broken]
+        for name, baseline in sorted(self.tests.items()):
+            if baseline.error:
+                found.append(f"{name}: 全体（{baseline.error}）")
+            for label, tests in (("落ちる", baseline.failed), ("揺れる", baseline.flaky)):
+                if tests:
+                    shown = ", ".join(test[:120] for test in sorted(tests)[:5])
+                    found.append(f"{name}: {label}テスト {len(tests)} 件（{shown}）")
+        return found
+
+    def save(self) -> None:
+        if self.path is not None:
+            tests = {name: baseline.to_dict() for name, baseline in self.tests.items()}
+            data = {"tests": tests, "totals": self.totals, "broken": self.broken}
+            write_json(self.path, {**data, "commands": self.commands})
 
     @classmethod
-    def load(cls, path: Path) -> Snapshot:
+    def load(cls, path: Path, commands: list[str]) -> Snapshot:
+        """commands は、節目で流す全コマンド。測ったものを書く前の版の記録は、全部を測ってある。"""
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             tests = {k: testing.Baseline.from_dict(v) for k, v in data["tests"].items()}
+            measured = data.get("commands", commands)
+            return cls(tests, data["totals"], data["broken"], measured, path)
         except (OSError, ValueError, KeyError) as exc:
             raise WorkspaceError(f"開始時の結果を読めません: {path}: {exc}") from exc
-        return cls(tests, data["totals"], data["broken"])
 
 
 @dataclass
@@ -69,6 +95,26 @@ def totals_of(measured: measure.Measurement, gate: GateConfig) -> dict[str, int]
     return {"findings": len(measure.counted_findings(measured, gate)), **whole}
 
 
+def _differences(
+    here: testing.GroupResult, fresh: testing.GroupResult, known: testing.Baseline | None
+) -> set[str]:
+    """here で落ちた（前は通ったのに通らない）もののうち、新しいクローンでは結果が違うもの。"""
+    if not here.completed:
+        return {_INCOMPLETE} if fresh.completed else set()
+    doubtful = _doubtful(here, known)
+    if not fresh.completed:
+        return doubtful
+    return {test for test in doubtful if fresh.outcomes.get(test) != here.outcomes.get(test)}
+
+
+def _doubtful(result: testing.GroupResult, known: testing.Baseline | None) -> set[str]:
+    if not result.completed:
+        return {_INCOMPLETE}
+    if known is None:
+        return result.failed()
+    return (result.failed() - known.failed) | (known.passed - result.passed())
+
+
 @dataclass
 class Checkpoint:
     ws: Workspace
@@ -80,14 +126,95 @@ class Checkpoint:
     def _limits(self) -> dict:
         return {"timeout": self.gate.test_timeout_seconds, "jobs": self.gate.jobs}
 
-    def snapshot(self) -> Snapshot:
+    def snapshot(self, paths: list[str], path: Path | None = None) -> Snapshot:
+        """開始前の測定。paths を渡すと、それを含むパッケージと利用者のテストだけを流す。
+
+        残りのグループとコマンドは、最初の節目で測る。空なら、すべてをここで測る。
+        """
         measured = measure.measure(self.ws, self.gate)
         if measured.errors:
             raise WorkspaceError(f"開始時の解析が失敗しました: {'; '.join(measured.errors)}")
         groups = testing.load_groups(self.ws, self.scope)
+        if paths:
+            groups = testing.affected_groups(self.ws, paths, groups)
         tests = testing.baselines(self.ws, groups, runs=self.gate.baseline_runs, **self._limits())
-        broken = [name for name in self._commands() if self._command(name)]
-        return Snapshot(tests, totals_of(measured, self.gate), broken)
+        commands = [] if paths else self.commands()
+        broken = [name for name in commands if self._command(name)]
+        before = Snapshot(tests, totals_of(measured, self.gate), broken, commands, path)
+        before.save()
+        return before
+
+    # --- 後から測る変更前 ---
+    def _complete(self, before: Snapshot, groups: list[Group], commands: list[str]) -> None:
+        """まだ測っていない変更前の結果を足す。テストは 1 回だけ流す。"""
+        groups = [group for group in groups if group.name not in before.tests]
+        commands = [name for name in commands if name not in before.commands]
+        if not groups and not commands:
+            return
+        print(f"変更前を測ります: テスト {len(groups)} グループ", flush=True)
+        with self.ws.at_start():
+            results = testing.run_groups(self.ws, groups, **self._limits())
+            broken = [name for name in commands if self._command(name)]
+            results, broken = self._confirm(groups, results, broken, {})
+        for name, result in results.items():
+            before.tests[name] = testing.summarize(name, [result])
+        before.commands += commands
+        before.broken += broken
+        before.save()
+
+    def _second(self, before: Snapshot, groups: list[Group]) -> None:
+        """1 回しか流していない変更前を、もう 1 回流して揺れるテストを見分ける。"""
+        with self.ws.at_start():
+            results = testing.run_groups(self.ws, groups, **self._limits())
+            results, _ = self._confirm(groups, results, [], before.tests)
+        for name, result in results.items():
+            before.tests[name] = before.tests[name].add(result)
+        before.save()
+
+    def _confirm(
+        self,
+        groups: list[Group],
+        results: dict[str, testing.GroupResult],
+        broken: list[str],
+        known: Mapping[str, testing.Baseline],
+    ) -> tuple[dict[str, testing.GroupResult], list[str]]:
+        """後から測った変更前が落ちたら、環境の故障でないことを新しいクローンで確かめる。
+
+        サイクルの途中で環境が壊れると、変更前も変更後も同じように落ち、「元から落ちる」「揺れる」として
+        比較から外れてしまう。新しいクローンと結果が違うものは、たまたまかもしれないのでもう一度だけ流す。
+        """
+        groups = [g for g in groups if _doubtful(results[g.name], known.get(g.name))]
+        if not groups and not broken:
+            return results, broken
+        print("変更前が落ちたので、新しいクローンで確かめます", flush=True)
+        with self.ws.fresh() as clone:
+            there = replace(self, ws=clone)
+            fresh = testing.run_groups(clone, groups, **self._limits())
+            passed = [name for name in broken if not there._command(name)]
+        damage = [f"コマンド {name}" for name in passed if self._command(name)]
+        differs = {
+            g.name: found
+            for g in groups
+            if (found := _differences(results[g.name], fresh[g.name], known.get(g.name)))
+        }
+        retry = [g for g in groups if g.name in differs]
+        kept = dict(results)
+        for name, again in testing.run_groups(self.ws, retry, **self._limits()).items():
+            still = {_INCOMPLETE}
+            if again.completed:
+                still = _differences(again, fresh[name], known.get(name))
+                if results[name].completed:
+                    still &= differs[name]  # 前後で違うテストが落ちたのなら、揺れているだけ
+            if still:
+                damage.append(f"{name}: {', '.join(sorted(still)[:5])}")
+            elif not results[name].completed:
+                kept[name] = again
+        if damage:
+            raise EnvironmentBroken(
+                "開始時のコミットでも、このクローンでだけ落ちる（新しいクローンでは通る）: "
+                + "; ".join(damage)
+            )
+        return kept, [name for name in broken if name not in passed]
 
     # --- 検査 ---
     def check(self, before: Snapshot, only: set[str] | None = None) -> Failures:
@@ -98,29 +225,42 @@ class Checkpoint:
             return only is None or name in only
 
         groups = [g for g in testing.load_groups(self.ws, self.scope) if wanted(g.name)]
+        commands = [name for name in self.commands() if wanted(name)]
+        self._complete(before, groups, commands)
         self._tests(before, groups, failures)
         if wanted(ANALYSIS):
             self._analysis(before, failures)
-        for name in self._commands():
-            if wanted(name) and name not in before.broken and (problem := self._command(name)):
+        for name in commands:
+            if name not in before.broken and (problem := self._command(name)):
                 failures.add(name, problem)
         return failures
 
-    def _tests(self, before: Snapshot, groups: list[testing.Group], failures: Failures) -> None:
+    def _tests(self, before: Snapshot, groups: list[Group], failures: Failures) -> None:
         results = testing.run_groups(self.ws, groups, **self._limits())
         bad = {name for name, result in results.items() if self._broken(before, result)}
         if not bad:
             return
         # たまたま落ちただけなら、もう一度流すと通る。
         again = testing.run_groups(self.ws, [g for g in groups if g.name in bad], **self._limits())
+        once = [
+            g
+            for g in groups
+            if g.name in again
+            and before.tests[g.name].first is not None
+            and self._broken(before, again[g.name])
+        ]
+        if once:
+            self._second(before, once)
         for name, result in again.items():
             if problem := self._broken(before, result):
                 failures.add(name, problem)
 
     @staticmethod
     def _broken(before: Snapshot, result: testing.GroupResult) -> str:
-        baseline = before.tests.get(result.group)
-        if baseline is None or baseline.error:
+        if result.group not in before.tests:
+            raise WorkspaceError(f"変更前の結果がありません: {result.group}")
+        baseline = before.tests[result.group]
+        if baseline.error:
             return ""  # 開始時から流れないものは、比べられない
         if not result.completed:
             return f"最後まで流れない: {result.log[-600:]}"
@@ -139,7 +279,7 @@ class Checkpoint:
             if now[key] > before.totals[key]:
                 failures.add(ANALYSIS, f"{key} が増えた: {before.totals[key]} → {now[key]}")
 
-    def _commands(self) -> list[str]:
+    def commands(self) -> list[str]:
         names = [command.name for command in self.scope.checkpoints]
         return [*names, *([REGENERATE] if self.scope.generators else [])]
 

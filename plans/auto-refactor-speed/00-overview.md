@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-narrow-baseline: todo
+  01-narrow-baseline: done
   02-skip-own-tests: todo
   03-combine-before-merge: todo
   04-small-fixes: todo

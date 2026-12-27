@@ -9,7 +9,7 @@ import tempfile
 import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import subprocess
@@ -57,6 +57,8 @@ class Baseline:
     # パス → 実行した行・しなかった行
     lines: dict[str, tuple[list[int], list[int]]] = field(default_factory=dict)
     error: str = ""
+    # まだ 1 回しか流していないときの、その結果。揺れるテストは、まだ見分けられていない。
+    first: dict[str, str] | None = None
 
     def unstable(self) -> set[str]:
         return self.failed | self.flaky
@@ -70,13 +72,25 @@ class Baseline:
             "collected": sorted(self.collected),
             "lines": self.lines,
             "error": self.error,
+            "first": self.first,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> Baseline:
         sets = {k: set(data[k]) for k in ("passed", "failed", "flaky", "collected")}
         lines = {k: (v[0], v[1]) for k, v in data["lines"].items()}
-        return cls(group=data["group"], lines=lines, error=data["error"], **sets)
+        # first は、1 回だけ流す仕組みができる前の記録には無い（どれも 2 回流してある）。
+        first = data.get("first")
+        return cls(group=data["group"], lines=lines, error=data["error"], first=first, **sets)
+
+    def add(self, result: GroupResult) -> Baseline:
+        """1 回しか流していない結果に 2 回目を足し、結果が変わったテストを flaky とする。
+
+        2 回目が最後まで流れなければ、1 回目だけで比べる。「比べられない」にすると判定が甘くなる。
+        """
+        if self.first is None or not result.completed:
+            return replace(self, first=None)
+        return summarize(self.group, [GroupResult(self.group, 0, self.first, 0.0), result])
 
 
 # --- グループの選び方 ---
@@ -289,7 +303,7 @@ def baselines(
             if (cov / f"all{i}").mkdir() is None
         ]
         for group in missing:
-            baseline = _summarize(group, [results[group.name] for results in rounds])
+            baseline = summarize(group.name, [results[group.name] for results in rounds])
             if group.is_pytest and not baseline.error:
                 source = cov / "all0"
                 if baseline.unstable():
@@ -310,14 +324,13 @@ def baselines(
     return found
 
 
-def _summarize(group: Group, results: list[GroupResult]) -> Baseline:
+def summarize(group: str, results: list[GroupResult]) -> Baseline:
     broken = next((r for r in results if not r.completed), None)
     if broken is not None:
-        return Baseline(
-            group.name, error=f"最後まで流れない（終了 {broken.exit}）: {broken.log[-800:]}"
-        )
+        return Baseline(group, error=f"最後まで流れない（終了 {broken.exit}）: {broken.log[-800:]}")
     collected = set().union(*(result.outcomes for result in results))
-    baseline = Baseline(group.name, collected=collected)
+    first = results[0].outcomes if len(results) == 1 else None
+    baseline = Baseline(group, collected=collected, first=first)
     for test in collected:
         seen = {result.outcomes.get(test, "missing") for result in results}
         if len(seen) > 1:

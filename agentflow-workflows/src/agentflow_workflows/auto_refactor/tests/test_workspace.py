@@ -128,3 +128,24 @@ def test_no_uv_setting_reaches_the_clone(ws, monkeypatch):
     """``UV_NO_SYNC`` があると ``uv version --frozen`` が失敗し、無関係なテストが落ちる。"""
     monkeypatch.setenv("UV_NO_SYNC", "1")
     assert "UV_NO_SYNC" not in ws.env()
+
+
+def test_fresh_clone_is_the_start_and_is_removed(ws, edit):
+    """採用が進んだ後でも開始時の内容で作り、前回の残りがあっても作り直して、終わったら消す。"""
+    edit("shapes/core.py", "value > 3", "value > 4")
+    head = ws.commit("libs", "x")
+    write(ws.home / "fresh", {"t1/half-made": "x"})
+    with pytest.raises(RuntimeError, match="stop"), ws.fresh() as clone:
+        assert clone.root != ws.root and clone.commits == ws.commits
+        assert "value > 3" in clone.read(f"{PACKAGE}/shapes/core.py") and clone.python.is_file()
+        raise RuntimeError("stop")
+    assert not (ws.home / "fresh").exists() and ws.rev("libs") == head
+
+
+def test_at_start_returns_even_after_an_error(ws, edit):
+    edit("shapes/core.py", "value > 3", "value > 4")
+    head = ws.commit("libs", "x")
+    with pytest.raises(RuntimeError), ws.at_start():
+        assert ws.rev("libs") == ws.commits["libs"]
+        raise RuntimeError
+    assert ws.rev("libs") == head and "value > 4" in ws.read(f"{PACKAGE}/shapes/core.py")

@@ -20,6 +20,7 @@ from agentflow_workflows.auto_refactor import config, workspace
 
 REPO_ROOT = config.PROJECT_DIR.parents[4]
 PACKAGE = "libs/shapes"
+OTHER = "libs/other"  # PACKAGE を読むのに、利用者として登録していないグループ
 
 CORE = '''\
 """図形の説明を作る。"""
@@ -152,6 +153,16 @@ def test_cli(capsys):
 """
 
 
+# 中身はテストごとに変えるので、クローンの外のファイルから読む（``other_tests``）。
+OTHER_TESTS = """\
+import os
+from pathlib import Path
+
+if source := os.environ.get("OTHER_TESTS"):
+    exec(Path(source).read_text())
+"""
+
+
 def _git(cwd: Path, *args: str) -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {
@@ -202,6 +213,7 @@ def origin(tmp_path_factory) -> Path:
         "shapes/shapes/frozen.py": "def fixed():\n    return 1\n",
         "shapes/tests/test_shapes.py": TESTS,
         "shapes/README.md": "- `core.py`: classify\n",
+        "other/test_other.py": OTHER_TESTS,
         ".gitignore": "__pycache__/\n",
     }
     write(libs, package)
@@ -226,16 +238,35 @@ def origin(tmp_path_factory) -> Path:
     return root
 
 
-@pytest.fixture
-def ws(origin, tmp_path) -> workspace.Workspace:
-    created = workspace.create(origin, "t1", base=tmp_path / "home", install=False)
-    bin_dir = created.root / ".venv" / "bin"
+def fake_venv(root: Path) -> None:
+    """クローンの venv の代わり。"""
+    bin_dir = root / ".venv" / "bin"
     bin_dir.mkdir(parents=True)
     # シンボリックリンクだと、起動側の venv ではなく元の Python になってしまう。
     python = bin_dir / "python"
     python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
     python.chmod(0o755)
+
+
+@pytest.fixture
+def ws(origin, tmp_path, monkeypatch) -> workspace.Workspace:
+    created = workspace.create(origin, "t1", base=tmp_path / "home", install=False)
+    fake_venv(created.root)
+    monkeypatch.setattr(workspace, "_install", fake_venv)  # 確かめるために作り直すクローン
     return created
+
+
+@pytest.fixture
+def other_tests(tmp_path, monkeypatch):
+    """OTHER のテストの中身を決める。クローンの直下で動くように書く。"""
+    path = tmp_path / "other_tests.py"
+    monkeypatch.setenv("OTHER_TESTS", str(path))
+
+    def put(body: str) -> None:
+        path.write_text("os.chdir(Path(__file__).parents[2])\n" + body, encoding="utf-8")
+
+    put("")
+    return put
 
 
 def make_scope() -> config.Scope:

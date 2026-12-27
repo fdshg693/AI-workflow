@@ -6,6 +6,7 @@
 - ``workspace.json`` — 目印。クローン元と、作成時の各リポジトリのコミット
 - ``repo/`` — サブモジュール込みのクローン
 - ``cache/`` — 変更前の計測とテストの結果
+- ``fresh/`` — 環境の故障を見分ける間だけ作る、開始時のコミットのクローン
 """
 
 from __future__ import annotations
@@ -229,6 +230,34 @@ class Workspace:
             directory = self.repo_dir(repo)
             git(directory, "reset", "-q", "--hard", (commits or {}).get(repo, "HEAD"))
             git(directory, "clean", "-fdq")
+
+    @contextlib.contextmanager
+    def at_start(self) -> Iterator[None]:
+        """作業ツリーを開始時のコミットに戻し、終わったら（例外でも）いまのコミットへ戻す。"""
+        current = {repo: self.rev(repo) for repo in self.repos()}
+        self.reset(self.commits)
+        try:
+            yield
+        finally:
+            self.reset(current)
+
+    @contextlib.contextmanager
+    def fresh(self) -> Iterator[Workspace]:
+        """開始時のコミットから、依存も入れ直した新しいクローンを作り、終わったら消す。
+
+        ``reset`` は ``.venv`` や ``node_modules`` を戻さないので、環境の故障はこれと比べて見分ける。
+        """
+        verify_marker(self.home)
+        base = self.home / "fresh"
+        if base.exists():
+            shutil.rmtree(base)  # 前回、強制終了して残ったもの
+        try:
+            made = create(self.origin, self.id, base=base, at=self.commits[UMBRELLA])
+            if made.commits != self.commits:
+                raise WorkspaceError(f"開始時と同じクローンを作れません: {made.commits}")
+            yield made
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
 
 
 # --- 作成・片付け ---

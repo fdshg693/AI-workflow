@@ -9,7 +9,12 @@ from pathlib import Path
 
 from agentflow_workflows.auto_refactor import ledger, measure
 from agentflow_workflows.auto_refactor.agents import Agents, CycleFailed, Stop
-from agentflow_workflows.auto_refactor.checkpoint import Checkpoint, Snapshot, totals_of
+from agentflow_workflows.auto_refactor.checkpoint import (
+    Checkpoint,
+    EnvironmentBroken,
+    Snapshot,
+    totals_of,
+)
 from agentflow_workflows.auto_refactor.config import GateConfig, Scope
 from agentflow_workflows.auto_refactor.cycle import Runner
 from agentflow_workflows.auto_refactor.picker import Picker
@@ -135,6 +140,11 @@ class Campaign:
                     reason, detail = "checkpoint_failed", state.stop_detail
                 self.ws.reset(state.heads)
                 state.totals["after"] = totals_of(measure.measure(self.ws, self.gate), self.gate)
+        except Stop as stop:
+            reason, detail = stop.reason, stop.detail
+        except Exception as exc:
+            reason, detail = "error", f"{type(exc).__name__}: {exc}"
+            raise
         finally:
             self.agents.tick()
             state.stop_reason, state.stop_detail = reason, detail
@@ -149,11 +159,17 @@ class Campaign:
     def _snapshot(self) -> Snapshot:
         path = self.store.home / "baseline.json"
         if path.is_file():
-            return Snapshot.load(path)
-        print("変更前の全テストと全解析を流します（数分）", flush=True)
-        snapshot = self.checkpoint.snapshot()
-        snapshot.save(path)
+            return Snapshot.load(path, self.checkpoint.commands())
+        focus = self.state.focus
+        paths = [f"{package}/_" for package in focus.packages]
+        paths += [focus.function.partition("::")[0]] if focus.function else []
+        print(
+            f"変更前の{'対象と利用者の' if paths else '全'}テストと全解析を流します（数分）",
+            flush=True,
+        )
+        snapshot = self.checkpoint.snapshot(paths, path)
         self.state.totals = {"before": snapshot.totals}
+        self.state.uncompared = snapshot.uncompared()
         self._save()
         return snapshot
 
@@ -247,7 +263,12 @@ class Campaign:
 
     def _settle(self) -> bool:
         print("節目の検査を流します", flush=True)
-        removed, failures = self.checkpoint.settle(self.state, self.before)
+        try:
+            removed, failures = self.checkpoint.settle(self.state, self.before)
+        except EnvironmentBroken as exc:
+            raise Stop("environment", str(exc)) from exc
+        finally:
+            self.state.uncompared = self.before.uncompared()
         for cycle in removed:
             self._record(cycle)
             write_json(self.store.cycle_dir(cycle.number) / "result.json", asdict(cycle))

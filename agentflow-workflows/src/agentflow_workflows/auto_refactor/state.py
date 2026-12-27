@@ -3,7 +3,7 @@
 ``<evidence>/<id>/`` に次を置く。クローンの外にあるので、クローンを消しても残る。
 
 - ``state.json`` — 再開に使う状態。別名で書いてから置き換えるので、途中で落ちても壊れない
-- ``baseline.json`` — 変更前の全テスト・全解析の結果
+- ``baseline.json`` — 変更前の解析とテストの結果。節目で要るようになった分を、測るたびに足す
 - ``decisions.jsonl`` — 見送り・破棄の台帳
 - ``cycles/NN/``・``scouts/`` — 仕様・差分・ゲート・レビュー
 - ``agents/`` — agentflow の記録（``agentflow-workflows runs show --log-dir`` で読める）
@@ -101,6 +101,7 @@ class State:
     stop_reason: str = ""
     stop_detail: str = ""
     totals: dict = field(default_factory=dict)  # 全体の指標の前後
+    uncompared: list[str] = field(default_factory=list)  # 変更前から通らず、節目で比べないもの
     focus: Focus = ANYWHERE  # 開始時に決め、再開では変えない
 
     @property

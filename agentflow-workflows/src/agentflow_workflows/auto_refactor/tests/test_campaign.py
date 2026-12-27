@@ -15,7 +15,7 @@ from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult, CoreCapabilities
 from agentflow.common.registry import Registry
 
-from agentflow_workflows.auto_refactor import config, ledger, measure
+from agentflow_workflows.auto_refactor import config, ledger, measure, testing
 from agentflow_workflows.auto_refactor.agents import CONNECTORS
 from agentflow_workflows.auto_refactor.campaign import Campaign
 from agentflow_workflows.auto_refactor.proc import git
@@ -31,7 +31,7 @@ from agentflow_workflows.auto_refactor.state import (
 )
 from agentflow_workflows.auto_refactor.workspace import open_workspace
 
-from .conftest import CORE, PACKAGE, make_gate_config, make_scope
+from .conftest import CORE, OTHER, PACKAGE, make_gate_config, make_scope
 from .test_samples import CLASSIFY, GOOD_CLASSIFY
 
 CORE_PATH = f"{PACKAGE}/shapes/core.py"
@@ -874,3 +874,62 @@ def test_checkpoint_removes_only_the_culprit(ws, start):
     assert state.heads["libs"] == state.cycles[1].commits[-1] == ws.rev("libs")
     assert "_large_value" not in ws.read(CORE_PATH) and REPORT_NEW in ws.read(REPORT_PATH)
     assert state.good == state.heads and state.stop_reason == "max_cycles"
+
+
+def test_focused_campaign_measures_the_rest_only_at_a_checkpoint(
+    start, scope, other_tests, monkeypatch, tmp_path
+):
+    """対象外のグループは、採用が無ければ流さない。採用が壊せば、節目で外す。再開では測り直さない。"""
+    grouped = dataclasses.replace(scope, groups=(config.Group(OTHER, OTHER),))
+    other_tests(
+        f"def test_marker():\n    assert '_large_value' not in Path({CORE_PATH!r}).read_text()\n"
+    )
+    ran = []
+    real = testing.run_group
+
+    def run_group(ws, group, **kw):
+        ran.append(group.name)
+        return real(ws, group, **kw)
+
+    monkeypatch.setattr(testing, "run_group", run_group)
+
+    def begin(core, **limits):
+        campaign = start(core, focus=Focus((PACKAGE,)), **limits)
+        campaign.scope = campaign.checkpoint.scope = campaign.runner.scope = grouped
+        return campaign
+
+    first = begin(Script(spec=[answer(SKIP)]), max_cycles=1).run()
+    assert outcomes(first) == [("metric", SKIPPED)] and OTHER not in ran
+    (tmp_path / "evidence").rename(tmp_path / "first")
+
+    core = accepting(spec=[answer(plan())], refactor=[edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)])
+    state = begin(core, max_cycles=1).run()
+    assert outcomes(state) == [("metric", REVERTED)] and "test_marker" in state.cycles[0].reason
+    assert OTHER in ran and state.good == state.heads
+    ran.clear()
+    state = begin(Script(scout=[answer(NO_DESIGN)], spec=[answer(SKIP)]), max_cycles=2).run()
+    assert outcomes(state)[1:] == [("metric", SKIPPED)] and ran == []
+
+
+def test_damaged_clone_stops_the_checkpoint(ws, start, other_tests, scope, tmp_path):
+    """途中で壊れた環境では、採用を外さず、合格にもせずに止まる。直して再開すると通る。"""
+    grouped = dataclasses.replace(scope, groups=(config.Group(OTHER, OTHER),))
+    other_tests("def test_env():\n    assert not Path('.venv/broken').exists()\n")
+    broken = ws.root / ".venv/broken"
+    step = edits(CORE_PATH, CLASSIFY, GOOD_CLASSIFY)
+
+    def damage(request) -> None:
+        step.action(request)
+        broken.touch()
+
+    core = accepting(spec=[answer(plan())], refactor=[FakeStep(action=damage, result=step.result)])
+    for script in (core, Script()):
+        campaign = start(script, focus=Focus((PACKAGE,)), max_cycles=1)
+        campaign.scope = campaign.checkpoint.scope = campaign.runner.scope = grouped
+        state = campaign.run()
+        assert outcomes(state) == [("metric", ADOPTED)]
+        if script is core:
+            assert state.stop_reason == "environment" and "test_env" in state.stop_detail
+            assert "まだ通していない" in (tmp_path / "evidence/report.md").read_text()
+            broken.unlink()
+    assert state.stop_reason == "max_cycles" and state.good == state.heads

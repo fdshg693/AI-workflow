@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -94,6 +95,17 @@ def print_event(event: AgentEvent) -> None:
     label = {"text": "  agent: ", "tool": "  [tool] ", "result": "  result: "}[event.kind]
     tool_input = event.data.get("input") if event.kind == "tool" else None
     print(f"{label}{event.text}" + (f" {tool_input}" if tool_input else ""), flush=True)
+
+
+def print_final(event: AgentEvent) -> None:
+    """最後の応答だけを、見出しを付けずに標準出力へ出す（ほかのコマンドへそのまま渡せるように）。
+
+    成功以外の result は標準エラーに出す。認証エラーなどの具体的な原因が、ここにしか載らないコアがあるため。
+    """
+    if event.kind == "final":
+        print(event.text, flush=True)
+    elif event.kind == "result" and event.data.get("status") != "success":
+        print(f"  result: {event.text}", file=sys.stderr, flush=True)
 
 
 async def run_agent(

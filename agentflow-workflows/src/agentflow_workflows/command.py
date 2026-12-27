@@ -15,6 +15,7 @@ import anyio
 from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
+from agentflow.common.interface import AgentEvent
 from agentflow.common.paths import (
     CONFIG_ENV,
     LOG_DIR_ENV,
@@ -26,6 +27,7 @@ from agentflow.common.paths import (
     state_dir,
     use_app_dir,
 )
+from agentflow.common.run import print_event, print_final
 from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS, parse_command
 from agentflow_workflows.entries import workflow_specs
 
@@ -35,6 +37,13 @@ MAX_TURNS_KEY = "max_turns"
 
 # コマンドの名前。各ワークフローのパーサの prog と meta.json の argv の先頭に使う。
 PROG = "agentflow-workflows"
+
+# --show の値と、run() の on_event に渡す表示関数。記録はどれを選んでも同じ細かさで残る。
+SHOW_PRINTERS: dict[str, Callable[[AgentEvent], None]] = {
+    "final": print_final,
+    "tools": print_event,
+}
+DEFAULT_SHOW = "tools"
 
 # src/agentflow_workflows/command.py → parents[2] が workflow/agentflow-workflows/（pyproject.toml のある場所）
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -139,6 +148,21 @@ def add_model_arg(parser: argparse.ArgumentParser, config: Config, help_prefix: 
         help=(
             f"{help_prefix}（省略時は config.toml のコンポーネントの model、無ければ "
             f"{config.catalog.default_id}）。許可: {config.catalog.allowed_text()}"
+        ),
+    )
+
+
+def add_show_arg(parser: argparse.ArgumentParser) -> None:
+    """--show。選ばれた値の表示関数は SHOW_PRINTERS から引く。"""
+    parser.add_argument(
+        "--show",
+        choices=tuple(SHOW_PRINTERS),
+        default=DEFAULT_SHOW,
+        help=(
+            "エージェントの出力の見せ方。final: 呼び出しごとに最後の応答だけ"
+            "（終わるまで何も出ない。失敗したときは原因を標準エラーに出す）、"
+            "tools: 途中の発話・ツール名と入力の要約・終了の要約"
+            f"（既定: {DEFAULT_SHOW}）。ログに残す内容は変わらない"
         ),
     )
 
@@ -318,6 +342,7 @@ def run_todo_loop(
     parser.add_argument("goal", help="達成したい目標")
     add_model_arg(parser, config, model_help)
     add_loop_args(parser, config, workflow, workdir_default=workdir_default)
+    add_show_arg(parser)
     args = parser.parse_args(argv)
     check_args(parser, args, config)
     check_core_dependencies(config, workflow, args.model)
@@ -331,6 +356,7 @@ def run_todo_loop(
             max_iterations=args.max_iterations,
             max_turns=args.max_turns,
             max_stagnant=args.max_stagnant,
+            on_event=SHOW_PRINTERS[args.show],
             log_file=paths.log_file,
             argv=recorded_argv(workflow, argv),
             commit=args.commit,

@@ -3,6 +3,7 @@
 import pytest
 
 from agentflow.common import paths as paths_module
+from agentflow.common.run import print_event, print_final
 from agentflow_workflows import command
 from agentflow_workflows.command import (
     PACKAGE_ROOT,
@@ -10,6 +11,7 @@ from agentflow_workflows.command import (
     install_hint,
     preparse_path_args,
     recorded_argv,
+    run_todo_loop,
 )
 
 
@@ -85,3 +87,28 @@ def test_package_folder_is_searched_last_and_named_in_core_errors(tmp_path, monk
     monkeypatch.setattr(command, "PACKAGE_ROOT", package)
     assert preparse_path_args([]).config == (package / "config.toml").resolve()
     assert str(package / ".env") in paths_module.env_hint()
+
+
+@pytest.mark.parametrize(
+    "options, printer",
+    [([], print_event), (["--show", "tools"], print_event), (["--show", "final"], print_final)],
+)
+def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(command, "check_core_dependencies", lambda *args: None)
+    received = {}
+
+    async def run(*args, **kwargs):
+        received.update(kwargs)
+        return 0
+
+    code = run_todo_loop(
+        "todo_runner",
+        "説明",
+        run,
+        ["goal", "--config", str(PACKAGE_ROOT / "config.example.toml"), *options],
+        model_help="モデル",
+        workdir_default="work",
+    )
+    assert code == 0
+    assert received["on_event"] is printer

@@ -18,7 +18,9 @@
 ## 実行
 
 ```sh
-agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>]
+agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--show final|tools]
 ```
 
-既定のプロンプトは「自己紹介を1文でお願いします。」。進捗は `agent:` / `[tool]` / `result:` の行で表示し、実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 行記録する。成功で exit 0、それ以外の status で exit 1。
+既定のプロンプトは「自己紹介を1文でお願いします。」。`--show tools`（既定）は進捗を `agent:` / `[tool]`（ツール名と入力の要約）/ `result:` の行で表示し、`--show final` は最後の応答だけを見出しなしで出す。設定の行と失敗の知らせは、どちらでも標準エラーに出す。`--show final` の標準出力は答えだけなので、ほかのコマンドやファイルへそのまま渡せる。
+
+途中経過の記録（`runs`）は無い。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 行記録する。成功で exit 0、それ以外の status で exit 1。

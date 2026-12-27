@@ -9,7 +9,13 @@ from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentEvent, AgentResult, CoreCapabilities
 from agentflow.common.protect import restore_changes, snapshot
 from agentflow.common.registry import Registry
-from agentflow.common.run import INPUT_CHARS, print_event, run_agent, summarize_input
+from agentflow.common.run import (
+    INPUT_CHARS,
+    print_event,
+    print_final,
+    run_agent,
+    summarize_input,
+)
 from agentflow.common.run_record import RunContext
 
 CONFIG = """
@@ -350,6 +356,19 @@ def test_print_event(capsys):
 
 
 # --- 作業先の .agentflow/（common/paths.py） ---
+def test_print_final_shows_only_the_answer(capsys):
+    print_final(AgentEvent("text", "途中の発話"))
+    print_final(AgentEvent("tool", "Read", {"input": "a.py"}))
+    print_final(AgentEvent("result", "done", {"status": "success"}))
+    print_final(AgentEvent("final", "答え\n2 行目"))
+    assert capsys.readouterr() == ("答え\n2 行目\n", "")
+
+
+def test_print_final_shows_the_cause_of_a_failure_on_stderr(capsys):
+    print_final(AgentEvent("result", "認証エラー", {"status": "failed"}))
+    assert capsys.readouterr() == ("", "  result: 認証エラー\n")
+
+
 def test_log_dir_is_passed_to_the_core(tmp_path):
     seen = []
     core, resolved, workdir, log = setup(tmp_path, [FakeStep(action=seen.append)])

@@ -1,8 +1,11 @@
 """一回限りのクエリを送る最小動作確認（読み取り専用）。コンポーネントは `agent`。
 
 使い方:
-    agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--config PATH] [--log-dir DIR]
+    agentflow-workflows minimal_agent ["プロンプト"] [--model <エイリアス>] [--show final|tools]
+        [--config PATH] [--log-dir DIR]
     python -m agentflow_workflows.minimal_agent.minimal_agent ...（CLI を入れずに起動するとき）
+
+設定の行と失敗の知らせは標準エラーに出す。`--show final` の標準出力は答えだけになる。
 """
 
 from __future__ import annotations
@@ -13,7 +16,9 @@ from pathlib import Path
 
 import anyio
 from agentflow_workflows.command import (
+    SHOW_PRINTERS,
     add_model_arg,
+    add_show_arg,
     check_args,
     check_core_dependencies,
     load_config_or_exit,
@@ -41,7 +46,7 @@ async def run(
     try:
         resolved = config.resolve_component(WORKFLOW, COMPONENT, cli_model=cli_model)
     except ValueError as exc:
-        print(f"モデルを決められません: {exc}", flush=True)
+        print(f"モデルを決められません: {exc}", file=sys.stderr, flush=True)
         return 1
     result = await run_agent(
         resolved,
@@ -55,6 +60,7 @@ async def run(
     if result.status != "success":
         print(
             f"エージェントが異常終了しました（status={result.status} reason={result.terminal_reason}）",
+            file=sys.stderr,
             flush=True,
         )
         return 1
@@ -73,12 +79,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=f"送るプロンプト（既定: {DEFAULT_PROMPT}）",
     )
     add_model_arg(parser, config, "使うモデル")
+    add_show_arg(parser)
     args = parser.parse_args(argv)
     check_args(parser, args, config)
     check_core_dependencies(config, WORKFLOW, args.model)
-    print(paths.describe(), flush=True)
+    print(paths.describe(), file=sys.stderr, flush=True)
     return anyio.run(
-        lambda: run(config, prompt=args.prompt, cli_model=args.model, log_file=paths.log_file)
+        lambda: run(
+            config,
+            prompt=args.prompt,
+            cli_model=args.model,
+            on_event=SHOW_PRINTERS[args.show],
+            log_file=paths.log_file,
+        )
     )
 
 

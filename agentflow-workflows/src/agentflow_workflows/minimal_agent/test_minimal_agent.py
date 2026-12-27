@@ -1,12 +1,14 @@
 """minimal_agent を FakeCore で確かめる。実 API は呼ばない。"""
 
 import anyio
+import pytest
 from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
 from agentflow_workflows.entries import MINIMAL_AGENT
-from agentflow_workflows.minimal_agent.minimal_agent import DEFAULT_PROMPT, run
+from agentflow_workflows.minimal_agent import minimal_agent
+from agentflow_workflows.minimal_agent.minimal_agent import DEFAULT_PROMPT, main, run
 
 CONFIG = """
 [models]
@@ -56,3 +58,41 @@ def test_success(tmp_path):
 def test_failure(tmp_path):
     config, core = setup(tmp_path, [FakeStep(result=AgentResult(status="limit_exceeded"))])
     assert go(config, tmp_path, prompt="hi") == 1
+
+
+@pytest.fixture
+def run_main(tmp_path, monkeypatch):
+    def invoke(step, *options):
+        config, _ = setup(tmp_path, [step])
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(minimal_agent, "load_config_or_exit", lambda *a, **kw: config)
+        monkeypatch.setattr(minimal_agent, "check_core_dependencies", lambda *a: None)
+        return main(["hi", "--config", "config.toml", "--log-dir", "logs", *options])
+
+    return invoke
+
+
+ANSWER = FakeStep(
+    events=[("text", "読みます"), ("tool", "Read")],
+    result=AgentResult(status="success", text="答え"),
+)
+
+
+def test_show_final_leaves_only_the_answer_on_stdout(run_main, capsys):
+    assert run_main(ANSWER, "--show", "final") == 0
+    out, err = capsys.readouterr()
+    assert out == "答え\n"
+    assert err.startswith("設定: ")
+
+
+def test_default_show_prints_the_progress(run_main, capsys):
+    assert run_main(ANSWER) == 0
+    assert capsys.readouterr().out == "  agent: 読みます\n  [tool] Read\n"
+
+
+def test_failure_is_reported_on_stderr(run_main, capsys):
+    failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
+    assert run_main(failed, "--show", "final") == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "status=failed reason=error" in err

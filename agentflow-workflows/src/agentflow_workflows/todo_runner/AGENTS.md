@@ -41,6 +41,6 @@
 agentflow-workflows todo_runner "達成したい目標" --workdir <作業ディレクトリ> [--model <エイリアス>]
 ```
 
-主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 呼び出し 1 行で記録する。
+主なオプション（旧 claude-wrapper と互換）: `--max-iterations` / `--max-stagnant`（既定は `[workflows.todo_runner]`）、`--max-turns`（`limits.claude.max_turns` だけを上書きする。ほかのコアの上限は単位が違うので効かない）、`--workdir`（既定 `./todo_workspace`、CWD 基準）、`--show final|tools`（画面に出すのを各回の最後の応答だけにするか、発話とツール呼び出しも出すか。既定 `tools`。記録は同じ）。シェルでは `sonnet[1m]` のような括弧付きエイリアスを引用すること。実行結果はログディレクトリ（既定 `<project_root>/.agentflow/logs/`。[設定とログの場所](../../../../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）の `agent.jsonl` に 1 呼び出し 1 行で記録する。
 
 `--commit`（反復ごとに差分をコミット。許可した接頭辞のブランチだけ。`todo.json` / `NEXT.md` は含めない）と、`--verify "<コマンド>"`（反復ごとにコマンドを実行し、失敗を次の反復に渡す。`--require-verify` / `--fix-final-verify` / `--verify-timeout`）の仕様と注意は [反復ごとのコミットと検証](../../../../agentflow/src/agentflow/common/docs/commit-and-verify.md)。`--fix-final-verify` の修正反復のモデルは `worker`、プロンプトは `todo_runner.py` の `build_fix_prompt`。

@@ -2,6 +2,7 @@
 
 from agentflow.common.fake_core import FakeStep
 from agentflow.common.interface import AgentResult
+from agentflow.common.run import print_final
 from agentflow_workflows.todo_runner.todo_runner import run
 
 _HEADER = """作業ディレクトリ: <workdir>
@@ -108,5 +109,28 @@ def test_failure_output(run_workflow, capture_stdout):
 
 エージェントが異常終了しました（status=failed reason=error）。中断します。
 実行 ID: <run_id> 終了（exit_code=1 stop_reason=agent_failed）
+"""
+    )
+
+
+def test_show_final_output(run_workflow, capture_stdout):
+    """最後の応答だけを出し、反復の見出しと終了の行は残す。"""
+    step = FakeStep(
+        writes=_FINISH_TASK.writes,
+        events=[("text", "途中の発話"), ("tool", "Read")],
+        result=AgentResult(status="success", text="t1 を完了しました"),
+    )
+    code, _ = run_workflow("todo_runner", run, [step], goal="goal", on_event=print_final)
+
+    assert code == 0
+    assert (
+        capture_stdout()
+        == _HEADER
+        + """
+=== イテレーション 1 (done=0/0) ===
+t1 を完了しました
+
+全タスクが完了しました（1 タスク）。
+実行 ID: <run_id> 終了（exit_code=0 stop_reason=all_done）
 """
     )

@@ -4,9 +4,9 @@
 
 実行ディレクトリは `log_file` の親の `runs/<run_id>/`（既定 `<project_root>/.agentflow/logs/runs/`。[設定とログの場所](../AGENTS.md#設定とログの場所)）。
 
-全完了は反復の後（コミットの後・停滞判定の前）に `run_loop` の `finished` で判定する。上限の回に完了しても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、`prepare` が中断を返したときだけ。
+全完了は反復の後（コミットの後・停滞判定の前）に `LoopHooks` の `finished` で判定する。上限の回に完了しても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、`prepare` が中断を返したときだけ。
 
-`max_iterations` で止まったときは、使う側が `remaining_message` で渡した文（残りの量や再開の方法）を添えて表示する。
+`max_iterations` で止まったときは、使う側が `LoopHooks` の `remaining_message` で渡した文（残りの量や再開の方法）を添えて表示する。
 
 使う側が `resume_note` を渡して（前の実行の続きから）起動すると、同じログディレクトリの記録から、ワークフローと workdir の実パスが一致し `stop_reason` が `all_done` 以外の最新の実行を探し、`meta.json` の `resumed_from` に残す（起動時に `続き: <run_id>` と出し、`runs show` の冒頭にも出す）。見つからなければ null。
 

@@ -63,7 +63,7 @@ def newly_done_titles(before: dict | None, after: dict | None) -> list[str]:
 
 
 def newly_done_titles_between(before: Path, after: Path) -> list[str]:
-    """state の写し before/ と after/ のディレクトリから、新しく done になったタスクの title（run_loop の commit_titles）。"""
+    """state の写し before/ と after/ のディレクトリから、新しく done になったタスクの title（LoopHooks の commit_titles）。"""
     return newly_done_titles(load_todo_state(before), load_todo_state(after))
 
 
@@ -77,7 +77,7 @@ def resume_note(workdir: Path) -> str | None:
 
 
 def remaining_message(workdir: Path) -> str | None:
-    """上限で止まったときの、残りのタスク数と続きから再開する方法（run_loop の remaining_message）。"""
+    """上限で止まったときの、残りのタスク数と続きから再開する方法（LoopHooks の remaining_message）。"""
     state = load_todo_state(workdir)
     if state is None or not _has_open_tasks(state):
         return None

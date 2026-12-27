@@ -3,6 +3,7 @@
 import pytest
 
 from agentflow.common import paths as paths_module
+from agentflow.common.loop import LoopOptions
 from agentflow.common.run import print_event, print_final, print_results
 from agentflow_workflows import command
 from agentflow_workflows.command import (
@@ -117,3 +118,51 @@ def test_show_selects_the_printer(tmp_path, monkeypatch, options, printer):
     )
     assert code == 0
     assert received["on_event"] is printer
+
+
+@pytest.mark.parametrize(
+    "argv, expected",
+    [
+        ([], LoopOptions(20, 3, commit_branch_prefixes=("agent/",))),
+        (
+            [
+                *("--max-iterations", "7", "--max-stagnant", "4", "--commit"),
+                *("--verify", "a b", "--verify", "c", "--verify-timeout", "9"),
+                *("--require-verify", "--fix-final-verify"),
+            ],
+            LoopOptions(
+                max_iterations=7,
+                max_stagnant=4,
+                commit=True,
+                commit_branch_prefixes=("agent/",),
+                verify=("a b", "c"),
+                verify_timeout=9,
+                require_verify=True,
+                fix_final_verify=True,
+            ),
+        ),
+    ],
+)
+def test_command_line_and_config_reach_loop_options(tmp_path, monkeypatch, argv, expected):
+    """上限・許すブランチは設定から、残りはコマンドラインから LoopOptions に入る。"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(command, "check_core_dependencies", lambda *args: None)
+    example = (PACKAGE_ROOT / "config.example.toml").read_text(encoding="utf-8")
+    config = tmp_path / "config.toml"
+    config.write_text(f'{example}\n[git]\ncommit_branch_prefixes = ["agent/"]\n', encoding="utf-8")
+    received = {}
+
+    async def run(*args, **kwargs):
+        received.update(kwargs)
+        return 0
+
+    code = run_todo_loop(
+        "todo_runner",
+        "説明",
+        run,
+        ["goal", "--config", str(config), *argv],
+        model_help="モデル",
+        workdir_default="work",
+    )
+    assert code == 0
+    assert received["options"] == expected

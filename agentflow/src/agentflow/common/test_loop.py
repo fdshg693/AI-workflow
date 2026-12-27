@@ -1,5 +1,5 @@
 import json
-from dataclasses import replace
+from dataclasses import fields, replace
 
 import anyio
 import pytest
@@ -7,7 +7,13 @@ import pytest
 from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentEvent, AgentResult
-from agentflow.common.loop import IterationCall, resolve_loop_limits, run_loop
+from agentflow.common.loop import (
+    IterationCall,
+    LoopHooks,
+    LoopOptions,
+    resolve_loop_options,
+    run_loop,
+)
 from agentflow.common.registry import Registry
 from agentflow.common.run_record import RunRecorder
 from agentflow.common.test_git_step import git, make_repo
@@ -51,8 +57,15 @@ def loop_setup(tmp_path):
     return core, config, call
 
 
-def run_test_loop(workdir, prepare, **overrides):
-    options = {
+def run_test_loop(workdir, prepare, *, fix_final_verify=None, **overrides):
+    """引数を LoopOptions・LoopHooks・run_loop() に振り分けて動かす。
+
+    fix_final_verify には修正反復の IterationCall を作る関数を渡す（渡せば有効になる）。
+    """
+    values = {
+        "prepare": prepare,
+        "fix_final_verify": fix_final_verify is not None,
+        "fix_call": fix_final_verify,
         "max_iterations": 5,
         "max_stagnant": 2,
         "after_run": lambda result: result,
@@ -61,8 +74,12 @@ def run_test_loop(workdir, prepare, **overrides):
         "on_event": None,
         "log_file": workdir / "agent.jsonl",
     }
-    options.update(overrides)
-    return anyio.run(lambda: run_loop(workdir, prepare=prepare, **options))
+    values.update(overrides)
+    options, hooks = (
+        cls(**{f.name: values.pop(f.name) for f in fields(cls) if f.name in values})
+        for cls in (LoopOptions, LoopHooks)
+    )
+    return anyio.run(lambda: run_loop(workdir, options, hooks, **values))
 
 
 @pytest.mark.parametrize(
@@ -75,9 +92,33 @@ def run_test_loop(workdir, prepare, **overrides):
         ({"max_iterations": 0, "max_stagnant": 0}, (5, 2)),
     ],
 )
-def test_resolve_loop_limits(loop_setup, overrides, expected):
+def test_resolve_loop_options_limits(loop_setup, overrides, expected):
     _, config, _ = loop_setup
-    assert resolve_loop_limits(config, "test_loop", **overrides) == expected
+    options = resolve_loop_options(config, "test_loop", **overrides)
+    assert (options.max_iterations, options.max_stagnant) == expected
+
+
+def test_resolve_loop_options_takes_branches_from_config(loop_setup):
+    _, config, _ = loop_setup
+    config = replace(config, commit_branch_prefixes=("agent/",))
+    options = resolve_loop_options(config, "test_loop", commit=True, verify=None)
+    assert options == LoopOptions(5, 2, commit=True, commit_branch_prefixes=("agent/",))
+    chosen = resolve_loop_options(config, "test_loop", commit_branch_prefixes=("x/",))
+    assert chosen.commit_branch_prefixes == ("x/",)
+
+
+def test_fix_final_verify_without_fix_call_is_rejected(tmp_path, loop_setup):
+    """選択と関数が分かれているので、渡し忘れを黙って無視しない。"""
+    core, _, call = loop_setup
+    with pytest.raises(ValueError, match="fix_call"):
+        anyio.run(
+            lambda: run_loop(
+                tmp_path,
+                LoopOptions(5, 2, verify=("true",), fix_final_verify=True),
+                LoopHooks(lambda _: call, unexpected_callback, unexpected_callback, str),
+            )
+        )
+    assert core.requests == []
 
 
 def unexpected_callback(_):

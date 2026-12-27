@@ -7,6 +7,7 @@ from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore, FakeStep
 from agentflow.common.interface import AgentResult
 from agentflow.common.registry import Registry
+from agentflow_workflows.conftest import with_loop_options
 from agentflow_workflows.entries import TODO_RUNNER
 from agentflow_workflows.todo_runner.todo_runner import build_prompt, build_system_prompt, run
 
@@ -52,6 +53,7 @@ def setup(tmp_path, steps, other_steps=(), max_iterations=10):
 
 
 def go(config, workdir, tmp_path, **kw):
+    kw = with_loop_options(config, "todo_runner", kw)
     return anyio.run(
         lambda: run("goal", workdir, config, on_event=None, log_file=tmp_path / "agent.jsonl", **kw)
     )

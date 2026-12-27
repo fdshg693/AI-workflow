@@ -18,7 +18,7 @@
 - コアの `run()` は直接呼ばず、`config.resolve_component(workflow, component, task_model=, cli_model=)` で決めたものを コアの `common.run.run_agent()` に渡す
 - `main(argv)` は [`command.py`](command.py) の `preparse_path_args(argv)` で `--config` / `--log-dir` を先に読んでから `load_config_or_exit(paths.config, workflow=WORKFLOW)` を呼ぶ（`[workflows.<name>]` が無ければ `--help` でも終了する）。パーサは `workflow_parser(WORKFLOW, 説明)` で作り、`run()` には `log_file=paths.log_file` と `argv=recorded_argv(WORKFLOW, argv)` を渡す
 - パーサには `add_show_arg(parser)` で `--show` を登録し、選ばれた表示関数 `SHOW_PRINTERS[args.show]` を `run()` の `on_event` に渡す（todo 系は `run_todo_loop()` が行う）。切り替えるのは画面だけで、記録は変えない
-- 反復するワークフローは `common.loop.run_loop()` を使い、各回の準備と結果の処理だけをワークフロー側で定義する
+- 反復するワークフローは `common.loop.run_loop()` を使い、各回の準備と結果の処理だけをワークフロー側で `LoopHooks` に定義する。`run()` は反復の選択肢を `options: LoopOptions`（省略不可）で受け取り、そのまま渡す。`LoopOptions` は `run_todo_loop()` が `resolve_loop_options()` で 1 回だけ作る（設定の上限と許すブランチを通すため、ランナーでは作らない）
 - プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す
 - アプリ専用のファイルは `protected_paths`（読み書きとも拒否）で渡し、戻り値の `violations` で違反を判定する。書き込みだけを一部に限るなら `writable_paths` を渡す（対応するコアは claude だけ）
 - テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う

@@ -26,7 +26,7 @@
 - 失敗しても実行は止めず、前進判定にも使わない。異常終了の回も検証して記録する
 - 最後の検証が失敗したまま全タスクが完了したら、完了の行の後に「警告: 最後の検証が失敗したまま全タスクが完了しました（<コマンド> — <終了コードなど>）」と出す。終了コードは既定では 0 のまま（`all_done` と 0 を前提にしたスクリプトのため）
 - `--require-verify`（`--verify` が要る。無ければ起動時に引数エラー）を付けると、そのとき終了コードを 1 にする。`stop_reason` は `all_done` のまま。起動時点で全完了なら、検証を 1 回走らせて終了コードを決める（その回の `iterations/01/` に `stop.json` と `verify.json` が並ぶ）
-- `--fix-final-verify`（`--verify` が要る。無ければ起動時に引数エラー。`--require-verify` と組み合わせ可）を付けると、反復の中で全タスクが完了した時点で最後の検証が失敗していて、`--max-iterations` に余りがあれば、次の番号で「検証の失敗を直すことだけ」をする反復を 1 回だけ足す（`common/loop.py` の `fix_final_verify`）。プロンプト・モデル・書き換えさせないファイル（`protected_paths`）は使う側が決め、プロンプトの末尾に通常どおり失敗の出力を足す
+- `--fix-final-verify`（`--verify` が要る。無ければ起動時に引数エラー。`--require-verify` と組み合わせ可）を付けると、反復の中で全タスクが完了した時点で最後の検証が失敗していて、`--max-iterations` に余りがあれば、次の番号で「検証の失敗を直すことだけ」をする反復を 1 回だけ足す（`common/loop.py` の `LoopOptions.fix_final_verify`。その回の呼び出しは使う側が `LoopHooks.fix_call` で作る）。プロンプト・モデル・書き換えさせないファイル（`protected_paths`）は使う側が決め、プロンプトの末尾に通常どおり失敗の出力を足す
   - 修正反復では `after_run`・完了判定・前進判定をしない。その後の検証の結果だけで終わり方が決まる（通れば 0。失敗なら上と同じ警告で、`--require-verify` なら 1）。`stop_reason` は `all_done`、異常終了なら `agent_failed`
   - 起動時点で全完了のとき（`prepare` が 0）と、上限の回に全完了したときは足さない（後者は「上限に達しているため修正の反復はしません」と出す）。修正の余地を残すなら `--max-iterations` をタスク数より 1 つ以上多めに取る
   - 記録: `result.json` に `fix_final_verify: true`、`--commit` なら件名 `iter <N> 最後の検証の修正 <outcome>` とトレーラ `Fix-Final-Verify: yes`。`runs show` は OUTCOME に `（修正）` を添え、その回の検証を最後の検証として扱う

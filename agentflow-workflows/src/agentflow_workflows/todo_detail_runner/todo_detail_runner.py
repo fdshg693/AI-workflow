@@ -42,10 +42,9 @@ from agentflow_workflows.todo.todo_file import (
 )
 from agentflow.common.config import Config
 from agentflow.common.interface import AgentEvent, AgentResult
-from agentflow.common.loop import IterationCall, resolve_loop_limits, run_loop
+from agentflow.common.loop import IterationCall, LoopHooks, LoopOptions, run_loop
 from agentflow.common.run import print_event
 from agentflow.common.run_record import RunRecorder
-from agentflow.common.verify import VERIFY_TIMEOUT_SECONDS
 from .constants import NEXT_FILE, RESULT_FILE
 from .prompts import build_fix_prompt, build_prompt, build_system_prompt
 from .result import (
@@ -110,29 +109,18 @@ async def run(
     workdir: Path,
     config: Config,
     *,
+    options: LoopOptions,
     cli_model: str | None = None,
-    max_iterations: int | None = None,
     max_turns: int | None = None,
-    max_stagnant: int | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     argv: Sequence[str] | None = None,
-    commit: bool = False,
-    verify: Sequence[str] = (),
-    verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
-    require_verify: bool = False,
-    fix_final_verify: bool = False,
 ) -> int:
-    """argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
+    """options は反復の選択肢（上限・コミット・検証。common/loop.py の LoopOptions）。resolve_loop_options() で作る。
 
-    commit=True（--commit）は反復ごとにコミットし、verify（--verify）は反復ごとに検証コマンドを実行する。
-    require_verify（--require-verify）は最後の検証が失敗したままの全完了を終了コード 1 にする。
-    fix_final_verify（--fix-final-verify）は、全完了の時点で最後の検証が失敗していれば、
-    最後の反復と同じモデル（execute）で検証を通すことだけをする反復を 1 回足す（common/loop.py の run_loop を参照）。
+    最後の検証の修正反復（fix_final_verify）は、最後の反復と同じモデル（execute）で回す。
+    argv は起動時のコマンドライン（実行記録の meta.json に残す。main() が渡し、省略時は null）。
     """
-    max_iterations, max_stagnant = resolve_loop_limits(
-        config, WORKFLOW, max_iterations=max_iterations, max_stagnant=max_stagnant
-    )
     catalog = config.allowed_catalog(WORKFLOW)
 
     workdir.mkdir(parents=True, exist_ok=True)
@@ -218,7 +206,7 @@ async def run(
             resolved,
             prompt=prompt,
             system_prompt=build_system_prompt(
-                workdir, resolved.core.capabilities.tool_guidance, verify
+                workdir, resolved.core.capabilities.tool_guidance, options.verify
             ),
             access="workspace-write",
             protected_paths=(workdir / TODO_FILE,),
@@ -291,24 +279,20 @@ async def run(
     )
     return await run_loop(
         workdir,
-        max_iterations=max_iterations,
-        max_stagnant=max_stagnant,
-        prepare=prepare,
-        after_run=after_run,
-        made_progress=made_progress,
-        stagnant_message=stagnant_message,
-        finished=finished,
+        options,
+        LoopHooks(
+            prepare=prepare,
+            after_run=after_run,
+            made_progress=made_progress,
+            stagnant_message=stagnant_message,
+            finished=finished,
+            commit_titles=newly_done_titles_between,
+            remaining_message=lambda: remaining_message(workdir),
+            fix_call=fix_call,
+        ),
         on_event=on_event,
         log_file=log_file,
         recorder=recorder,
-        commit=commit,
-        verify=tuple(verify),
-        verify_timeout=verify_timeout,
-        require_verify=require_verify,
-        fix_final_verify=fix_call if fix_final_verify else None,
-        commit_titles=newly_done_titles_between,
-        remaining_message=lambda: remaining_message(workdir),
-        commit_branch_prefixes=config.commit_branch_prefixes,
     )
 
 

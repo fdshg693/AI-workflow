@@ -73,13 +73,18 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `LoopOptions` と `LoopHooks` の追加、`run_loop()` と 2 つのランナーとコマンドの載せ替え、テストの補助関数、文書（引数の名前を案内しているので、コードと同じコミットに入れる）
+- [x] `LoopOptions` と `LoopHooks` の追加、`run_loop()` と 2 つのランナーとコマンドの載せ替え、テストの補助関数、文書（引数の名前を案内しているので、コードと同じコミットに入れる）
 - [ ] backlog
 
 確認:
 
 - 概要の「テスト」の 2 つが通り、`git diff` に `test_contract.py`・`test_output.py`・`test_loop_endings.py` が無いこと。`test_loop.py` と 2 つのランナーのテストの差は、補助関数と `resolve_loop_limits()` のテストだけであること。
 - `agentflow-workflows todo_runner --help` と `todo_detail_runner --help` の出力が前後で同じこと。
+
+## 計画との差分
+
+- 新しい関数は `resolve_loop_options()`。`test_loop.py` には、補助関数と置き換えたテストのほかに、許すブランチが設定から入ることと、`fix_call` の渡し忘れを断ることのテストを足した（どちらも新しい振る舞い）。既存のテストの本体と期待値は変えていない。
+- テストの詰め替えは `conftest.py` の `with_loop_options()` に 1 つだけ置き、`run_workflow` と 2 つの `go` が使う。
 
 ## 進め方
 

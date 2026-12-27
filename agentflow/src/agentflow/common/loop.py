@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 import anyio
 
@@ -37,116 +36,164 @@ class IterationCall:
     protected_paths: tuple[Path, ...] = ()
 
 
-def resolve_loop_limits(
-    config: Config,
-    workflow: str,
-    *,
-    max_iterations: int | None = None,
-    max_stagnant: int | None = None,
-) -> tuple[int, int]:
-    """反復上限と停滞上限を返す。CLI の指定を優先し、省略時は設定を使う。"""
+@dataclass(frozen=True)
+class LoopOptions:
+    """反復について、起動する人が選ぶもの。設定と合わせて作るときは resolve_loop_options() を使う。
+
+    選択肢どうしの矛盾は作るときに ValueError で断る。recorder や LoopHooks が要る組み合わせは run_loop() が断る。
+    """
+
+    max_iterations: int
+    """反復の上限。修正反復（fix_final_verify）も数える。"""
+
+    max_stagnant: int
+    """前進しない回がこの回数続いたら中断する。"""
+
+    commit: bool = False
+    """`--commit`。各反復の差分を common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
+
+    recorder が要る。起動前に check_commit_ready で検査し（commit_branch_prefixes で始まるブランチ・state ファイル
+    以外に差分なし）、満たさなければ記録を作らずに 1 を返す。
+    """
+
+    commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
+    """commit を許すブランチ名の接頭辞。"""
+
+    verify: tuple[str, ...] = ()
+    """`--verify`。各反復で、コマンドを workdir で順に実行する（common/verify.py）。
+
+    結果は verify.json / verify.log とトレーラ `Verify:` に残し、失敗したら出力の末尾を次の反復のプロンプトの末尾に
+    足す。実行は止めず、前進判定にも使わない。最後の検証が失敗したまま全完了（all_done）になったら警告を出す。
+    """
+
+    verify_timeout: int = VERIFY_TIMEOUT_SECONDS
+    """検証コマンド 1 つあたりの上限秒数。"""
+
+    require_verify: bool = False
+    """`--require-verify`。最後の検証が失敗したままの全完了を終了コード 1 にする（stop_reason は all_done のまま）。
+
+    verify が要る。起動時点で全完了で、この起動でまだ検証していなければ、検証を 1 回走らせて終了コードを決める。
+    """
+
+    fix_final_verify: bool = False
+    """`--fix-final-verify`。検証を通すことだけをする修正反復を、最後に 1 回だけ足す。
+
+    verify と LoopHooks.fix_call が要る。反復の中で全完了（finished）になった時点でその回の検証が失敗していて、
+    まだ max_iterations に余りがあれば、次の番号で回す。プロンプトの末尾には、通常の反復と同じく失敗の出力を足す。
+    after_run・完了判定・前進判定はせず、その後の検証の結果だけで終了コードを決める（通れば 0、失敗なら
+    verify・require_verify と同じ扱い）。記録には result.json の `fix_final_verify: true` と、commit なら
+    トレーラ `Fix-Final-Verify: yes` が付く。起動時点で全完了（prepare が 0）の場合と、上限の回に全完了した場合は
+    修正しない。
+    """
+
+    def __post_init__(self) -> None:
+        if self.require_verify and not self.verify:
+            raise ValueError("require_verify=True には verify が必要です")
+        if self.fix_final_verify and not self.verify:
+            raise ValueError("fix_final_verify=True には verify が必要です")
+
+
+@dataclass(frozen=True)
+class LoopHooks(Generic[PostRun]):
+    """反復について、ワークフローが渡す処理と文。"""
+
+    prepare: Callable[[int], IterationCall | Literal[0, 1]]
+    """1 始まりの回数を受け取り、その回の IterationCall を返す。
+
+    終了するときは、表示を済ませて 0（完了）か 1（中断）を返す。その回は stop.json に理由を残す。
+    """
+
+    after_run: Callable[[AgentResult], PostRun]
+    """エージェントが成功した回だけ呼ぶ。戻り値は made_progress に渡す。"""
+
+    made_progress: Callable[[PostRun], bool]
+    """その回に前進したか。"""
+
+    stagnant_message: Callable[[int], str]
+    """停滞で中断するときに出す文。前進しなかった連続回数を受け取る。"""
+
+    finished: Callable[[], bool] | None = None
+    """成功した回のコミットの後に呼び、真なら表示を済ませた扱いで全完了（all_done）にする。
+
+    これで上限の回に最後のタスクを終えても max_iterations にならず、確かめるだけの反復も作らない。
+    """
+
+    commit_titles: Callable[[Path, Path], Sequence[str]] | None = None
+    """その回の state の写し before/ と after/ のディレクトリから、その回に終わったものの名前を返す。
+
+    コミットの件名と本文に載せる。空か省略なら outcome を件名にする。
+    """
+
+    remaining_message: Callable[[], str | None] | None = None
+    """max_iterations で止まるときに呼び、返した文（残りの量や再開の方法）を上限の表示の次の行に出す。
+
+    None なら上限の表示だけにする。
+    """
+
+    fix_call: Callable[[int], IterationCall] | None = None
+    """修正反復（LoopOptions.fix_final_verify）の番号を受け取り、その IterationCall を返す。
+
+    この反復で書き換えさせないファイルは、返す IterationCall の protected_paths に入れておく。
+    """
+
+
+def resolve_loop_options(config: Config, workflow: str, **chosen: Any) -> LoopOptions:
+    """設定に、起動する人の指定（LoopOptions の項目）を重ねて LoopOptions を作る。
+
+    上限と許すブランチは、指定が無ければ設定を使う。None は「指定なし」とみなす（上限は 0 も）。
+    """
     settings = config.workflow(workflow).settings
-    return max_iterations or settings["max_iterations"], max_stagnant or settings["max_stagnant"]
+    given = {name: value for name, value in chosen.items() if value is not None}
+    for limit in ("max_iterations", "max_stagnant"):
+        given[limit] = given.get(limit) or settings[limit]
+    return LoopOptions(**{"commit_branch_prefixes": config.commit_branch_prefixes, **given})
 
 
 async def run_loop(
     workdir: Path,
+    options: LoopOptions,
+    hooks: LoopHooks[PostRun],
     *,
-    max_iterations: int,
-    max_stagnant: int,
-    prepare: Callable[[int], IterationCall | Literal[0, 1]],
-    after_run: Callable[[AgentResult], PostRun],
-    made_progress: Callable[[PostRun], bool],
-    stagnant_message: Callable[[int], str],
-    finished: Callable[[], bool] | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     recorder: RunRecorder | None = None,
-    commit: bool = False,
-    verify: tuple[str, ...] = (),
-    verify_timeout: int = VERIFY_TIMEOUT_SECONDS,
-    require_verify: bool = False,
-    fix_final_verify: Callable[[int], IterationCall] | None = None,
-    commit_titles: Callable[[Path, Path], Sequence[str]] | None = None,
-    remaining_message: Callable[[], str | None] | None = None,
-    commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES,
 ) -> int:
-    """各回の準備・実行・前進判定を順に行い、終了コードを返す。
+    """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了、1 = 中断）。
 
-    prepare には 1 始まりの回数を渡す。終了時は表示を済ませて 0（完了）か
-    1（中断）を返し、実行を続ける場合は IterationCall を返す。
-    エージェントが成功した回だけ after_run を呼び、その戻り値を made_progress に渡す。
-    finished（省略可）は成功した回のコミットの後に呼び、真なら表示を済ませた扱いで 0（all_done）を返す。
-    これで上限の回に最後のタスクを終えても max_iterations にならず、確かめるだけの反復も作らない。
+    options（起動する人が選ぶもの）と hooks（ワークフローが渡す処理）の項目ごとの説明は、それぞれの定義にある。
 
     1 回の順序: state の写し（before/）→ prepare → プロンプトの保存 → run_agent →
     結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
     コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
-    渡さなければ記録はせず、写しや保存の手順も飛ばす。prepare が 0/1 を返した回は stop.json に理由を残す。
-
-    commit=True（`--commit`）は recorder が要る。起動前に check_commit_ready で検査し（commit_branch_prefixes で始まるブランチ・
-    state ファイル以外に差分なし）、満たさなければ記録を作らずに 1 を返す。各反復の差分を
-    common/git_step.py でコミットし、失敗したら stop_reason=commit_failed で中断する。
-    commit_titles（省略可）には、その回の state の写し before/ と after/ のディレクトリを渡す。返した名前
-    （その回に終わったもの）を件名と本文に載せ、空か省略なら outcome を件名にする。
-
-    remaining_message（省略可）は max_iterations で止まるときに呼び、返した文（残りの量や再開の方法）を
-    上限の表示の次の行に出す。None なら上限の表示だけにする。
-
-    verify（`--verify`）を渡すと、各反復でコマンドを workdir で順に実行する（common/verify.py。
-    コマンドごとに verify_timeout 秒）。結果は verify.json / verify.log とトレーラ `Verify:` に残し、
-    失敗したら出力の末尾を次の反復のプロンプトの末尾に足す。実行は止めず、前進判定にも使わない。
-    最後の検証が失敗したまま全完了（all_done）になったら警告を出す。require_verify（`--require-verify`。
-    verify が要る）なら、そのとき終了コードを 1 にする（stop_reason は all_done のまま）。起動時点で全完了で、
-    この起動でまだ検証していなければ、検証を 1 回走らせて終了コードを決める。
-
-    fix_final_verify（`--fix-final-verify`。verify が要る）を渡すと、反復の中で全完了（finished）になった時点で
-    その回の検証が失敗していて、まだ max_iterations に余りがあれば、次の番号で「検証を通すことだけをする」
-    修正反復を 1 回だけ回す。fix_final_verify(番号) が返す IterationCall のプロンプトの末尾に、通常の反復と同じく
-    失敗の出力を足す。この反復で書き換えさせないファイルは、返す IterationCall の protected_paths に入れておく。
-    after_run・完了判定・前進判定はせず、その後の検証の結果だけで終了コードを決める（通れば 0、失敗なら上と同じ警告 / require_verify なら 1）。修正反復の記録には
-    result.json の `fix_final_verify: true` と、`--commit` ならトレーラ `Fix-Final-Verify: yes` が付く。
-    起動時点で全完了（prepare が 0）の場合と、上限の回に全完了した場合は修正しない。
+    渡さなければ記録はせず、写しや保存の手順も飛ばす。
     """
-    if require_verify and not verify:
-        raise ValueError("require_verify=True には verify が必要です")
-    if fix_final_verify is not None and not verify:
-        raise ValueError("fix_final_verify には verify が必要です")
-    iterate = partial(
-        _iterate,
-        workdir,
-        max_iterations=max_iterations,
-        max_stagnant=max_stagnant,
-        prepare=prepare,
-        after_run=after_run,
-        made_progress=made_progress,
-        stagnant_message=stagnant_message,
-        finished=finished,
-        log_file=log_file,
-        commit=commit,
-        verify=verify,
-        verify_timeout=verify_timeout,
-        require_verify=require_verify,
-        fix_final_verify=fix_final_verify,
-        commit_titles=commit_titles,
-        remaining_message=remaining_message,
-    )
-    if commit:
+    if options.fix_final_verify and hooks.fix_call is None:
+        raise ValueError("fix_final_verify=True には fix_call が必要です")
+    if options.commit:
         if recorder is None:
             raise ValueError("commit=True には recorder が必要です")
-        reason = check_commit_ready(workdir, recorder.state_files, commit_branch_prefixes)
+        reason = check_commit_ready(workdir, recorder.state_files, options.commit_branch_prefixes)
         if reason is not None:
             print(f"--commit で起動できません: {reason}", flush=True)
             return 1
     if recorder is None:
-        code, _ = await iterate(on_event=on_event, recorder=None)
+        code, _ = await _iterate(
+            workdir, options, hooks, on_event=on_event, log_file=log_file, recorder=None
+        )
         return code
 
-    recorder.start(max_iterations=max_iterations, max_stagnant=max_stagnant)
+    recorder.start(max_iterations=options.max_iterations, max_stagnant=options.max_stagnant)
     outcome: tuple[int | None, StopReason, str | None] = (None, "error", None)
     try:
-        code, reason = await iterate(on_event=recorder.wrap_on_event(on_event), recorder=recorder)
+        code, reason = await _iterate(
+            workdir,
+            options,
+            hooks,
+            on_event=recorder.wrap_on_event(on_event),
+            log_file=log_file,
+            recorder=recorder,
+        )
         outcome = (code, reason, None)
         return code
     except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
@@ -161,24 +208,12 @@ async def run_loop(
 
 async def _iterate(
     workdir: Path,
+    options: LoopOptions,
+    hooks: LoopHooks[PostRun],
     *,
-    max_iterations: int,
-    max_stagnant: int,
-    prepare: Callable[[int], IterationCall | Literal[0, 1]],
-    after_run: Callable[[AgentResult], PostRun],
-    made_progress: Callable[[PostRun], bool],
-    stagnant_message: Callable[[int], str],
-    finished: Callable[[], bool] | None,
     on_event: Callable[[AgentEvent], None] | None,
     log_file: Path | None,
     recorder: RunRecorder | None,
-    commit: bool,
-    verify: tuple[str, ...],
-    verify_timeout: int,
-    require_verify: bool,
-    fix_final_verify: Callable[[int], IterationCall] | None,
-    commit_titles: Callable[[Path, Path], Sequence[str]] | None,
-    remaining_message: Callable[[], str | None] | None,
 ) -> tuple[int, StopReason]:
     """run_loop の本体。(終了コード, stop_reason) を返す。"""
     stagnant = 0
@@ -187,12 +222,13 @@ async def _iterate(
 
     def all_done() -> tuple[int, StopReason]:
         nonlocal last_checked
-        if require_verify and last_checked is None:  # 起動時点で全完了: 一度だけ検証して決める
-            last_checked = run_verify(verify, workdir, verify_timeout)
+        # 起動時点で全完了: 一度だけ検証して決める
+        if options.require_verify and last_checked is None:
+            last_checked = run_verify(options.verify, workdir, options.verify_timeout)
             print(last_checked.summary(), flush=True)
             if recorder is not None:
                 recorder.save_verify(last_checked)
-        return all_done_exit_code(last_checked, require_verify), "all_done"
+        return all_done_exit_code(last_checked, options.require_verify), "all_done"
 
     async def execute(
         iteration: int, call: IterationCall, *, fix: bool
@@ -231,21 +267,23 @@ async def _iterate(
         if recorder is not None:
             recorder.save_result(result)
             recorder.snapshot("agent")
-        post = after_run(result) if result.status == "success" and not fix else None
+        post = hooks.after_run(result) if result.status == "success" and not fix else None
         if recorder is not None:
             recorder.snapshot("after")
         checked: VerifyResult | None = None
-        if verify:  # after_run の後なので反映後の状態を検証する。異常終了の回も記録する
-            checked = run_verify(verify, workdir, verify_timeout)
+        if options.verify:  # after_run の後なので反映後の状態を検証する。異常終了の回も記録する
+            checked = run_verify(options.verify, workdir, options.verify_timeout)
             print(checked.summary(), flush=True)
             if recorder is not None:
                 recorder.save_verify(checked)
             last_failure = failure_prompt(checked)
             last_checked = checked
-        if commit and recorder is not None:
+        if options.commit and recorder is not None:
             directory = recorder.iteration_dir(iteration)
             titles = (
-                commit_titles(directory / "before", directory / "after") if commit_titles else ()
+                hooks.commit_titles(directory / "before", directory / "after")
+                if hooks.commit_titles
+                else ()
             )
             _commit(workdir, recorder, iteration, call, result, checked, titles=titles, fix=fix)
         return result, post
@@ -260,11 +298,11 @@ async def _iterate(
 
     async def fix_and_finish(iteration: int) -> tuple[int, StopReason]:
         """全完了の後、最後の検証が失敗していれば修正反復を 1 回回してから終わり方を決める。"""
-        if fix_final_verify is None or last_checked is None or last_checked.ok:
+        if not options.fix_final_verify or last_checked is None or last_checked.ok:
             return all_done()
-        if iteration >= max_iterations:
+        if iteration >= options.max_iterations:
             print(
-                f"最後の検証が失敗していますが、イテレーション上限（{max_iterations} 回）に達しているため"
+                f"最後の検証が失敗していますが、イテレーション上限（{options.max_iterations} 回）に達しているため"
                 "修正の反復はしません。",
                 flush=True,
             )
@@ -273,7 +311,8 @@ async def _iterate(
         if recorder is not None:
             recorder.begin_iteration(number)
         print(f"\n=== イテレーション {number}（最後の検証の修正） ===", flush=True)
-        call = fix_final_verify(number)
+        assert hooks.fix_call is not None  # run_loop が起動前に確かめている
+        call = hooks.fix_call(number)
         try:
             result, _ = await execute(number, call, fix=True)
         except GitStepError as exc:
@@ -283,10 +322,10 @@ async def _iterate(
             return agent_failed(result)
         return all_done()
 
-    for iteration in range(1, max_iterations + 1):
+    for iteration in range(1, options.max_iterations + 1):
         if recorder is not None:
             recorder.begin_iteration(iteration)
-        call = prepare(iteration)
+        call = hooks.prepare(iteration)
         if isinstance(call, int):
             reason: StopReason = "all_done" if call == 0 else "prepare_stopped"
             if recorder is not None:
@@ -302,19 +341,21 @@ async def _iterate(
             return agent_failed(result)
 
         # コミットの後（その回の差分を残す）、停滞判定の前（全部 done にした回を stagnant にしない）
-        if finished is not None and finished():
+        if hooks.finished is not None and hooks.finished():
             return await fix_and_finish(iteration)
 
-        if made_progress(post):  # type: ignore[arg-type]
+        if hooks.made_progress(post):  # type: ignore[arg-type]
             stagnant = 0
         else:
             stagnant += 1
-            if stagnant >= max_stagnant:
-                print(stagnant_message(stagnant), flush=True)
+            if stagnant >= options.max_stagnant:
+                print(hooks.stagnant_message(stagnant), flush=True)
                 return 1, "stagnant"
 
-    print(f"\nイテレーション上限（{max_iterations} 回）に達しました。中断します。", flush=True)
-    remaining = remaining_message() if remaining_message is not None else None
+    print(
+        f"\nイテレーション上限（{options.max_iterations} 回）に達しました。中断します。", flush=True
+    )
+    remaining = hooks.remaining_message() if hooks.remaining_message is not None else None
     if remaining:
         print(remaining, flush=True)
     return 1, "max_iterations"

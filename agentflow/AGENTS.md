@@ -5,7 +5,7 @@ Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy
 ## 決まり
 
 - コアは使う側を知らない。import しない、探さない、起動しない。[`test_layering.py`](src/agentflow/test_layering.py) が、逆向きの import と `[project.scripts]`・entry points の追加を止める
-- 使う側が渡すもの: 設定の形（`load_config(workflows=)`）、反復の中身（`run_loop()` のコールバックと `RunRecorder` の引数。[`common/`](src/agentflow/common/AGENTS.md#反復で使う側が渡すもの)）、自分のフォルダ（`paths.use_app_dir()`。そこの `config.toml` / `.env` も探すとき）、起動に使った argv（記録用）
+- 使う側が渡すもの: 設定の形（`load_config(workflows=)`）、反復の中身（`run_loop()` に渡す `LoopHooks` と、`RunRecorder` の引数。[`common/`](src/agentflow/common/AGENTS.md#反復で使う側が渡すもの)）、自分のフォルダ（`paths.use_app_dir()`。そこの `config.toml` / `.env` も探すとき）、起動に使った argv（記録用）
 - コアは何を反復しているかを知らない。`todo.json` などのファイル名やワークフロー名をコードに書かない（同じテストが止める。テストの例に使うのはよい）
 - パッケージの中の向きは `common/ ← cores/`
 

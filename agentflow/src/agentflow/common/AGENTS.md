@@ -10,7 +10,7 @@
 - `registry.py` — コア名 → モジュール名の対応表 `CORE_MODULES` と `Registry`
 - `config.py` — `config.toml` の読み込み・検証（`[workflows.<name>]` の形は、使う側が `load_config(workflows=)` に `WorkflowSpec` で渡す。コアに個々のワークフロー名は書かない）、`Config.resolve_component()`、`allowed_catalog()`
 - `run.py` — `run_agent()`。コアの 1 回実行をシステムプロンプトの前置・保護ファイルの事後検査・タイムアウト・実行ログで包む
-- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断と、反復・停滞上限の解決。`fix_final_verify`（ワークフローが渡す修正用 `IterationCall` を作るコールバック）を渡すと、全完了の時点で最後の検証が失敗していれば修正反復を 1 回足す（`--fix-final-verify`）
+- `loop.py` — `run_loop()` によるエージェントの反復実行・停滞検出・中断。引数は、起動する人が選ぶもの（`LoopOptions`。`resolve_loop_options()` が設定と指定から作る）と、ワークフローが渡す処理と文（`LoopHooks`）の 2 つにまとめる。項目ごとの説明はそれぞれの定義にある
 - `run_record.py` — 反復ワークフローの起動単位の記録。`new_run_id()`、`RunRecorder`（`<ログディレクトリ>/runs/<run_id>/` の `meta.json`・`events.jsonl`・`iterations/NN/`。`resume_note` を渡すと続きにあたる前の実行を `resumed_from` に残す）、`RunContext`（`run_agent` が `agent.jsonl` の行に入れる `run_id` / `iteration`）
 - `git_step.py` — `--commit` の反復ごとのコミット。`check_commit_ready()`（許可した接頭辞のブランチ。既定 `dogfood/`・開始時に差分なし）、`build_message()`（トレーラ付き）、`commit_iteration()`（state ファイルを除いて `git commit --no-verify`）
 - `verify.py` — `--verify` の反復ごとの検証。`run_verify()`（`shlex.split`・シェルなし・cwd = workdir・コマンドごとのタイムアウト・最初の失敗で停止）、`VerifyResult`（verify.json / verify.log / トレーラの値）、`failure_prompt()`（次の反復のプロンプトに足す文）
@@ -23,16 +23,17 @@
 
 ## 反復で使う側が渡すもの
 
-コアは state ファイルの中身を読まない。中身で決まることは、使う側が次の引数で渡す。
+コアは state ファイルの中身を読まない。中身で決まることは、使う側が次の引数で渡す（`LoopHooks` は `run_loop()` に渡す）。
 
-| 決めること                                   | 渡し方                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 写しを取り、コミットから外す state ファイル  | `RunRecorder(state_files=)`                                                                       |
-| 前の実行の続きか                             | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                |
-| 完了したか・前進したか                       | `run_loop(finished=, made_progress=)`                                                             |
-| コミットの件名に載せる、その回に終わったもの | `run_loop(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
-| 上限で止まったときに添える文                 | `run_loop(remaining_message=)`                                                                    |
-| 書き換えさせないファイル（修正反復も同じ）   | 返す `IterationCall` の `protected_paths`                                                         |
+| 決めること                                   | 渡し方                                                                                             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 写しを取り、コミットから外す state ファイル  | `RunRecorder(state_files=)`                                                                        |
+| 前の実行の続きか                             | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                 |
+| 完了したか・前進したか                       | `LoopHooks(finished=, made_progress=)`                                                             |
+| コミットの件名に載せる、その回に終わったもの | `LoopHooks(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
+| 上限で止まったときに添える文                 | `LoopHooks(remaining_message=)`                                                                    |
+| 最後の検証の修正反復で何を頼むか             | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
+| 書き換えさせないファイル（修正反復も同じ）   | 返す `IterationCall` の `protected_paths`                                                          |
 
 ## 設定とログの場所
 
@@ -61,6 +62,7 @@
 - 設定キーを足したら `agentflow-workflows/config.example.toml` のコメントも更新する（キーの説明はそちらが正）
 - `interface.py` を変えたら全コア（`../cores/*/core.py`）と `fake_core.py` を合わせる
 - `loop.py` を変えたら `test_loop_endings.py`（終わり方ごとの画面・終了コード・記録の全体）を流す。期待値が変わるなら、整理ではなく振る舞いの変更として扱う
+- 反復の選択肢を足すときに直すのは 3 か所: `agentflow-workflows` の `command.py`（コマンドラインの定義と `run_todo_loop()` の組み立て）、`LoopOptions` の項目と説明、使う処理。ランナーの `run()` は `LoopOptions` をそのまま渡すので直さない。選択肢どうしの矛盾は `LoopOptions.__post_init__` で断る
 - 実行記録のファイル・表示、`--commit` / `--verify` の挙動を変えたら `docs/` の該当文書を更新する
 
 ## テスト

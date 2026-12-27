@@ -16,6 +16,7 @@ from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
 from agentflow.common.interface import AgentEvent
+from agentflow.common.loop import resolve_loop_options
 from agentflow.common.paths import (
     CONFIG_ENV,
     LOG_DIR_ENV,
@@ -349,23 +350,28 @@ def run_todo_loop(
     check_args(parser, args, config)
     check_core_dependencies(config, workflow, args.model)
     print(paths.describe(), flush=True)
+    options = resolve_loop_options(
+        config,
+        workflow,
+        max_iterations=args.max_iterations,
+        max_stagnant=args.max_stagnant,
+        commit=args.commit,
+        verify=tuple(args.verify or ()),
+        verify_timeout=args.verify_timeout,
+        require_verify=args.require_verify,
+        fix_final_verify=args.fix_final_verify,
+    )
     exit_code = anyio.run(
         lambda: run(
             args.goal,
             Path(args.workdir).resolve(),
             config,
+            options=options,
             cli_model=args.model,
-            max_iterations=args.max_iterations,
             max_turns=args.max_turns,
-            max_stagnant=args.max_stagnant,
             on_event=SHOW_PRINTERS[args.show],
             log_file=paths.log_file,
             argv=recorded_argv(workflow, argv),
-            commit=args.commit,
-            verify=args.verify or (),
-            verify_timeout=args.verify_timeout,
-            require_verify=args.require_verify,
-            fix_final_verify=args.fix_final_verify,
         )
     )
     return exit_code

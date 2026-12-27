@@ -7,8 +7,8 @@
 ## ファイル
 
 - `todo_file.py` — `todo.json` の読み込み・完了数の集計・全完了の判定・残りのタスク数・新しく done になったタスク。コアに渡すものは次の 3 つ
-  - `newly_done_titles_between()` → `run_loop(commit_titles=)`
-  - `remaining_message()` → `run_loop(remaining_message=)`
+  - `newly_done_titles_between()` → `LoopHooks(commit_titles=)`
+  - `remaining_message()` → `LoopHooks(remaining_message=)`
   - `resume_note()` → `RunRecorder(resume_note=)`
 - `handoff.py` — `NEXT.md` の読み取りと消去
 

@@ -1,6 +1,7 @@
 """ワークフロー横断テストの FakeCore の実行環境。"""
 
 import re
+from dataclasses import fields
 
 import anyio
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from agentflow.common import paths
 from agentflow.common.config import load_config
 from agentflow.common.fake_core import FakeCore
+from agentflow.common.loop import LoopOptions, resolve_loop_options
 from agentflow.common.registry import Registry
 from agentflow_workflows import entries
 
@@ -24,6 +26,14 @@ id = "fake-override"
 note = "CLI 指定モデル"
 """
 _LOOP_SETTINGS = {"max_iterations": 10, "max_stagnant": 2}
+
+
+def with_loop_options(config, workflow, kwargs):
+    """反復するワークフローの run() に渡す引数。LoopOptions の項目を抜き出して options にまとめる。"""
+    names = {f.name for f in fields(LoopOptions)}
+    chosen = {name: value for name, value in kwargs.items() if name in names}
+    rest = {name: value for name, value in kwargs.items() if name not in names}
+    return {**rest, "options": resolve_loop_options(config, workflow, **chosen)}
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +95,8 @@ def run_workflow(tmp_path, workdir, log_file):
             registry=Registry(modules={}, cores={"claude": core}),
             workflows={workflow: spec},
         )
+        if spec.settings:  # 反復の上限を持つ = 反復するワークフロー
+            options = with_loop_options(config, workflow, options)
         code = anyio.run(lambda: run(config=config, workdir=workdir, log_file=log_file, **options))
         return code, core.requests
 

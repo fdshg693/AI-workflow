@@ -92,7 +92,7 @@ type: Plan Step
 - アンブレラのルートで `uv run --locked pytest workflow/automation/tests`（2026-12-27 の着手前は 206 件成功、1 件スキップ）。
 - この Mac で、設定も登録も変えずに `sync --dry-run` が「変更はありません」のままであること。
 - 使い捨ての YAML で、成功・失敗・タイムアウト・起動エラーを手動で 1 回ずつ動かし、`history` の表示を見る。
-- 次の 14:00 の回の後に、`agent-log-archive-upload` がスケジューラーの起動として残ること。待つ間に Step 2 へ進んでよい。
+- スケジューラーからの回が、スケジューラーの起動として残ること（`agent-logs-push` で 2026-12-28 に確認済み）。
 
 ## 進め方
 

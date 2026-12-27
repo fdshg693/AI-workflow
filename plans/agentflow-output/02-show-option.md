@@ -64,7 +64,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] `--show` と表示関数、テスト、ワークフローの `AGENTS.md`
-- [ ] `agentflow-cli` スキル
+- [x] `agentflow-cli` スキル
 
 ## 進め方
 

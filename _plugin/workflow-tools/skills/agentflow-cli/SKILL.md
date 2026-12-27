@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.1
+  version: 1.3.2
 ---
 
 # agentflow-workflows CLI の使い方
@@ -78,6 +78,8 @@ agentflow-workflows todo_runner "<目標>" --workdir <作業フォルダ> --mode
 - 長くかかるので**バックグラウンドで実行**し、終了の通知を待つ。実行中は作業フォルダのファイルを編集しない
 - 対象リポジトリの中で起動する。`--workdir` の相対パスは cwd が基準、設定とログの場所（`.agentflow/`）は cwd の Git ルートが基準になる
 - 起動時に表示される設定・ログの場所と `run_id` を控える。`run_id` は後で記録を引くのに使う
+- 結果だけ要るなら `--show final` を付ける（0.3.12 以降）。画面に出るのは各回の最後の応答と、反復の見出し・検証・終了の行だけになり、読む量が減る。終わるまで何も出ない時間が長いが、止まったわけではない。途中の発話とツール呼び出しは記録に残るので、後から `runs show <run_id> --iteration N --events` で読める
+  - `minimal_agent` は途中経過を記録しない。途中も見たいなら既定の `--show tools` で動かす。`--show final` の標準出力は答えだけなので（設定の行と失敗の知らせは標準エラー）、ほかのコマンドやファイルへそのまま渡せる
 
 ### `--verify` と `--commit`
 
@@ -100,7 +102,7 @@ agentflow-workflows runs show <run_id>
 agentflow-workflows runs show <run_id> --iteration N --events
 ```
 
-`runs` も cwd の Git ルートからログを探すので、起動したリポジトリの中で実行する。ログのファイルを直接 grep しない。`minimal_agent` は `run_id` を持たないので、標準出力で判断する。
+`runs` も cwd の Git ルートからログを探すので、起動したリポジトリの中で実行する。ログのファイルを直接 grep しない。`minimal_agent` は `run_id` を持たないので、終了コードと画面の出力で判断する（失敗の知らせは標準エラーに出る）。
 
 | `stop_reason`            | 次にすること                                                                                                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

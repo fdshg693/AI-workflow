@@ -37,5 +37,5 @@ meta:
   requires_skills: none
   status: experimental
   description: site-review CLI でサイトの地図を作り、評価し、直ったかを確かめる流れと結果の読み方
-  version: 1.0.0
+  version: 1.0.1
 ---

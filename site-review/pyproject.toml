@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "site-review"
-version = "0.1.1"
+version = "0.1.2"
 description = "サイトを巡回して画面つきの地図を作り、移動の直感性とデザインを評価する"
 requires-python = ">=3.11"
 # claude コアだけを使う。ほかのコアは読み取り範囲を制限できない。

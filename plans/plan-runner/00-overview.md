@@ -7,7 +7,7 @@ steps: # 上から実行順
   03-plan-runner: done
   04-dogfood-refactor: done
   05-dogfood-feature: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # プランを作成から完了まで進めるワークフロー 実装プラン - 概要

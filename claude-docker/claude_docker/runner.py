@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -147,10 +148,11 @@ def run(
     limits: AgentLimits,
     revision: str = "HEAD",
     deadline: float | None = None,
+    env_files: Sequence[Path] = (),
 ) -> Result:
     if not prompt.strip():
         raise ValueError("The prompt must not be empty")
-    key = api_key()
+    key = api_key(env_files)
     env = os.environ.copy()
     env.pop("ANTHROPIC_API_KEY", None)
     name = f"claude-docker-{uuid4().hex}"

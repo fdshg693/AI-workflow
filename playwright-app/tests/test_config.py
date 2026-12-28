@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -267,6 +268,51 @@ def test_cli_stops_before_the_browser(config_path, keys, monkeypatch, content, e
 
     assert str(stopped.value.code).startswith("error: ")
     assert message in str(stopped.value.code)
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "runner"),
+    [
+        ([], "run_vertical_slice"),
+        (
+            ["--resume-tasks-log", "unused", "--resume-before-step", "1"],
+            "resume_vertical_slice",
+        ),
+    ],
+)
+def test_cli_passes_the_selected_model_to_the_runner(
+    config_path, keys, monkeypatch, extra_args, runner
+):
+    config_path.write_text(TWO_MODELS, encoding="utf-8")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://proxy.example/v1")
+    monkeypatch.setattr("sys.argv", ["main", "--story", str(STORY), "--model", "b", *extra_args])
+    monkeypatch.setattr(
+        cli_main, "CliExecutor", lambda **kwargs: SimpleNamespace(close=lambda: None)
+    )
+    seen: list = []
+
+    def stub(name):
+        def run(story, cli, client, model, *args):
+            seen.append((name, client, model))
+            return True, "run"
+
+        return run
+
+    for name in ("run_vertical_slice", "resume_vertical_slice"):
+        monkeypatch.setattr(cli_main, name, stub(name))
+
+    with pytest.raises(SystemExit) as stopped:
+        cli_main.main()
+
+    assert stopped.value.code == 0
+    [(called, client, model)] = seen
+    assert (called, str(client.base_url), client.api_key, model) == (
+        runner,
+        "https://two.example/v1/",
+        "key-two",
+        "model-b",
+    )
+    assert client.is_closed()
 
 
 @pytest.mark.parametrize(("content", "starts"), [(None, True), (TWO_MODELS, True), ("[", False)])

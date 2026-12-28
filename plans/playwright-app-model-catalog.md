@@ -172,3 +172,7 @@ steps: # 上から実行順
 - 「触るファイル」どおりにアンブレラの 1 コミットにした。`uv.lock` の差分は `playwright-app` の `pytest` の分だけ。`workflow` のポインタには、決定どおり plan-runner などのコミットも一緒に入る。計画との差分は無い
 - 検証: `local-configs-check`・`device-setup-check`・`versions-check` が通過。`workspace-test workflow/playwright-app` は 38 件通過で 5 秒（pytest 本体は 2.4 秒。目安の 60 秒以内）。CI での時間は、PR を出したときにジョブのサマリーで見る（未確認）
 - 実 API での完走確認は、このプランではしていない（モデル ID・接続先・要求の内容が変わらないため）
+
+### 実装全体のレビューへの対応（2026-12-28）
+
+- CLI の正常系の配線のテストが無いという指摘を採り、`tests/test_config.py` に通常実行と再開の 2 件を足した。`just unit-test` は 40 件通過。`base_url` を渡さない形と、実 ID の代わりに `model` を渡す形に `main.py` を一時的に崩すと、どちらも 2 件が落ちる

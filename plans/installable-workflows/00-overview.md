@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  01-site-review-install: todo
+  01-site-review-install: done
   02-site-review-skill: todo
   03-automation: todo
   04-issue-to-pr-install: todo
@@ -57,7 +57,7 @@ steps: # 上から実行順
 
 ### 新規
 
-- `site-review/site_review/paths.py`、`site-review/tests/test_paths.py`
+- `site-review/site_review/paths.py`、`site-review/tests/{test_paths,test_run_command}.py`
 - `automation/automation/setup.py`、`automation/tests/test_setup.py`
 - `claude-docker/claude_docker/paths.py`、`claude-docker/tests/test_paths.py`、`claude-docker/tests/test_cli.py`
 - `_plugin/workflow-tools/skills/{site-review-cli,automation-cli,issue-to-pr-cli}/{SKILL.md,README.md}`

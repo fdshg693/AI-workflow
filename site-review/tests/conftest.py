@@ -66,6 +66,18 @@ class FakeBrowser:
         return {"url": url} | default | self.responses.get(url, {})
 
 
+@pytest.fixture(autouse=True)
+def isolated(request, monkeypatch, tmp_path_factory):
+    """端末の本物の設定と記録を読み書きしない。"""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("SITE_REVIEW_CONFIG", str(home / "none.toml"))
+    monkeypatch.setenv("SITE_REVIEW_DATA", str(home / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    if not request.node.get_closest_marker("browser"):  # playwright-cli はホームのブラウザを使う
+        for name in ("HOME", "USERPROFILE", "LOCALAPPDATA"):
+            monkeypatch.setenv(name, str(home))
+
+
 @pytest.fixture
 def crawl(tmp_path):
     site = Site("t", tmp_path)

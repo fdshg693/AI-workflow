@@ -30,11 +30,11 @@ type: Plan Step
 ### 新規
 
 - `site-review/site_review/paths.py` — 設定と記録の場所
-- `site-review/tests/test_paths.py`
+- `site-review/tests/{test_paths,test_run_command}.py`
 
 ### 変更
 
-- `site-review/site_review/{cli,settings,store}.py`
+- `site-review/site_review/{cli,settings,store,ai,ledger,browser}.py`
 - `site-review/tests/{conftest,test_cli,test_review}.py`
 - `site-review/config.example.toml` — 冒頭の `cp` の説明に `init` を足す
 - `site-review/README.md`・`site-review/AGENTS.md`
@@ -62,9 +62,16 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] 設定を探す順と、使った設定の表示
-- [ ] 記録の置き場所
-- [ ] `init` と、README の「別のリポジトリで使う」
+- [x] 設定を探す順と、使った設定の表示
+- [x] 記録の置き場所
+- [x] `init` と、README の「別のリポジトリで使う」
+
+## 実行中に判明した変更
+
+- `node` が mise の shim 経由だと、`map` がブラウザを開いた所で止まり続けた（変更前のコードでも同じ）。残ったブラウザの常駐プロセスが出力のパイプを握るため。`browser.py` で、出力を一時ファイルで受けるように直した。
+- clone の中の `data/` は、`site.json` だけでなく `site.toml` があるときも使い続ける。巡回の前に `hide` だけを書いたサイトを見落とさないため。
+- 記録に残る絶対パスは、ログと `exports/` の Markdown だけ。読み直すファイルには無いので、フォルダを移しても続けられる。
+- README の導入手順は `uv tool install --editable` で書いた。`skill-tools tools install site-review` は、Step 2 で登録したら書き換える。
 
 ## 進め方
 

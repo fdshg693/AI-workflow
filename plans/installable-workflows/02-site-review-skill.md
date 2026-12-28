@@ -47,7 +47,7 @@ type: Plan Step
 - `../docs/integrations/{cli-tools.md,justfile}`
 - `../maintenance/docs/repo-layout.md`
 - `../maintenance/docs/tools-directory-layout.md`、`../maintenance/plugin/skills/committing/SKILL.md`、`../docs/integrations/claude-code.md`、`../README.md`（手書きの部分）、`../README_EN.md` — 登録済みは `agentflow-workflows` だけ、と読める所
-- `README.md`、`playwright-app/README.md`、`_plugin/workflow-tools/{README.md,.claude-plugin/plugin.json}`
+- `README.md`、`site-review/README.md`、`playwright-app/README.md`、`_plugin/workflow-tools/{README.md,.claude-plugin/plugin.json}`
 
 ## 決定事項・注意点／落とし穴
 
@@ -58,6 +58,7 @@ type: Plan Step
 | 合格の条件は「スキルと、そこからリンクした README だけで、導入から `map` の完了まで進む」            | スキル自身はインストールしない決まりなので、README まで含めて試す       |
 | 合格するまで Step 3 に進まない                                                                       | 同じ形を 3 つに写すので、直すなら今がいちばん安い                       |
 
+- `site-review/README.md` の「別のリポジトリで使う」は、`uv tool install --editable` を `skill-tools tools install site-review` に書き換える。
 - `device-setup.yaml` の `id` は変えない。
 - 登録すると、以後はフォルダの中のどの変更でも版が上がる（pre-commit）。
 - 登録の検査は作業ツリーを読む。`workflow/` でコミットする前に、アンブレラの `registry/` を先に直しておく。

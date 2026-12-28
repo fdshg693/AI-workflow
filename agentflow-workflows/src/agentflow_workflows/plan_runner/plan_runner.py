@@ -489,6 +489,9 @@ async def run(
             log_file=log_file,
             recorder=recorder,
         )
+    except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
+        print(f"\n{runner.remaining()}", flush=True)
+        raise
     finally:
         runner.read_verify()
 

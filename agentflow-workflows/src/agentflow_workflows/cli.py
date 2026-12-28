@@ -54,7 +54,11 @@ def _run_workflow(name: str, argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    return WORKFLOWS[name].load_main()(argv)
+    try:
+        return WORKFLOWS[name].load_main()(argv)
+    except KeyboardInterrupt:
+        print("\nCtrl+C で止めました。", file=sys.stderr)
+        return 130
 
 
 def main(argv: Sequence[str] | None = None) -> int:

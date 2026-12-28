@@ -128,7 +128,7 @@ class LoopOptions:
     """`--max-total-cost-usd`。実行全体の費用の上限（USD）。call_cost_cap_usd が要る。
 
     次の反復の記録を始める前に、使った額に 1 回の上限を足して超えるなら、stop_reason=max_cost で止める。
-    額が分からない回は、1 回の上限まで使ったと数える。
+    額が分からない回（Ctrl+C で止めた回も）は、1 回の上限まで使ったと数える。
     """
 
     call_cost_cap_usd: float | None = None
@@ -250,7 +250,7 @@ class LoopHooks(Generic[PostRun]):
     """
 
     on_spent: Callable[[float], None] | None = None
-    """エージェントを呼ぶたびに（失敗した回も）、使った額の累計（LoopOptions.spent_usd を含む）を渡す。"""
+    """エージェントを呼ぶたびに（失敗した回も、止めた回も）、使った額の累計（LoopOptions.spent_usd を含む）を渡す。"""
 
 
 def resolve_loop_options(config: Config, workflow: str, **chosen: Any) -> LoopOptions:
@@ -443,12 +443,12 @@ class _Loop(Generic[PostRun]):
             )
         return _OverBudget(reason, text)
 
-    def _count_cost(self, result: AgentResult) -> None:
-        if result.cost_usd is None:
+    def _count_cost(self, cost_usd: float | None) -> None:
+        if cost_usd is None:
             self._spent += self._options.call_cost_cap_usd or 0.0
             self._estimated = True
         else:
-            self._spent += result.cost_usd
+            self._spent += cost_usd
         if self._hooks.on_spent is not None:
             self._hooks.on_spent(self._spent)
 
@@ -619,21 +619,26 @@ class _Loop(Generic[PostRun]):
                 fix_final_verify=fix,
                 limits=call.resolved.limits,
             )
-        result = await run_agent(
-            call.resolved,
-            prompt=call.prompt,
-            system_prompt=call.system_prompt,
-            workdir=self._workdir,
-            access=call.access,
-            protected_paths=call.protected_paths,
-            on_event=self._on_event,
-            log_file=self._log_file,
-            run_context=recorder.context() if recorder is not None else None,
-            ask=channel,
-            answer_schema=call.answer_schema,
-            denied_commands=call.denied_commands,
-        )
-        self._count_cost(result)
+        try:
+            result = await run_agent(
+                call.resolved,
+                prompt=call.prompt,
+                system_prompt=call.system_prompt,
+                workdir=self._workdir,
+                access=call.access,
+                protected_paths=call.protected_paths,
+                on_event=self._on_event,
+                log_file=self._log_file,
+                run_context=recorder.context() if recorder is not None else None,
+                ask=channel,
+                answer_schema=call.answer_schema,
+                denied_commands=call.denied_commands,
+            )
+        except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
+            # 使った額は届かない。数えないと、起動し直したときの累計から漏れる
+            self._count_cost(None)
+            raise
+        self._count_cost(result.cost_usd)
         if recorder is not None:
             recorder.save_result(result)
         return result

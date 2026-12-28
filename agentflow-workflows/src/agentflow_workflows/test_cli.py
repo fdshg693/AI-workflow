@@ -67,6 +67,15 @@ def test_workflow_receives_remaining_arguments(monkeypatch, capsys):
     assert run_cli(capsys, "help", "flow") == (7, "flow ['--help']\n", "")
 
 
+def test_ctrl_c_ends_without_a_traceback(monkeypatch, capsys):
+    def interrupted(argv):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(WorkflowEntry, "load_main", lambda self: interrupted)
+    code, _, err = run_cli(capsys, "todo_runner", "goal")
+    assert (code, err) == (130, "\nCtrl+C で止めました。\n")
+
+
 @pytest.mark.parametrize("argv", [["nope"], ["help", "nope"]])
 def test_unknown_workflow_shows_known_names(capsys, argv):
     code, _, err = run_cli(capsys, *argv)

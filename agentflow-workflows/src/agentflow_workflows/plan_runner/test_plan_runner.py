@@ -200,6 +200,22 @@ def test_total_cost_continues_over_restarts_and_uses_the_next_role(launch, capsy
     assert "stop_reason=max_cost" in capsys.readouterr().out
 
 
+def test_interrupted_call_is_counted_and_resumed(launch, record, capsys):
+    """Ctrl+C で止めた回は 1 回の上限で数え、起動し直した後の累計にも残る。"""
+    limits = {"max_total_cost_usd": 50.0, "call_cost_cap_usd": 5.0}
+    with pytest.raises(KeyboardInterrupt):
+        launch([*WRITTEN, FakeStep(raise_exc=KeyboardInterrupt())], [APPROVE], **limits)
+
+    assert (
+        "続きから: agentflow-workflows plan_runner --plan plans/foo.md" in capsys.readouterr().out
+    )
+    assert record()["spent_usd"] == 6.5
+
+    launch([implemented(), step(findings()), reported()], request="", plan=PLAN, **limits)
+    assert "使った額の累計 $6.50" in capsys.readouterr().out
+    assert record()["spent_usd"] == 8.0
+
+
 @pytest.mark.parametrize(
     ("status", "first"),
     [("planning-breakdown", "full"), ("ready", None), ("implementing-started", None)],

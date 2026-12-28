@@ -14,7 +14,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.4.0
+  version: 1.4.1
 ---
 
 # agentflow-workflows CLI の使い方
@@ -110,7 +110,7 @@ agentflow-workflows plan_runner --plan plans/<name>   # 続きから。手で書
   - 承認は `--select 1`、直すは `--select 2 --text "<直す内容>"`、やめるは `--select 3`。条件付きの承認は「直す」にする
   - 削除の承認で「残したい」と言われたら、「直す」に「残す」と理由を書く
 - 終了コード 3（`awaiting_approval`）は承認待ち。画面の「続きから:」のコマンドで、同じ承認から始まる
-- `--max-total-cost-usd` は、そのプランで使った額の累計から数える。続けるときは、使った額より大きい値にする
+- `--max-total-cost-usd` は、そのプランで使った額の累計から数える。続けるときは、使った額より大きい値にする。`Ctrl+C` で止めた回は額が分からないので、1 回の上限まで使ったと数える
 
 ### `--verify` と `--commit`
 
@@ -148,7 +148,7 @@ agentflow-workflows plan_runner --plan plans/<name>   # 続きから。手で書
 
 ## 結果を読む
 
-終了コードは 0 が完了、1 が中断か起動の失敗、3 が承認待ち。反復ワークフローの理由は `stop_reason` で見分ける。
+終了コードは 0 が完了、1 が中断か起動の失敗、3 が承認待ち、130 が `Ctrl+C`。反復ワークフローの理由は `stop_reason` で見分ける。
 
 ```sh
 agentflow-workflows runs list

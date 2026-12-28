@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,7 +14,9 @@ STARTED = datetime(2026, 12, 27, 5, 0, tzinfo=timezone.utc)
 
 @pytest.fixture
 def history(tmp_path: Path) -> History:
-    return History(tmp_path / "履歴 #1?", keep_runs=3)
+    # SQLite の URI で特別な意味を持つ記号を入れる。? は Windows のファイル名に使えない。
+    name = "履歴 #1" if os.name == "nt" else "履歴 #1?"
+    return History(tmp_path / name, keep_runs=3)
 
 
 def record(history: History, name="job", outcome="success", exit_code=0, source="manual"):

@@ -294,6 +294,7 @@ def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     ],
 )
 def test_macos_cli_reports_adapter_failures(tmp_path, monkeypatch, macos_cli, command, detail):
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)  # Windows には無い
     path = write_config(tmp_path / "jobs.yaml", [make_job("job")])
     agents = LaunchAgents(tmp_path / "home")
 

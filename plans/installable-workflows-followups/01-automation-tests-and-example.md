@@ -49,7 +49,7 @@ Windows で失敗する 9 件のテストを通るようにし、`timer.example.
 
 ## 作業単位
 
-- [ ] テスト 2 ファイルを直し、`automation/tests` が Windows で全部通る（skip は可）
+- [x] テスト 2 ファイルを直し、`automation/tests` が Windows で全部通る（skip は可）
 - [ ] 見本を直す
 
 ## 進め方

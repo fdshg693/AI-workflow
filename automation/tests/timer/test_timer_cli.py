@@ -294,6 +294,7 @@ def test_macos_cli_sync_and_list_lifecycle(tmp_path, monkeypatch, macos_cli):
     ],
 )
 def test_macos_cli_reports_adapter_failures(tmp_path, monkeypatch, macos_cli, command, detail):
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)  # Windows には無い
     path = write_config(tmp_path / "jobs.yaml", [make_job("job")])
     agents = LaunchAgents(tmp_path / "home")
 
@@ -337,7 +338,7 @@ def test_run_enables_sigterm_handling_only_for_launch_agent(
         plist = plistlib.loads(build_plist(job, path, tmp_path / "logs"))
         argv = plist["ProgramArguments"][4:]
 
-    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm):
+    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm, extra_path=()):
         assert argv == job.command
         assert cwd == tmp_path.resolve()
         assert timeout_seconds == 1

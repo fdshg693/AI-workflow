@@ -11,6 +11,14 @@ dependencies = [
     "uvicorn>=0.32.0",
 ]
 
+[dependency-groups]
+dev = ["pytest>=9.1.1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # the tests import the `scripts` package
+addopts = "--import-mode=importlib"
+
 # Not an installable package: modules run as `python -m scripts...` with this
 # directory as the cwd (see justfile).
 [tool.uv]

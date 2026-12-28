@@ -271,3 +271,79 @@ def test_log_file_is_saved_under_log_dir(tmp_path, monkeypatch, calls):
     assert log_file.parent == config.log_dir
     assert log_file.name.startswith("issue-3-")
     assert store.get_attempt(3)["detail"] == "command exited with code 0"
+
+
+def planned(config: GithubIssueConfig) -> list[tuple[int | None, str, str]]:
+    return [(item.issue_number, item.label, item.outcome) for item in poll.preview(config)]
+
+
+def test_preview_matches_the_following_poll(tmp_path, monkeypatch, calls):
+    config = write_config(
+        tmp_path, [echo_route("tool:first"), echo_route("tool:second")], max_issues=2
+    )
+    AttemptStore(config.state_db_path).record_attempt_start(2)
+    stub_github(monkeypatch, {"tool:first": [1, 2, 3], "tool:second": [1, 3, 4, 5]}, {})
+    monkeypatch.setattr(
+        github,
+        "get_last_label_actor",
+        lambda owner, repo, number, label: (
+            "outsider" if number == 1 and label == "tool:first" else "operator"
+        ),
+    )
+    before = config.state_db_path.read_bytes()
+
+    items = planned(config)
+
+    assert items == [
+        (1, "tool:first", "unauthorized"),
+        (2, "tool:first", "attempted"),
+        (3, "tool:first", "launch"),
+        (1, "tool:second", "launch"),
+        (4, "tool:second", "limit"),
+        (5, "tool:second", "limit"),
+    ]
+    assert calls == []
+    assert config.state_db_path.read_bytes() == before
+
+    poll.poll(config, AttemptStore(config.state_db_path), base_dir=tmp_path)
+
+    assert [(int(argv[2]), argv[3]) for argv, _, _ in calls] == [
+        (number, label) for number, label, outcome in items if outcome == "launch"
+    ]
+
+
+def test_preview_keeps_judging_after_the_limit_and_creates_nothing(tmp_path, monkeypatch, calls):
+    config = write_config(tmp_path, [echo_route("tool:first"), echo_route("tool:second")])
+    stub_github(monkeypatch, {"tool:first": [1, 2], "tool:second": [1, 2, 3]}, {3: "outsider"})
+
+    items = list(poll.preview(config))
+
+    # 起動・上限と決まった 1・2 は後の route で返さない。上限の後でも未認可は区別する。
+    assert [(item.issue_number, item.outcome, item.actor) for item in items] == [
+        (1, "launch", "operator"),
+        (2, "limit", "operator"),
+        (3, "unauthorized", "outsider"),
+    ]
+    assert calls == []
+    assert not config.state_db_path.exists()
+    assert not config.log_dir.exists()
+
+
+def test_preview_reports_an_unauthorized_issue_for_each_label(tmp_path, monkeypatch):
+    config = write_config(tmp_path, [echo_route("tool:first"), echo_route("tool:second")])
+    stub_github(monkeypatch, {"tool:first": [9], "tool:second": [9]}, {9: "outsider"})
+
+    assert planned(config) == [
+        (9, "tool:first", "unauthorized"),
+        (9, "tool:second", "unauthorized"),
+    ]
+
+
+def test_preview_marks_invalid_numbers_without_looking_up_the_actor(tmp_path, monkeypatch):
+    config = write_config(tmp_path, [echo_route("tool:first")])
+    monkeypatch.setattr(github, "list_issues_with_label", lambda *args: [{"number": "12"}])
+    monkeypatch.setattr(
+        github, "get_last_label_actor", lambda *args: pytest.fail("looked up actor")
+    )
+
+    assert planned(config) == [(None, "tool:first", "invalid")]

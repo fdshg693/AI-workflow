@@ -2,6 +2,12 @@
 
 現状（[docs/roadmap/](docs/roadmap/) Step1〜8すべて実装済み）で実際に使える機能の一覧。図解は [MERMAID.md](MERMAID.md)、動かし方は [QUICKSTART.md](QUICKSTART.md)。未対応・部分対応は [NEXT.md](NEXT.md)。
 
+## モデルと接続先の設定
+
+- `config.toml`（見本は `config.example.toml`）のカタログに、モデルと接続先を書く。`--model`・`AI_MODEL` はエイリアスで指し、無ければ `models.default`
+- 設定の誤りは、設定ファイルの絶対パスとキー名を付けて止まる（CLI はブラウザを開く前、サーバーは起動時）。条件は [QUICKSTART.md](QUICKSTART.md)
+- 実行の始めに、エイリアス・実モデル ID・プロバイダ名をログに 1 行出す
+
 ## コアループ（Step1: vertical slice）
 
 - 自然言語のテストストーリーをYAML（`scripts/stories/*.yaml`: `name`/`intent`/`seed_url`/`steps[].instruction`）で表現し、`python -m scripts.vertical_slice.main --story <yaml>`（`just slice`）で人間の介入なしに最初から最後まで実行できる

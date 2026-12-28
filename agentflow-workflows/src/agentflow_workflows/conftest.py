@@ -13,6 +13,7 @@ from agentflow.common.fake_core import FakeCore
 from agentflow.common.loop import LoopOptions, resolve_loop_options, run_loop
 from agentflow.common.registry import Registry
 from agentflow_workflows import entries
+from agentflow_workflows.plan_runner import plan_runner
 from agentflow_workflows.todo_detail_runner import todo_detail_runner
 from agentflow_workflows.todo_runner import todo_runner
 
@@ -115,5 +116,5 @@ def no_sleep(monkeypatch):
         now[0] += seconds
 
     fast = partial(run_loop, clock=lambda: now[0], sleep=sleep)
-    for module in (todo_runner, todo_detail_runner):
+    for module in (todo_runner, todo_detail_runner, plan_runner):
         monkeypatch.setattr(module, "run_loop", fast)

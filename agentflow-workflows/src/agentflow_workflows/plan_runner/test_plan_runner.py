@@ -1,0 +1,408 @@
+"""依頼から完了までの流れ。エージェントと答える人は台本で置き換え、実 API は呼ばない。"""
+
+import json
+import sys
+from dataclasses import replace
+from functools import partial
+
+import pytest
+
+from agentflow.common.ask import AskLimits, AskOptions, read_asks, submit_answer
+from agentflow.common.fake_core import FakeStep
+from agentflow.common.interface import AgentResult
+from agentflow.common.loop import run_loop
+from agentflow.common.test_git_step import git, make_repo
+from agentflow_workflows.command import PACKAGE_ROOT
+from agentflow_workflows.plan_runner import plan_runner
+
+PLAN = "plans/foo.md"
+APPROVE, STOP = {"selected": [1]}, {"selected": [3]}
+
+
+def revise(text):
+    return {"selected": [2], "text": text}
+
+
+def plan_text(status, implement="todo", wrap="todo", body="本文"):
+    return (
+        f"---\ntype: Plan\nstatus: {status}\nsteps:\n  implement: {implement}\n"
+        f"  wrap-up: {wrap}\n---\n\n{body}\n"
+    )
+
+
+def answer(outcome="done", **values):
+    return {"outcome": outcome, "summary": f"{outcome} の要約", "impact": "", **values}
+
+
+def report(outcome="done", plan=PLAN):
+    return answer(outcome, plan=plan, decisions="決めたこと", gaps="差", risks="リスク")
+
+
+def executed(outcome="done", commits=()):
+    return answer(outcome, umbrella_commits=list(commits))
+
+
+def findings(*texts):
+    return answer(findings=[{"severity": "critical", "text": text} for text in texts])
+
+
+def step(reply, *, commit=True, status="success", cost=0.5, **writes):
+    """答えを返す 1 回。writes（/ は __ で書く）を書いてコミットする。"""
+
+    def action(request):
+        if commit and writes:
+            git(request.workdir, "add", "-A")
+            git(request.workdir, "commit", "-q", "--allow-empty", "-m", "work")
+
+    return FakeStep(
+        writes={(PLAN if name == "plan" else f"{name}.txt"): text for name, text in writes.items()},
+        action=action,
+        result=AgentResult(status=status, cost_usd=cost, answer=reply),
+    )
+
+
+DRAFT = step(report(), commit=False, plan=plan_text("planning-breakdown"))
+WRITTEN = [DRAFT, step(findings()), step(report(), plan=plan_text("ready"))]
+
+
+def implemented():
+    return step(executed(), code="実装", plan=plan_text("implementing-in-progress", "done"))
+
+
+def reported():
+    text = plan_text("implementing-in-progress", "done", "paused", "完了記録")
+    return step(answer(), plan=text)
+
+
+@pytest.fixture
+def launch(run_workflow, workdir, log_file, monkeypatch):
+    """台本どおりに動かす。answers は承認の答えで、足りなくなったら時間切れにする。"""
+    make_repo(workdir)
+    now = [0.0]
+
+    def invoke(steps, answers=(), *, request="依頼", **options):
+        answers = list(answers)
+
+        async def sleep(seconds):
+            runs = max((log_file.parent / "runs").iterdir(), key=lambda p: p.stat().st_mtime_ns)
+            waiting = [e.question for e in read_asks(runs / "asks") if e.answer is None]
+            if answers:
+                submit_answer(runs / "asks", waiting[0], **answers.pop(0))
+            else:
+                now[0] += seconds + 3600
+
+        monkeypatch.setattr(
+            plan_runner, "run_loop", partial(run_loop, clock=lambda: now[0], sleep=sleep)
+        )
+        options.setdefault("ask", AskOptions(AskLimits()))
+        run = partial(plan_runner.run, request)
+        code, requests = run_workflow("plan_runner", run, list(steps), **options)
+        assert not answers, "使われなかった答え"
+        return code, requests
+
+    return invoke
+
+
+@pytest.fixture
+def record(log_file):
+    def read():
+        [file] = (log_file.parent / "plans").glob("*.json")
+        return json.loads(file.read_text(encoding="utf-8"))
+
+    return read
+
+
+def components(requests):
+    return [
+        "read-only" if request.access == "read-only" else request.access for request in requests
+    ]
+
+
+def test_from_request_to_deletion(launch, workdir, record, capsys):
+    start = git(workdir, "rev-parse", "HEAD")
+    code, requests = launch(
+        [*WRITTEN, implemented(), step(findings()), reported(), step(answer(), plan=None)],
+        [APPROVE, APPROVE],
+    )
+
+    assert code == 0
+    assert components(requests) == ["full", "read-only", *["full"] * 2, "read-only", *["full"] * 2]
+    draft, review, _, unit, diff, last, _ = requests
+    assert "依頼" in draft.prompt and "undecided" in draft.prompt
+    assert str(workdir / "plans" / "foo.md") in review.prompt
+    assert "ステップ「implement」" in unit.prompt
+    assert unit.denied_commands and review.denied_commands == ()
+    # コミット済みの差分を渡す。プラン自体は載せない
+    assert "+実装" in diff.prompt and "foo.md b/" not in diff.prompt
+    assert "見ていない" not in last.prompt
+    assert not (workdir / PLAN).exists()
+    saved = record()
+    assert saved["finished"] and saved["start_commit"] == start
+    assert (saved["spent_usd"], len(saved["runs"])) == (3.5, 1)
+    out = capsys.readouterr().out
+    assert "stop_reason=all_done" in out
+    assert "決めたこと" in out and "リスク" in out  # 承認の依頼に載る
+
+
+def test_record_is_protected(launch, log_file):
+    _, requests = launch([DRAFT, step(findings())], max_iterations=2)
+    [file] = (log_file.parent / "plans").glob("*.json")
+    assert all(file.resolve() in request.protected_paths for request in requests)
+
+
+def test_undecided_request_goes_through_a_proposal(launch, record):
+    proposal = answer(candidates=[], chosen="検索を速くする")
+    _, requests = launch(
+        [step(report("undecided", plan="")), step(proposal), DRAFT], max_iterations=3
+    )
+    assert "候補を 3 つ" in requests[1].prompt
+    assert "検索を速くする" in requests[2].prompt and "undecided" not in requests[2].prompt
+    assert record()["plan"] == PLAN
+
+
+def test_findings_and_revision_reach_the_writer_and_need_a_new_approval(launch):
+    code, requests = launch(
+        [
+            DRAFT,
+            step(findings("テストが無い")),
+            step(report(), plan=plan_text("ready")),
+            step(report(), plan=plan_text("ready", body="狭めた")),
+            implemented(),
+        ],
+        [revise("範囲を狭める"), APPROVE],
+        max_iterations=5,
+    )
+    assert code == 1  # 反復の上限
+    assert "テストが無い" in requests[2].prompt
+    assert "範囲を狭める" in requests[3].prompt and "テストが無い" not in requests[3].prompt
+    assert "範囲を狭める" not in requests[4].prompt
+
+
+def test_unanswered_approval_resumes_from_the_same_place(launch, record, capsys):
+    assert launch(WRITTEN)[0] == 3
+    out = capsys.readouterr().out
+    assert "続きから: agentflow-workflows plan_runner --plan plans/foo.md" in out
+
+    # 同じ依頼でも、--plan でも、続きから始まる
+    code, requests = launch([], [STOP])
+    assert (code, requests) == (1, [])
+    code, requests = launch([implemented()], [APPROVE], request="", plan=PLAN, max_iterations=1)
+    assert len(requests) == 1 and "ステップ「implement」" in requests[0].prompt
+    assert (record()["spent_usd"], len(record()["runs"])) == (2.0, 3)
+
+
+def test_total_cost_continues_over_restarts_and_uses_the_next_role(launch, capsys):
+    launch(WRITTEN)
+    capsys.readouterr()
+    # 使った額 1.5 に、このコアの 1 回の上限（分からないので 0）を足しても超える
+    code, requests = launch([], max_total_cost_usd=1.0, call_cost_cap_usd=0.5)
+    assert (code, requests) == (1, [])
+    assert "stop_reason=max_cost" in capsys.readouterr().out
+
+
+def test_interrupted_call_is_counted_and_resumed(launch, record, capsys):
+    """Ctrl+C で止めた回は 1 回の上限で数え、起動し直した後の累計にも残る。"""
+    limits = {"max_total_cost_usd": 50.0, "call_cost_cap_usd": 5.0}
+    with pytest.raises(KeyboardInterrupt):
+        launch([*WRITTEN, FakeStep(raise_exc=KeyboardInterrupt())], [APPROVE], **limits)
+
+    assert (
+        "続きから: agentflow-workflows plan_runner --plan plans/foo.md" in capsys.readouterr().out
+    )
+    assert record()["spent_usd"] == 6.5
+
+    launch([implemented(), step(findings()), reported()], request="", plan=PLAN, **limits)
+    assert "使った額の累計 $6.50" in capsys.readouterr().out
+    assert record()["spent_usd"] == 8.0
+
+
+@pytest.mark.parametrize(
+    ("status", "first"),
+    [("planning-breakdown", "full"), ("ready", None), ("implementing-started", None)],
+)
+def test_adopting_a_handwritten_plan_always_needs_approval(
+    launch, workdir, record, status, first, capsys
+):
+    state = "in-progress" if status == "implementing-started" else "todo"
+    (workdir / "plans").mkdir()
+    (workdir / PLAN).write_text(plan_text(status, state, body="手書き"), encoding="utf-8")
+    code, requests = launch(
+        [DRAFT][: bool(first)], request="", plan="plans/foo.md", max_iterations=1
+    )
+    assert record()["adopted"]
+    if first:
+        assert components(requests) == [first]
+    else:
+        assert (code, requests) == (3, [])
+        assert "手書き" in capsys.readouterr().out  # 報告が無いので、概要を載せる
+
+
+def test_missing_plan_is_refused(launch, log_file):
+    assert launch([], request="", plan="plans/none.md") == (1, [])
+    assert not (log_file.parent / "plans").exists()
+
+
+def test_plan_is_found_without_an_answer(launch, record):
+    launch([step(None, commit=False, plan=plan_text("planning-breakdown"))], max_iterations=1)
+    assert (record()["plan"], record()["done"]) == (PLAN, ["draft"])
+
+
+def test_review_is_asked_again_only_once(launch, capsys):
+    code, requests = launch([DRAFT, step(None), step(None)], max_iterations=9, max_stagnant=5)
+    assert (code, len(requests)) == (1, 3)
+    assert "聞き直しても" in capsys.readouterr().out
+
+
+def test_call_limit_continues_only_with_progress(launch, capsys):
+    started = plan_text("implementing-started", "in-progress")
+    code, requests = launch(
+        [
+            *WRITTEN,
+            step(None, status="limit_exceeded", part="途中", plan=started),
+            step(None, status="limit_exceeded"),
+        ],
+        [APPROVE],
+    )
+    assert (code, len(requests)) == (1, 5)
+    assert "stop_reason=agent_failed" in capsys.readouterr().out
+
+
+def test_claimed_progress_without_a_change_is_stagnation(launch, capsys):
+    idle = [step(executed()), step(executed())]
+    code, _ = launch([*WRITTEN, *idle], [APPROVE], max_stagnant=2)
+    assert code == 1
+    assert "stop_reason=stagnant" in capsys.readouterr().out
+
+
+def test_oversized_step_is_replanned_without_asking(launch, record):
+    paused = plan_text("implementing-started", "paused")
+    code, requests = launch(
+        [
+            *WRITTEN,
+            step(executed("replan"), plan=paused),
+            step(report(), plan=plan_text("implementing-started", "in-progress")),
+            implemented(),
+        ],
+        [APPROVE],
+        max_iterations=6,
+    )
+    assert "組み替えてください" in requests[4].prompt and "replan の要約" in requests[4].prompt
+    assert "ステップ「implement」" in requests[5].prompt
+    assert record()["replan"] == ""
+
+
+def test_blocked_step_is_asked_at_the_end(launch, record):
+    paused = plan_text("implementing-started", "paused")
+    _, requests = launch(
+        [*WRITTEN, step(executed("blocked"), plan=paused), implemented()],
+        [APPROVE, revise("鍵を置いた")],
+        max_iterations=5,
+    )
+    assert "鍵を置いた" in requests[4].prompt
+    assert record()["blocked"] == {}
+
+
+def test_failed_verify_is_fixed_before_the_final_review(launch, record):
+    check = f"\"{sys.executable}\" -c \"import os,sys; sys.exit(os.path.exists('code.txt') and not os.path.exists('fixed.txt'))\""
+    if sys.platform == "win32":
+        check = check.replace("\\", "/")
+    _, requests = launch(
+        [*WRITTEN, implemented(), step(executed(), fixed="直した"), step(findings())],
+        [APPROVE],
+        max_iterations=6,
+        verify=(check,),
+    )
+    assert "検証が失敗しています" in requests[4].prompt
+    assert "前回の検証結果（失敗）" in requests[4].prompt
+    assert requests[5].access == "read-only"
+    assert record()["verify_failed"] is False
+
+
+def test_final_findings_are_fixed_once(launch):
+    _, requests = launch(
+        [*WRITTEN, implemented(), step(findings("漏れ")), step(executed(), fix="x"), reported()],
+        [APPROVE],
+        max_iterations=7,
+    )
+    assert "漏れ" in requests[5].prompt
+    assert "報告事項の全項目" in requests[6].prompt and "漏れ" not in requests[6].prompt
+
+
+def test_keeping_the_plan(launch, workdir):
+    kept = plan_text("implementing-done", "done", "done", "残す")
+    code, requests = launch(
+        [*WRITTEN, implemented(), step(findings()), reported(), step(answer(), plan=kept)],
+        [APPROVE, revise("残す")],
+    )
+    assert code == 0 and "残す" in requests[-1].prompt
+    assert (workdir / PLAN).exists()
+
+
+def test_other_peoples_changes_are_told_apart(launch, workdir):
+    (workdir / "theirs.txt").write_text("x", encoding="utf-8")
+    ready = plan_text("ready")
+    launch([DRAFT, step(findings())], max_iterations=2)
+    (workdir / "later.txt").write_text("x", encoding="utf-8")
+    _, requests = launch([step(report(), plan=ready)], max_iterations=1)
+    before, _, after = requests[0].prompt.partition("始めた後に増えた")
+    assert "theirs.txt" in before and "later.txt" in after and "theirs.txt" not in after
+
+
+def test_deleted_plan_without_approval_stops(launch, capsys):
+    code, _ = launch([*WRITTEN, step(executed(), plan=None)], [APPROVE])
+    assert code == 1
+    assert "承認していないのに" in capsys.readouterr().out
+
+
+def test_needs_a_repository_with_a_commit(run_workflow, capsys):
+    assert run_workflow("plan_runner", partial(plan_runner.run, "依頼"), []) == (1, [])
+    assert "Git リポジトリ" in capsys.readouterr().out
+
+
+# --- コマンドライン ---
+
+
+@pytest.fixture
+def config_file(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        (PACKAGE_ROOT / "config.example.toml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(plan_runner, "check_core_dependencies", lambda *_: None)
+    return path
+
+
+@pytest.mark.parametrize("argv", [[], ["依頼", "--plan", "plans/foo"], ["  "]])
+def test_needs_either_a_request_or_a_plan(config_file, argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        plan_runner.main([*argv, "--config", str(config_file)])
+    assert exc.value.code == 2
+    assert "どちらか一方" in capsys.readouterr().err
+
+
+def test_core_without_full_access_is_refused_at_start(config_file, monkeypatch, capsys):
+    from agentflow.cores.claude import CORE
+
+    limited = replace(CORE.capabilities, full_access=False)
+    monkeypatch.setattr(CORE, "capabilities", limited)
+    with pytest.raises(SystemExit) as exc:
+        plan_runner.main(["依頼", "--config", str(config_file)])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "execute: sonnet（コア claude）" in err and "review:" not in err
+
+
+def test_main_always_enables_asking(config_file, tmp_path, monkeypatch):
+    seen = {}
+
+    async def run(request, workdir, config, **options):
+        seen.update(options, request=request)
+        return 0
+
+    monkeypatch.setattr(plan_runner, "run", run)
+    argv = ["依頼", "--config", str(config_file), "--verify", "true", "--max-total-cost-usd", "20"]
+    assert plan_runner.main(argv) == 0
+    options = seen["options"]
+    assert options.ask is not None and options.require_verify
+    assert (options.max_total_cost_usd, options.call_cost_cap_usd) == (20.0, 6.0)

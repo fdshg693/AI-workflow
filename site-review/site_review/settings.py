@@ -1,7 +1,7 @@
 """評価の設定。
 
-- ``config.toml`` — モデルと上限。形式と検証は agentflow の ``load_config`` に任せる
-- ``data/<サイト名>/site.toml`` — サイトごとの設定（目的、AI に見せない画面）。無くてよい
+- ``config.toml`` — モデルと上限。場所は ``paths.py`` が決める。形式と検証は agentflow の ``load_config`` に任せる
+- ``<記録の場所>/<サイト名>/site.toml`` — サイトごとの設定（目的、AI に見せない画面）。無くてよい
 """
 
 from __future__ import annotations
@@ -15,8 +15,6 @@ from urllib.parse import unquote, urlsplit
 from agentflow.common.config import Config, Resolved, WorkflowSpec, load_config
 from agentflow.common.registry import Registry
 
-PROJECT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG = PROJECT / "config.toml"
 WORKFLOW = "site_review"
 ROLES = ("goals", "design", "compare", "walker", "checker")
 LIMITS = ("max_cost_usd", "max_minutes", "max_goals", "max_steps", "max_design_pages")
@@ -51,12 +49,9 @@ def call_cap(resolved: Resolved) -> float:
     return float(value)
 
 
-def load_settings(path: Path | None = None, registry: Registry | None = None) -> Settings:
-    path = path or DEFAULT_CONFIG
+def load_settings(path: Path, registry: Registry | None = None) -> Settings:
     if not path.is_file():
-        raise ConfigError(
-            f"設定がありません: {path}\n{PROJECT / 'config.example.toml'} をコピーして作ってください"
-        )
+        raise ConfigError(f"設定がありません: {path}")
     spec = WorkflowSpec(frozenset(ROLES), frozenset(LIMITS))
     try:
         config = load_config(path, registry=registry, workflows={WORKFLOW: spec})

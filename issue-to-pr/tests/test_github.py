@@ -93,3 +93,37 @@ def test_issue_comment_body_is_sent_on_stdin(monkeypatch) -> None:
         "-",
     ]
     assert seen["input"] == body
+
+
+def test_pr_body_is_sent_on_stdin_and_says_it_is_untested(monkeypatch) -> None:
+    seen = {}
+
+    def fake_run(args, **kwargs):
+        seen["args"] = args
+        seen["input"] = kwargs["input"]
+        return _FakeCompletedProcess("")
+
+    monkeypatch.setattr(github.subprocess, "run", fake_run)
+
+    github.create_pr("o", "r", "issue-agent/issue-7", "main", 7)
+
+    assert seen["args"] == [
+        "gh",
+        "pr",
+        "create",
+        "--repo",
+        "o/r",
+        "--head",
+        "issue-agent/issue-7",
+        "--base",
+        "main",
+        "--title",
+        "ISSUE #7 の自動対応",
+        "--body-file",
+        "-",
+    ]
+    lines = seen["input"].splitlines()
+    assert lines[0] == "Closes #7"
+    assert "自動で作りました" in seen["input"]
+    assert "- テストは実行していません。" in lines
+    assert "マージの前に、人が" in seen["input"]

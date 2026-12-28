@@ -23,6 +23,6 @@ agent_timeout_seconds = 1100
 total_timeout_seconds = 1200
 
 [paths]
-# 相対パスは issue-to-pr ディレクトリ基準。既定値は workflow/issue-to-pr から 3 つ上の ai-worktrees
-# （アンブレラの親、既定では /…/C/ai-worktrees）に解決する。対象 checkout の内側は指定できない。
-worktree_root = "../../../ai-worktrees"
+# 使い捨ての worktree の置き場。~ を使える。相対パスは、この設定ファイルのフォルダが基準。
+# 対象 checkout の内側は指定できない。
+worktree_root = "~/ai-worktrees"

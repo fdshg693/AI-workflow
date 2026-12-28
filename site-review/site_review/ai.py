@@ -21,7 +21,8 @@ from agentflow.common.interface import AgentResult
 from agentflow.common.run import run_agent
 from agentflow.common.run_record import RunRecorder
 
-from site_review.settings import PROJECT, WORKFLOW, Settings, call_cap
+from site_review.paths import PROJECT
+from site_review.settings import WORKFLOW, Settings, call_cap
 from site_review.store import read_json, write_json
 
 PROMPTS = PROJECT / "prompts"

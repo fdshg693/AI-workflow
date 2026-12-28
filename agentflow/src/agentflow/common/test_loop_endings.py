@@ -663,6 +663,17 @@ def test_cancelled(loop, interruption, exc_type):
 
 
 @INTERRUPTIONS
+@pytest.mark.parametrize(("limits", "spent"), [(COST, [0.5, 5.5]), ({}, [0.5, 0.5])])
+def test_cancelled_call_counts_as_the_cap(loop, interruption, exc_type, limits, spent):
+    """止めた回の額は届かないので、上限があれば 1 回の上限で数えて、次の起動に渡す。"""
+    seen = []
+    actual = loop.run(paid(0.5), step(**interruption), on_spent=seen.append, **limits)
+
+    assert (actual.code, actual.meta["stop_reason"]) == (exc_type, "cancelled")
+    assert seen == spent
+
+
+@INTERRUPTIONS
 def test_cancelled_in_fix_iteration(loop, interruption, exc_type):
     actual = loop.run(
         step(),

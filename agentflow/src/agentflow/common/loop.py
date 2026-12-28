@@ -128,13 +128,19 @@ class LoopOptions:
     """`--max-total-cost-usd`。実行全体の費用の上限（USD）。call_cost_cap_usd が要る。
 
     次の反復の記録を始める前に、使った額に 1 回の上限を足して超えるなら、stop_reason=max_cost で止める。
-    額が分からない回は、1 回の上限まで使ったと数える。
+    額が分からない回（Ctrl+C で止めた回も）は、1 回の上限まで使ったと数える。
     """
 
     call_cost_cap_usd: float | None = None
     """1 回の呼び出しの費用の上限（USD）。使いうるコンポーネントの中で一番大きい値。
 
     次がどのコンポーネントかは prepare の前には分からないので、起動時に決める（Core.call_cost_cap()）。
+    """
+
+    spent_usd: float = 0.0
+    """前の起動で使った額（USD）。max_total_cost_usd は、この額から数える。
+
+    1 つの仕事を何度も起動し直して続けるとき、上限を 0 から数え直さないために渡す。
     """
 
     max_total_minutes: float | None = None
@@ -188,7 +194,10 @@ class LoopHooks(Generic[PostRun]):
     """
 
     after_run: Callable[[AgentResult], PostRun]
-    """エージェントが成功した回だけ呼ぶ。戻り値は made_progress に渡す。"""
+    """エージェントが成功した回だけ呼ぶ。戻り値は made_progress に渡す。
+
+    continue_after_limit なら、1 回の上限かタイムアウトで止まった回にも呼ぶ（result.status で見分ける）。
+    """
 
     made_progress: Callable[[PostRun], bool]
     """その回に前進したか。"""
@@ -226,6 +235,23 @@ class LoopHooks(Generic[PostRun]):
     失敗した呼び出しが残した、やり直した呼び出しの結果と取り違えるファイルを片付ける。
     """
 
+    continue_after_limit: bool = False
+    """1 回の上限（limit_exceeded）かタイムアウト（timeout）で止まっても、前進していれば次の反復へ進む。
+
+    1 回で終わらない長い作業を、続きから進められるワークフローで使う。前進が無ければ、今までどおり
+    stop_reason=agent_failed で中断する（同じ上限に当たり続けて費用だけがかかるのを防ぐ）。修正反復には効かない。
+    """
+
+    next_cost_cap: Callable[[], float] | None = None
+    """次の反復で呼ぶエージェントの、1 回の費用の上限（USD）を返す。max_total_cost_usd の判定に使う。
+
+    次に何を呼ぶかを prepare の前に決められるワークフローが渡す。省略すると LoopOptions.call_cost_cap_usd
+    （使いうる中で一番大きい値）で判定する。prepare の前に呼ぶので、状態を変えてはいけない。
+    """
+
+    on_spent: Callable[[float], None] | None = None
+    """エージェントを呼ぶたびに（失敗した回も、止めた回も）、使った額の累計（LoopOptions.spent_usd を含む）を渡す。"""
+
 
 def resolve_loop_options(config: Config, workflow: str, **chosen: Any) -> LoopOptions:
     """設定に、起動する人の指定（LoopOptions の項目）を重ねて LoopOptions を作る。
@@ -255,7 +281,7 @@ async def run_loop(
     options（起動する人が選ぶもの）と hooks（ワークフローが渡す処理）の項目ごとの説明は、それぞれの定義にある。
 
     1 回の順序: state の写し（before/）→ prepare（承認が要れば答えを待って呼び直す）→ プロンプトの保存 → run_agent →
-    結果の保存・写し（agent/）→ 成功なら after_run → 写し（after/）→ 検証（verify のとき）→
+    結果の保存・写し（agent/）→ 成功（continue_after_limit なら上限も）なら after_run → 写し（after/）→ 検証（verify のとき）→
     コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
     wait のときは、失敗した run_agent を、写し（agent/）の前に待ってやり直す。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
@@ -338,6 +364,9 @@ class _Turn(Generic[PostRun]):
     checked: VerifyResult | None
     """その回の検証の結果。verify が無ければ None。"""
 
+    limited: str | None = None
+    """1 回の上限で止まった回（continue_after_limit）なら、その説明。"""
+
 
 class _Loop(Generic[PostRun]):
     """run_loop の本体。1 回の起動の間だけ使い、反復をまたぐ状態を持つ。
@@ -370,7 +399,9 @@ class _Loop(Generic[PostRun]):
         self._last_checked: VerifyResult | None = None  # この起動で最後に走らせた検証
         self._budget = Budget(options.max_total_cost_usd, options.max_total_minutes)
         self._started = 0.0  # run() を始めた時刻。承認を待った分だけ後ろへずらす
-        self._spent = 0.0  # 使った額。分からない回は 1 回の上限で数える
+        self._spent = (
+            options.spent_usd
+        )  # 使った額。前の起動の分から数える。分からない回は 1 回の上限で数える
         self._estimated = False  # _spent に、1 回の上限で数えた回があるか
 
     async def run(self) -> _End:
@@ -391,6 +422,8 @@ class _Loop(Generic[PostRun]):
     def _over_budget(self, wait: float = 0.0) -> _OverBudget | None:
         """次の呼び出しを（wait 秒待ってから）始めると実行全体の上限に当たるなら、その理由。"""
         cap = self._options.call_cost_cap_usd or 0.0
+        if self._options.max_total_cost_usd is not None and self._hooks.next_cost_cap is not None:
+            cap = self._hooks.next_cost_cap()
         seconds = self._clock() - self._started
         reason = self._budget.exceeded(
             cost_usd=self._spent, seconds=seconds, next_cost_usd=cap, wait_seconds=wait
@@ -410,12 +443,21 @@ class _Loop(Generic[PostRun]):
             )
         return _OverBudget(reason, text)
 
-    def _count_cost(self, result: AgentResult) -> None:
-        if result.cost_usd is None:
+    def _count_cost(self, cost_usd: float | None) -> None:
+        if cost_usd is None:
             self._spent += self._options.call_cost_cap_usd or 0.0
             self._estimated = True
         else:
-            self._spent += result.cost_usd
+            self._spent += cost_usd
+        if self._hooks.on_spent is not None:
+            self._hooks.on_spent(self._spent)
+
+    def _continues(self, result: AgentResult, *, fix: bool) -> bool:
+        """失敗ではなく、最後まで進んだ回として扱うか。"""
+        if result.status == "success":
+            return True
+        limited = result.status in ("limit_exceeded", "timeout")
+        return limited and self._hooks.continue_after_limit and not fix
 
     async def _iterate(self, iteration: int) -> _End | None:
         """通常の反復 1 回。続けるなら None。"""
@@ -507,13 +549,16 @@ class _Loop(Generic[PostRun]):
         except GitStepError as exc:
             print(f"\nコミットに失敗しました: {exc}。中断します。", flush=True)
             return _End(1, "commit_failed")
-        if result.status != "success":
+        if not self._continues(result, fix=fix):
             if over is not None:
                 print(f"\n{_failure_text(result)}。", flush=True)
                 return self._limit_reached(over.text, over.reason)
             print(f"\n{_failure_text(result)}。中断します。", flush=True)
             return _End(1, "agent_failed")
-        return _Turn(post, checked)
+        limited = _failure_text(result) if result.status != "success" else None
+        if limited is not None:
+            print(f"\n{limited}。前進していれば続けます。", flush=True)
+        return _Turn(post, checked, limited)
 
     async def _call_until_settled(
         self, call: IterationCall, *, fix: bool
@@ -574,21 +619,26 @@ class _Loop(Generic[PostRun]):
                 fix_final_verify=fix,
                 limits=call.resolved.limits,
             )
-        result = await run_agent(
-            call.resolved,
-            prompt=call.prompt,
-            system_prompt=call.system_prompt,
-            workdir=self._workdir,
-            access=call.access,
-            protected_paths=call.protected_paths,
-            on_event=self._on_event,
-            log_file=self._log_file,
-            run_context=recorder.context() if recorder is not None else None,
-            ask=channel,
-            answer_schema=call.answer_schema,
-            denied_commands=call.denied_commands,
-        )
-        self._count_cost(result)
+        try:
+            result = await run_agent(
+                call.resolved,
+                prompt=call.prompt,
+                system_prompt=call.system_prompt,
+                workdir=self._workdir,
+                access=call.access,
+                protected_paths=call.protected_paths,
+                on_event=self._on_event,
+                log_file=self._log_file,
+                run_context=recorder.context() if recorder is not None else None,
+                ask=channel,
+                answer_schema=call.answer_schema,
+                denied_commands=call.denied_commands,
+            )
+        except (anyio.get_cancelled_exc_class(), KeyboardInterrupt):
+            # 使った額は届かない。数えないと、起動し直したときの累計から漏れる
+            self._count_cost(None)
+            raise
+        self._count_cost(result.cost_usd)
         if recorder is not None:
             recorder.save_result(result)
         return result
@@ -605,12 +655,14 @@ class _Loop(Generic[PostRun]):
     def _finish_call(self, result: AgentResult, *, fix: bool) -> PostRun | None:
         """最後の呼び出しの後の写しと after_run。写しは古いファイルを消さないので、やり直す前には取らない。
 
-        after_run は成功した回だけ呼ぶ。修正反復では呼ばない（None）。
+        after_run は、最後まで進んだとみなす回（_continues）だけ呼ぶ。修正反復では呼ばない（None）。
         """
         recorder = self._recorder
         if recorder is not None:
             recorder.snapshot("agent")
-        post = self._hooks.after_run(result) if result.status == "success" and not fix else None
+        post = None
+        if not fix and self._continues(result, fix=fix):
+            post = self._hooks.after_run(result)
         if recorder is not None:
             recorder.snapshot("after")
         return post
@@ -651,6 +703,9 @@ class _Loop(Generic[PostRun]):
         if self._hooks.made_progress(turn.post):  # type: ignore[arg-type]
             self._stagnant = 0
             return None
+        if turn.limited is not None:
+            print(f"\n{turn.limited}。前進が無いので中断します。", flush=True)
+            return _End(1, "agent_failed")
         self._stagnant += 1
         if self._stagnant < self._options.max_stagnant:
             return None

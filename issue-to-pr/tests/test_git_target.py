@@ -86,3 +86,81 @@ def test_pending_ref_survives_a_push_and_recovers(tmp_path, monkeypatch):
     with pytest.raises(GitError, match="push"):
         target.push(newer.decode().strip())
     assert target.remote_head() == commit
+
+
+@pytest.mark.parametrize("allow_failure", [False, True])
+def test_timeout_is_a_git_error_without_the_command(monkeypatch, allow_failure) -> None:
+    def time_out(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(git_target.subprocess, "run", time_out)
+
+    with pytest.raises(GitError) as excinfo:
+        git_target.run_git(
+            Path("/secret/clone"), "push", "origin", "x:issue-7", allow_failure=allow_failure
+        )
+    assert str(excinfo.value) == "git push timed out after 35 seconds"
+
+
+def _clone(path: Path, repository: str) -> Path:
+    path.mkdir(parents=True)
+    _git(path, "init", "-q")
+    _git(path, "remote", "add", "origin", f"https://github.com/{repository}.git")
+    return path.resolve()
+
+
+@pytest.fixture
+def places(tmp_path, monkeypatch) -> dict[str, Path]:
+    """起動したフォルダ・workflow/・その親を、どれも o/r の clone にする。"""
+    umbrella = _clone(tmp_path / "umbrella", "o/r")
+    workflow = _clone(umbrella / "workflow", "o/r")
+    cwd = _clone(tmp_path / "cwd", "o/r")
+    (cwd / "sub").mkdir()
+    monkeypatch.setattr(git_target, "REPO_ROOT", workflow)
+    monkeypatch.chdir(cwd / "sub")
+    return {"cwd": cwd, "workflow": workflow, "umbrella": umbrella}
+
+
+def test_checkout_candidates_are_tried_in_order(places) -> None:
+    for name in ("cwd", "workflow", "umbrella"):
+        assert git_target.find_checkout("O/R").resolve() == places[name]
+        _git(places[name], "remote", "set-url", "origin", "https://github.com/o/other.git")
+    with pytest.raises(GitError, match="Pass --checkout"):
+        git_target.find_checkout("o/r")
+
+
+def test_starting_outside_git_still_finds_the_workflow_checkout(
+    places, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert git_target.find_checkout("o/r").resolve() == places["workflow"]
+
+
+def test_given_checkout_is_the_only_candidate(places, tmp_path) -> None:
+    given = _clone(tmp_path / "given", "o/r")
+    (given / "sub").mkdir()
+    assert git_target.find_checkout("o/r", given / "sub").resolve() == given
+
+    _git(given, "remote", "set-url", "--push", "origin", "https://github.com/o/other.git")
+    with pytest.raises(GitError, match="do not match o/r") as excinfo:
+        git_target.find_checkout("o/r", given)
+    assert "given" not in str(excinfo.value)
+    with pytest.raises(GitError, match="not inside a Git worktree"):
+        git_target.find_checkout("o/r", tmp_path)
+
+
+def test_resolve_target_fetches_into_the_given_checkout(tmp_path, monkeypatch) -> None:
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    _git(remote, "init", "-q", "-b", "main")
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.test")
+    _git(remote, *identity, "commit", "-q", "--allow-empty", "-m", "base")
+    given = _clone(tmp_path / "given", "o/r")
+    _git(given, "remote", "set-url", "origin", str(remote))
+    monkeypatch.setattr(git_target, "_remote_matches", lambda root, repository: True)
+
+    target = git_target.resolve_target("o", "r", "main", 7, given)
+
+    assert target.root.resolve() == given
+    assert target.base_sha == _git(remote, "rev-parse", "HEAD").decode().strip()
+    assert _git(given, "for-each-ref", "refs/issue-agent") == b""

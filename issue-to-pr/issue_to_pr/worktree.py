@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
-from .config import ISSUE_TO_PR_ROOT
 from .git_target import GitError, Target, git_text, object_id, run_git
 
 logger = logging.getLogger(__name__)
@@ -16,12 +15,8 @@ REGULAR_MODES = {b"000000", b"100644", b"100755"}
 
 
 def resolve_worktree_root(worktree_root: str, target_root: Path) -> Path:
-    """設定の worktree_root を絶対パスにする。相対パスは issue-to-pr のディレクトリ基準。
-
-    対象 checkout の内側は拒否する。既定値 `../../../ai-worktrees` は
-    `workflow/issue-to-pr` から 3 つ上（アンブレラの親）の `ai-worktrees` に解決する。
-    """
-    root = (ISSUE_TO_PR_ROOT / worktree_root).resolve()
+    """worktree の置き場。対象 checkout の内側は拒否する。絶対パスにするのは `Config.from_env`。"""
+    root = Path(worktree_root).resolve()
     if root.is_relative_to(target_root.resolve()):
         raise GitError("worktree_root must be outside the target repository")
     return root

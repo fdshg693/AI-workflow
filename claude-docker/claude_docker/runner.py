@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -78,6 +79,13 @@ def docker_command(name: str, timeout: int) -> list[str]:
     ]
 
 
+def archive_command(source: Path, commit: str) -> list[str]:
+    """Archive the blobs as committed. With core.autocrlf=true (the Git for Windows default),
+    git archive writes CRLF, and the returned patch no longer applies to the commit."""
+    config = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+    return ["git", "-C", str(source), *config, "archive", "--format=tar", commit]
+
+
 def _exchange(process: subprocess.Popen, archive, request: dict, key: str, outcome: list) -> None:
     try:
         send(process.stdin, request)
@@ -147,10 +155,11 @@ def run(
     limits: AgentLimits,
     revision: str = "HEAD",
     deadline: float | None = None,
+    env_files: Sequence[Path] = (),
 ) -> Result:
     if not prompt.strip():
         raise ValueError("The prompt must not be empty")
-    key = api_key()
+    key = api_key(env_files)
     env = os.environ.copy()
     env.pop("ANTHROPIC_API_KEY", None)
     name = f"claude-docker-{uuid4().hex}"
@@ -183,7 +192,7 @@ def run(
             if top:
                 raise DockerRunError("The source must be a Git worktree root")
             subprocess.run(
-                ["git", "-C", str(source), "archive", "--format=tar", commit],
+                archive_command(source, commit),
                 stdout=archive,
                 stderr=stderr,
                 check=True,

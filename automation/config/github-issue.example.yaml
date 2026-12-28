@@ -1,5 +1,5 @@
-# ISSUE トリガーの設定サンプル。コピーして使う:
-#   cp config/github-issue.example.yaml config/github-issue.yaml
+# ISSUE トリガーの設定サンプル。automation init --issue で ~/.config/automation/github-issue.yaml に写して使う。
+# clone の中で使うなら、cp config/github-issue.example.yaml config/github-issue.yaml でもよい。
 #
 # 1 つの設定は 1 つのリポジトリを監視する。複数のリポジトリを監視する場合は、
 # 設定ファイルを分けて timer のジョブを増やす。試行記録の DB もリポジトリごとに分ける。
@@ -15,8 +15,8 @@ allowed_logins: []
 max_issues_per_cycle: 1
 
 # 試行記録（SQLite、ISSUE 番号がキー）とコマンドのログ。
-state_db_path: ../data/state.db
-log_dir: ../data/logs
+state_db_path: data/state.db
+log_dir: data/logs
 
 # routes は先頭から順に検索する。1 つの ISSUE に複数のラベルがあれば、先頭に近い route だけが起動する。
 # command の後続要素は固定文字列か {trigger: <名前>}。公開される名前は repository・issue_number・label。
@@ -25,19 +25,20 @@ log_dir: ../data/logs
 #   - この設定を使う timer ジョブの timeout_seconds は、最も長い route の timeout_seconds ×
 #     max_issues_per_cycle より長くする（gh の呼び出しの分も余裕として足す）。
 routes:
-  # ISSUE から PR を作る（workflow/issue-to-pr の README を参照）。python は issue-to-pr の環境の Python の絶対パスに置き換える。
-  # cwd は issue-to-pr のディレクトリ（この設定ファイルから ../../issue-to-pr）。
-  # 引数は ISSUE 番号とリポジトリを渡すだけ。モデルなどの解釈は issue-to-pr が行う。
+  # ISSUE から PR を作る（workflow/issue-to-pr の README を参照）。モデルなどの解釈は issue-to-pr が行う。
+  # - 先頭は issue-to-pr の絶対パス（場所は uv tool dir --bin。Windows では issue-to-pr.exe）に置き換える。
+  # - --checkout は repository の手元の clone の絶対パスに置き換える。省略すると、cwd（既定はこの YAML のフォルダ）が
+  #   Git の外のとき、対象を見つけられないことがある。中断した試行の記録が clone の中に残るので、途中で変えない。
+  # - 中で gh・docker・git を使う。macOS と Linux のスケジューラーから起動するなら、その場所を timer.yaml の extra_path に書く。
   - label: tool:claude-code
     command:
-      - python
-      - -m
-      - issue_to_pr
+      - /path/to/issue-to-pr
       - --repository
       - {trigger: repository}
       - --issue-number
       - {trigger: issue_number}
-    cwd: ../../issue-to-pr
+      - --checkout
+      - /path/to/checkout
     timeout_seconds: 1500
 
   # 動作確認用。受け取った引数を表示するだけで、リポジトリには何も書き込まない。

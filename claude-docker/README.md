@@ -4,25 +4,36 @@
 
 ## セットアップ
 
-Docker の Linux コンテナ機能、Git、uv、Anthropic API キーを用意する。アンブレラのルートで実行する。
+Docker の Linux コンテナ機能、Git、uv、Anthropic API キーを用意する。AI の clone（`workflow/` を含むアンブレラ）のルートで一度だけ入れると、どのフォルダでも `claude-docker` で動く。`skill-tools tools install claude-docker` でも同じものが入る。
 
 ```bash
-docker build -t claude-docker:local workflow/claude-docker
-uv sync --locked
-cp workflow/claude-docker/config.example.toml workflow/claude-docker/config.toml
-cp workflow/claude-docker/.env.example workflow/claude-docker/.env
+uv tool install --editable workflow/claude-docker
+claude-docker build   # イメージ claude-docker:local を clone の Dockerfile から作る（課金なし）
+claude-docker init    # ~/.config/claude-docker/config.toml を見本から作る
 ```
 
-`.env` に `ANTHROPIC_API_KEY` を設定する。プロセス環境に同じキーがあればそちらを使う。モデルと上限は [設定例](config.example.toml) を参照。
+`ANTHROPIC_API_KEY` は、環境変数か `~/.config/claude-docker/.env` に書く（見本は [.env.example](.env.example)）。モデルと上限は [設定例](config.example.toml) を参照。
+
+- コードは clone のものをそのまま使うので、clone は消さない。clone を更新して `Dockerfile` や `claude_docker/` が変わったら、`claude-docker build` をやり直す。
+- 入れずに使うなら、アンブレラのルートで `uv sync --locked` のあと `uv run claude-docker …`。設定は clone の中（`workflow/claude-docker/` の `config.toml` と `.env`。どちらも gitignore 済み）に置いてもよい。
+
+### 設定の場所
+
+最初に見つかった 1 つを使い、その場所を標準エラーに出す。
+
+- 設定: `--config` → `CLAUDE_DOCKER_CONFIG` → `~/.config/claude-docker/config.toml` → clone の中の `config.toml`。`--config` と環境変数で指定したものは、無ければ止まり、ほかを探さない
+- API キー: 環境変数 → `~/.config/claude-docker/.env` → clone の中の `.env`。空の値は飛ばす
+- `XDG_CONFIG_HOME`（絶対パス）があれば、`~/.config` の代わりに使う。`init` は、既に設定があれば上書きせずに止まる
+- 作業先のフォルダの設定と `.env` は読まない。他人も書けるリポジトリで、費用の上限などが変わるのを防ぐため
 
 ## 単体実行
 
 ```bash
-uv run claude-docker --source /path/to/repo --revision HEAD \
+claude-docker --source /path/to/repo --revision HEAD \
   --prompt-file /path/to/prompt.txt --model sonnet --output-dir ./claude-result
 ```
 
-`workflow/` を単体 clone した場合は、そのルートから `uv run --project claude-docker claude-docker ...` を使う。ビルドコンテキストと設定例のパスは `claude-docker/` に読み替える。
+`workflow/` を単体 clone した場合は、そのルートから `uv run --project claude-docker claude-docker ...` を使う。
 
 `--source` は Git 作業ツリーのルート。指定コミットを `git archive` で読み、`--revision` を省略すると HEAD を使う。未コミットのファイルやサブモジュール内部のファイルは渡らない。Git の export 属性が適用される。入力コミットと出力ディレクトリは呼び出し元で選ぶ。
 

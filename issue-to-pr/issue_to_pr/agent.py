@@ -10,7 +10,7 @@ from pathlib import Path
 
 from claude_docker.runner import Result, run
 
-from .config import Config
+from .config import PLACES, Config
 from .prompts import ISSUE_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def run_agent(
         model=config.models[model].id,
         limits=config.limits,
         deadline=deadline,
+        env_files=PLACES.env_candidates(),
     )
     if result.log:
         logger.info("%s", result.log.rstrip())

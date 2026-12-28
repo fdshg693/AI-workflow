@@ -13,14 +13,16 @@ setup:
     mise exec -- uv sync
     mise exec -- pnpm install
 
-# Create .env from .env.example (no-op when it already exists)
+# Create .env and config.toml from their examples (existing files are kept)
 [windows]
 env:
     if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+    if (-not (Test-Path config.toml)) { Copy-Item config.example.toml config.toml }
 
 [unix]
 env:
     [ -e .env ] || cp .env.example .env
+    [ -e config.toml ] || cp config.example.toml config.toml
 
 # Install the browser binaries Playwright needs
 install-browsers:
@@ -37,6 +39,10 @@ slice story session=file_stem(story) out=("tests/generated/" + file_stem(story) 
 # Resume / branch from a recorded <out>.tasks.jsonl (billed: confirm before running)
 resume story tasks_log before session=file_stem(story) out=("tests/generated/" + file_stem(story) + ".spec.ts"):
     mise exec -- uv run python -m scripts.vertical_slice.main --story {{story}} --session {{session}} --out {{out}} --resume-tasks-log {{tasks_log}} --resume-before-step {{before}} -v
+
+# Unit tests of the Python code (no AI API, no browser; extra args go to pytest)
+unit-test *args:
+    mise exec -- uv run python -m pytest {{args}}
 
 # Run the generated Playwright tests (extra args go to `playwright test`)
 test *args:

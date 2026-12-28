@@ -10,19 +10,18 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from site_review import export, feedback, ledger, profiles, urls
+from site_review import export, feedback, ledger, paths, profiles, urls
 from site_review.browser import Browser, BrowserError
 from site_review.crawl import Crawler, default_settings
 from site_review.mapview import write_map
 from site_review.settings import (
-    DEFAULT_CONFIG,
     ConfigError,
     Settings,
     SiteSettings,
     load_settings,
     load_site_settings,
 )
-from site_review.store import DATA, DONE, Run, Site, StoreError, read_json, sites
+from site_review.store import DONE, Run, Site, StoreError, read_json, sites
 
 
 class UsageError(RuntimeError):
@@ -142,7 +141,9 @@ def _last_crawl(args: argparse.Namespace) -> tuple[Site, Run]:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    settings = load_settings(args.config)  # 設定の誤りは、巡回の前に知らせる
+    config = paths.find_config(args.config)
+    print(f"設定: {config}", file=sys.stderr)
+    settings = load_settings(config)  # 設定の誤りは、巡回の前に知らせる
     site = _site(args, _url(args.url))
     site_settings = load_site_settings(site.home)
     if args.rounds < 1:
@@ -264,6 +265,14 @@ def cmd_login(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_init(args: argparse.Namespace) -> int:
+    path, notes = paths.init_config(args.project)
+    print(f"設定を作りました: {path}")
+    for note in notes:
+        print(note)
+    return 0
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     for site in sites(args.data):
         record = site.record()
@@ -344,7 +353,11 @@ def parser() -> argparse.ArgumentParser:
     )
     commands = main.add_subparsers(dest="command", required=True)
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--data", type=Path, default=DATA, help=argparse.SUPPRESS)
+    shared.add_argument(
+        "--data",
+        type=Path,
+        help=f"記録を置くフォルダ（既定は環境変数 {paths.DATA_ENV}。無ければ、記録があるなら clone の中、ほかは端末共通の場所）",
+    )
 
     target = argparse.ArgumentParser(add_help=False, parents=[shared])
     target.add_argument("url", help="入口の URL")
@@ -384,8 +397,20 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--resume", action="store_true", help="途中で止まった評価を続ける（済んだ分は課金しない）"
     )
-    review.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="設定ファイル")
+    review.add_argument(
+        "--config",
+        type=Path,
+        help=f"設定ファイル（既定は環境変数 {paths.CONFIG_ENV}、無ければ作業先、端末共通の順に探す）",
+    )
     review.set_defaults(run=cmd_run)
+
+    init = commands.add_parser("init", help="run に使う設定を、見本から作る")
+    init.add_argument(
+        "--project",
+        action="store_true",
+        help="端末共通の場所でなく、作業先の .site-review/ に作る（コミットされない）",
+    )
+    init.set_defaults(run=cmd_init)
 
     login = commands.add_parser("login", parents=[target], help="窓を開き、ログインを残す")
     login.add_argument("--timeout", type=float, default=900, help="窓が閉じるのを待つ秒数")
@@ -423,8 +448,18 @@ def main(argv: list[str] | None = None) -> int:
         stream.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args(argv)
     try:
+        if "data" in args:
+            args.data = paths.find_data(args.data)
+            print(f"記録の場所: {args.data}", file=sys.stderr)
         return args.run(args)
-    except (UsageError, StoreError, BrowserError, ConfigError, feedback.FeedbackError) as exc:
+    except (
+        UsageError,
+        StoreError,
+        BrowserError,
+        ConfigError,
+        paths.PathError,
+        feedback.FeedbackError,
+    ) as exc:
         print(f"エラー: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

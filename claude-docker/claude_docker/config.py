@@ -2,12 +2,16 @@
 
 import os
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .paths import Places
+
 ROOT = Path(__file__).resolve().parent.parent
+PLACES = Places("claude-docker", ROOT, "CLAUDE_DOCKER_CONFIG")
 IMAGE = "claude-docker:local"
 CLEANUP_MARGIN = 20
 
@@ -57,12 +61,14 @@ class Config(Catalog):
             raise ValueError(f"{path}: invalid configuration: {exc}") from exc
 
 
-def api_key() -> str:
-    path = ROOT / ".env"
-    key = (
-        os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        or (dotenv_values(path, interpolate=False).get("ANTHROPIC_API_KEY") or "").strip()
-    )
-    if not key:
-        raise ValueError(f"Set ANTHROPIC_API_KEY in the environment or {path}")
-    return key
+def api_key(env_files: Sequence[Path] = ()) -> str:
+    """環境変数 → 呼び出し側の ``.env`` → claude-docker の ``.env`` の順に探す。空の値は無いものとする。"""
+    if key := os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        return key
+    files = [*env_files, *PLACES.env_candidates()]
+    for path in files:
+        value = dotenv_values(path, interpolate=False).get("ANTHROPIC_API_KEY")
+        if key := (value or "").strip():
+            return key
+    listed = "\n".join(f"  {path}" for path in files)
+    raise ValueError(f"Set ANTHROPIC_API_KEY in the environment or one of:\n{listed}")

@@ -9,6 +9,7 @@ from claude_docker.runner import Result
 from issue_to_pr import agent, git_target, github, pipeline, worktree
 from issue_to_pr.config import ISSUE_TO_PR_ROOT, Config
 from issue_to_pr.git_target import GitError
+from issue_to_pr.github import GitHubError
 
 REPOSITORY = "o/r"
 ISSUE = {
@@ -67,6 +68,11 @@ def test_repository_comes_from_the_argument_not_the_config(config, fakes):
     github.get_issue.assert_called_once_with("someone", "elsewhere", 7)
     git_target.resolve_target.assert_called_once()
     assert git_target.resolve_target.call_args.args[:2] == ("someone", "elsewhere")
+
+
+def test_checkout_is_passed_to_the_target(config, fakes):
+    pipeline.run(config, REPOSITORY, 7, Path("/clone"))
+    assert git_target.resolve_target.call_args.args == ("o", "r", "main", 7, Path("/clone"))
 
 
 def test_issue_without_tool_label_still_runs(config, fakes):
@@ -154,3 +160,69 @@ def test_malformed_repository_is_rejected_before_any_call(config, fakes):
     with pytest.raises(ValueError):
         pipeline.run(config, "not-a-repo", 7)
     github.get_issue.assert_not_called()
+
+
+def _has_branch_line() -> bool:
+    body = github.create_issue_comment.call_args.args[3]
+    lines = [line for line in body.splitlines() if line.startswith("作業ブランチ")]
+    assert lines in ([], ["作業ブランチ: issue-agent/issue-7"])
+    return bool(lines)
+
+
+def test_comment_names_the_branch_after_a_push(config, fakes):
+    assert pipeline.run(config, REPOSITORY, 7)["success"]
+    assert _has_branch_line()
+
+
+def test_comment_names_the_branch_of_a_reused_pr(config, fakes):
+    github.get_pr_for_branch.side_effect = [PR]
+
+    assert pipeline.run(config, REPOSITORY, 7)["success"]
+    assert _has_branch_line()
+
+
+@pytest.mark.parametrize("pr_fails", [False, True])
+def test_comment_names_the_branch_of_a_resumed_attempt(config, fakes, pr_fails):
+    fakes.remote_head.return_value = "previous"
+    fakes.recover.return_value = "previous"
+    if pr_fails:
+        github.create_pr.side_effect = GitHubError("gh failed")
+        github.get_pr_for_branch.side_effect = [None, None]
+
+    assert pipeline.run(config, REPOSITORY, 7)["success"] is not pr_fails
+    assert _has_branch_line()
+
+
+def test_comment_names_a_remote_branch_that_cannot_be_resumed(config, fakes):
+    fakes.remote_head.return_value = "someone-else"
+    fakes.recover.side_effect = GitError("no matching pending commit")
+
+    assert not pipeline.run(config, REPOSITORY, 7)["success"]
+    assert _has_branch_line()
+
+
+def test_comment_omits_the_branch_when_failing_before_the_push(config, fakes):
+    worktree.commit_patch.side_effect = GitError("invalid patch")
+
+    assert not pipeline.run(config, REPOSITORY, 7)["success"]
+    assert not _has_branch_line()
+    worktree.cleanup.assert_called_once_with(WORKDIR, keep=True)
+
+
+@pytest.mark.parametrize(
+    ("second_look", "success", "named"),
+    [
+        ("validated-commit", True, True),
+        ("someone-else", False, True),
+        (None, False, False),
+        (GitError("git ls-remote timed out"), False, False),
+    ],
+)
+def test_failed_push_names_the_branch_only_if_github_has_it(
+    config, fakes, second_look, success, named
+):
+    fakes.push.side_effect = GitError("git push timed out")
+    fakes.remote_head.side_effect = [None, second_look]
+
+    assert pipeline.run(config, REPOSITORY, 7)["success"] is success
+    assert _has_branch_line() is named

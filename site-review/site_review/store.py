@@ -1,6 +1,6 @@
 """記録の置き場所。
 
-``data/<サイト名>/`` に、溜めていくもの（サイトの記録）と、1 回ごとのもの（実行の証跡）を分けて置く。
+記録の場所（``paths.py`` が決める）の ``<サイト名>/`` に、溜めていくもの（サイトの記録）と、1 回ごとのもの（実行の証跡）を分けて置く。
 
 - ``site.json`` — サイトの記録。ページごとの指紋・初めて見た実行・最後に見た実行
 - ``map.html`` — 最後の実行の地図
@@ -25,7 +25,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-DATA = Path(__file__).resolve().parent.parent / "data"
 DONE = "done"
 
 
@@ -87,7 +86,7 @@ def read_json(path: Path) -> dict:
 @dataclass(frozen=True)
 class Site:
     name: str
-    data: Path = DATA
+    data: Path
 
     @property
     def home(self) -> Path:
@@ -168,7 +167,7 @@ class Site:
         shutil.rmtree(self.home)
 
 
-def sites(data: Path = DATA) -> list[Site]:
+def sites(data: Path) -> list[Site]:
     if not data.is_dir():
         return []
     return [Site(p.name, data) for p in sorted(data.iterdir()) if (p / "site.json").is_file()]

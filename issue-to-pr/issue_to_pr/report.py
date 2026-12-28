@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def build_issue_comment(result: dict, branch: str | None) -> str:
+    """`branch` は、GitHub にあると確かめられた作業ブランチ。確かめられなければ None。"""
     session_line = (
         f"セッション識別子: {result['session_id']}"
         if result["session_id"]
@@ -42,12 +43,12 @@ def report_and_cleanup(
     owner: str,
     repo: str,
     issue_number: int,
-    branch: str,
+    branch: str | None,
     workdir: Path | None,
     result: dict,
 ) -> None:
     """成否を問わず ISSUE へコメントし、workdir が作られていれば後片付けする。"""
-    body = build_issue_comment(result, branch if workdir is not None else None)
+    body = build_issue_comment(result, branch)
     try:
         github.create_issue_comment(owner, repo, issue_number, body)
     except github.GitHubError as exc:

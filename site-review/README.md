@@ -10,7 +10,7 @@
 
 ## 使い方
 
-`playwright-cli` が要る（`pnpm add -g @playwright/cli`）。アンブレラのルートで実行する。
+`playwright-cli` が要る（`pnpm add -g @playwright/cli`）。アンブレラのルートで実行する。ほかのフォルダで使うなら、[別のリポジトリで使う](#別のリポジトリで使う)。
 
 ```bash
 uv run --package site-review site-review map https://example.com/
@@ -19,7 +19,7 @@ uv run --package site-review site-review map https://example.com/
 評価まで行うときは、先に設定を作る。
 
 ```bash
-cp workflow/site-review/config.example.toml workflow/site-review/config.toml
+uv run --package site-review site-review init
 uv run --package site-review site-review run https://example.com/
 ```
 
@@ -34,23 +34,52 @@ uv run --package site-review site-review run https://example.com/
 | `login <URL>`           | 窓を開く。ログインして Enter を押すと、以後の `map` と `run` がそのログインを使う |
 | `feedback <名前>`       | 指摘への判断を残す（[感想を残す](#感想を残す)）                                   |
 | `export <名前> [K1 …]`  | 指摘を、直す AI に渡す Markdown に書き出す（[直してもらう](#直してもらう)）       |
+| `init [--project]`      | `run` に使う設定を見本から作る（[設定の場所](#設定の場所)）                       |
 | `list`                  | 溜まっている記録の一覧                                                            |
 | `delete <名前> [--yes]` | 記録を消す。ログインは消えない                                                    |
 
 `map` と `run` の主なオプション。すべては `--help` に出る。
 
-| オプション         | 意味                                                                                    |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| `--scope docs/`    | このパスの下だけを見る。Git Bash では先頭の `/` を付けない（パスに書き換えられるため）  |
-| `--name <名前>`    | 記録の名前。既定はホスト名とポート。公開版と手元の版を同じサイトとして溜めるときに使う  |
-| `--max-pages <数>` | 開くページの上限。既定は手元のサイト 100、外部のサイト 20。自分のサイトなら増やしてよい |
-| `--fresh`          | 止まった巡回の続きにせず、最初からやり直す                                              |
+| オプション         | 意味                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--scope docs/`    | このパスの下だけを見る。付けなければ、入口がどこでも同じホストの全体を見る。Git Bash では先頭の `/` を付けない（パスに書き換えられるため） |
+| `--per-type <数>`  | 似たページ（商品の詳細など）を、1 種類につき開く数。既定は 3                                                                               |
+| `--name <名前>`    | 記録の名前。既定はホスト名とポート。公開版と手元の版を同じサイトとして溜めるときに使う                                                     |
+| `--max-pages <数>` | 開くページの上限。既定は手元のサイト 100、外部のサイト 20。自分のサイトなら増やしてよい                                                    |
+| `--fresh`          | 止まった巡回の続きにせず、最初からやり直す                                                                                                 |
 
 終了コードは、0 が完了（`run` では、費用や時間の上限で止めてレポートを出したときも）、1 が途中で停止、2 が指定や準備の誤り、3 がログイン待ち。
 
+## 別のリポジトリで使う
+
+一度だけ入れると、どのフォルダでも `site-review` で動く。次は、どのフォルダで実行してもよい（`skill-tools` が、設定にある AI の clone から入れる）。
+
+```bash
+skill-tools tools install site-review
+pnpm add -g @playwright/cli            # playwright-cli が無いときだけ
+site-review init                       # run を使うときだけ
+site-review map https://example.com/
+```
+
+`skill-tools` が無ければ、AI の clone（`workflow/` を含むアンブレラ）のルートで `uv tool install --editable workflow/site-review` を実行しても同じ。使い方のスキルは `skill-tools skills install site-review-cli` で入る。
+
+コードと指示は clone のものをそのまま使うので、clone は消さない。この README の `uv run --package site-review site-review ...` は、`site-review ...` に読み替える。
+
+### 設定の場所
+
+`run` だけが使う。次の順に探し、最初に見つかった 1 つだけを使う。使ったファイルは、起動時に標準エラーへ出る。
+
+1. `--config <ファイル>`
+2. 環境変数 `SITE_REVIEW_CONFIG`
+3. `<作業先の Git ルート>/.site-review/config.toml`（`site-review init --project` で作る。コミットされない）
+4. `~/.config/site-review/config.toml`（`site-review init` で作る。`XDG_CONFIG_HOME` があればその下）
+5. clone の中の `workflow/site-review/config.toml`
+
+作業先の設定で、費用の上限やモデルも変わる。人から受け取ったリポジトリで `run` を使う前に、`.site-review/` が無いかを見る。`init` は、設定が既にあれば上書きせずに止まる。
+
 ## 評価
 
-`run` は、巡回のあとに次を行い、`data/<名前>/reviews/<評価 ID>/report.html` を書く。
+`run` は、巡回のあとに次を行い、`<記録の場所>/<名前>/reviews/<評価 ID>/report.html` を書く。
 
 1. 訪問者がしに来る目的を決める。
 2. 代表の画面のデザインを、PC 幅とスマホ幅の画像で見る。
@@ -75,7 +104,7 @@ uv run --package site-review site-review run https://example.com/
 
 ### 繰り返し使う
 
-1 回の評価では必ず抜けが出る。同じサイトに `run` を繰り返すと、指摘が `data/<名前>/ledger.json`（台帳）に溜まり、回ごとに抜けが埋まる。
+1 回の評価では必ず抜けが出る。同じサイトに `run` を繰り返すと、指摘が `<記録の場所>/<名前>/ledger.json`（台帳）に溜まり、回ごとに抜けが埋まる。
 
 - デザインは、まだ見ていない種類の画面、見た回数の少ない画面から見る。2 回続けて新しい指摘が無く、画面も変わっていなければ後回しにする。
 - 目的は、前の評価と重ならないものを選ぶ。`--goal` と `site.toml` の目的は毎回歩く。
@@ -104,13 +133,13 @@ uv run --package site-review site-review feedback <名前> 3=当たり "5=外れ
 uv run --package site-review site-review export <名前> K1 K43 K6
 ```
 
-指摘の問題・直し方・画面のパス・画像のパスと、直す側への頼み方を、`data/<名前>/exports/<日時>.md` に書く。直す AI のセッションには、このファイルのパスを渡す。HTML のレポートは大きいので渡さない。番号を書かなければ、残っている指摘（「外れ」を除く）を全部書くが、同じ部品や同じ画面のものを 5〜10 件ずつ渡すほうが、まとめて直しやすい。
+指摘の問題・直し方・画面のパス・画像のパスと、直す側への頼み方を、`<記録の場所>/<名前>/exports/<日時>.md` に書く。直す AI のセッションには、このファイルのパスを渡す。HTML のレポートは大きいので渡さない。番号を書かなければ、残っている指摘（「外れ」を除く）を全部書くが、同じ部品や同じ画面のものを 5〜10 件ずつ渡すほうが、まとめて直しやすい。
 
 直したら公開し、直した番号を `--check` に付けて `run` を流すと、直ったかどうかが分かる。付けないと、ほかの指摘が先に選ばれ、確かめる 12 件に入らないことがある。
 
 ### サイトごとの設定
 
-`data/<名前>/site.toml`（無くてよい）。
+`<記録の場所>/<名前>/site.toml`（無くてよい）。
 
 ```toml
 goals = ["料金を知りたい"]  # いつも確かめる目的
@@ -130,11 +159,21 @@ hide = ["/admin", "/c"]     # AI に見せない画面。このパスと、そ�
 
 ## 記録の扱い
 
-記録は `data/<名前>/` に残る（gitignore 済み）。ログイン後の画面には個人の情報が写りうるので、このフォルダの外に出さず、要らなくなったら `delete` で消す。
+記録は `<記録の場所>/<名前>/` に残る。記録の場所は、起動時に標準エラーへ出る。次の順で決まる。
+
+1. `--data <フォルダ>`
+2. 環境変数 `SITE_REVIEW_DATA`
+3. clone の中の `workflow/site-review/data/`（gitignore 済み）。サイトの記録か `site.toml` が既にあるときだけ
+4. 端末共通の場所。Windows は `%LOCALAPPDATA%\site-review`、ほかは `~/.local/share/site-review`
+
+どのフォルダで起動しても同じ場所に溜まり、同じサイトの台帳が続く。clone の中から端末共通の場所へ移すときは、サイトのフォルダを全部移す。`site.toml` を残したまま一部だけ移すと、移した分が見えなくなる。
+
+ログイン後の画面には個人の情報が写りうるので、このフォルダの外に出さず、要らなくなったら `delete` で消す。
 
 ## 見られないもの
 
-- ボタンやフォームの先の画面、`#` で切り替わる画面
+- ボタンやフォームの先の画面、`#` で切り替わる画面。地図の「見ていないもの」には、押していないボタンの名前だけが出る
+- リンクが訪問者にいつも見えるか。隠れているリンクの先も、巡回では開く
 - 閉じた折りたたみやメニューの中。中へ移した修正は、直ったかを確かめられない
 - 画像の中にだけある文字と、ほかの画面の文章との食い違い
 - `iframe` の中のページは別のページとして開く。別オリジンのものは開かない

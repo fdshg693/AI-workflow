@@ -67,7 +67,22 @@ def get_pr_for_branch(owner: str, repo: str, branch: str, base: str) -> dict | N
     return None
 
 
+def build_pr_body(issue_number: int) -> str:
+    """PR の本文。エージェントの発話は外部入力の影響を受けるので載せず、固定の文だけにする。"""
+    return "\n".join(
+        [
+            f"Closes #{issue_number}",
+            "",
+            "この PR は、上の ISSUE をもとに AI（Claude）が自動で作りました。",
+            "",
+            "- テストは実行していません。",
+            "- マージの前に、人が差分を読み、動作を確かめてください。",
+        ]
+    )
+
+
 def create_pr(owner: str, repo: str, branch: str, base: str, issue_number: int) -> None:
+    """本文は `create_issue_comment` と同じ理由で stdin 経由で渡す。"""
     _run_gh(
         [
             "pr",
@@ -80,9 +95,10 @@ def create_pr(owner: str, repo: str, branch: str, base: str, issue_number: int) 
             base,
             "--title",
             f"ISSUE #{issue_number} の自動対応",
-            "--body",
-            f"Closes #{issue_number}",
-        ]
+            "--body-file",
+            "-",
+        ],
+        input=build_pr_body(issue_number),
     )
 
 

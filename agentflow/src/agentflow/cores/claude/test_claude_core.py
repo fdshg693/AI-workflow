@@ -164,6 +164,9 @@ def test_protected_hit(tmp_path, tool_input):
         {"path": "."},
         {"pattern": "*.md"},
         {"pattern": "todo", "glob": "*.md"},
+        {"pattern": "x", "glob": "!**/node_modules/**"},
+        {"pattern": "x", "glob": "!*.json"},
+        {"pattern": "**/src/**/*"},
     ],
 )
 def test_protected_miss(tmp_path, tool_input):
@@ -582,7 +585,17 @@ def test_full_access_protects_only_the_same_path(tmp_path):
     assert hook_reason(options, "Grep", {"pattern": "x", "glob": ".git*"}) is None
     assert "Read(./.agentflow/.gitignore)" in options.disallowed_tools
     narrow = CORE.build_options(request(root, protected_paths=protected), sdk)
-    assert hook_reason(narrow, "Edit", {"file_path": ".gitignore"})
+    assert hook_reason(narrow, "Read", {"file_path": ".agentflow/.gitignore"})
+    assert hook_reason(narrow, "Read", {"file_path": ".gitignore"}) is None
+
+
+def test_grep_pattern_is_not_a_path(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(request(root, protected_paths=(root / ".agentflow/.env",)), sdk)
+    assert hook_reason(options, "Grep", {"pattern": r"AI_MODEL|\.env\b"}) is None
+    assert hook_reason(options, "Grep", {"pattern": "x", "glob": "**/.env"})
+    assert hook_reason(options, "Glob", {"pattern": "**/.env"})
+    assert hook_reason(options, "Read", {"file_path": "sub/.env"})
 
 
 # --- 構造化した答え ---

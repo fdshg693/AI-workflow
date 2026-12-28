@@ -24,9 +24,10 @@ Playwright MCP ではなく playwright-cli を採用している。MCPは閉じ�
 ## 実行と課金
 
 - コマンドは `justfile`（このディレクトリを cwd にして実行する。`python -m scripts...` がトップレベルの `scripts` を cwd から解決するため）。アンブレラのルートからは `just --justfile workflow/playwright-app/justfile <recipe>`。
-- **`just slice`・`just resume`・サーバーの `POST /sessions/{id}/run` は実課金の AI API 呼び出し**。エージェントが動作確認のために実行するときは、実行前に必ずユーザーへ確認する。課金なしで確認できるのは `just server` の起動と `/snapshot`・`/command`、`just test`（生成済みテストの再実行）、`just cost`。
+- **`just slice`・`just resume`・サーバーの `POST /sessions/{id}/run` は実課金の AI API 呼び出し**。エージェントが動作確認のために実行するときは、実行前に必ずユーザーへ確認する。課金なしで確認できるのは `just unit-test`（Python の単体テスト）、`just server` の起動と `/snapshot`・`/command`、`just test`（生成済みテストの再実行）、`just cost`。
 - 実 AI での完走確認の手順: (1) アンブレラのルートで `just test-sites` を起動（`localhost:8080` を使うストーリーの場合）、(2) ユーザーの了承を得て `just slice scripts/stories/<name>.yaml`、(3) `tests/generated/<name>.spec.ts` が生成され自動実行の `npx playwright test` が通ったこと、`<name>.failure-notes.json` の有無、`just cost tests/generated/<name>.history/` のコストを報告する。
 - `.env` はこのディレクトリの `.env` に固定（`Path(__file__)` 基準。cwd に依らない）。`.env.example` をコピーして `OPENAI_API_KEY` を入れる。
+- モデルと接続先はこのディレクトリの `config.toml`（`just env` が [config.example.toml](config.example.toml) から作る。キーの説明は見本のコメント）。コードや `--model`・`AI_MODEL` からはエイリアスで指し、実モデル ID を書かない。
 - テストサイトはアンブレラの `tools/browser/test-sites/` にある（`just test-sites` で `http://localhost:8080`）。このサブモジュールだけを開いたときは使えない。ストーリーの `seed_url`（`http://localhost:8080/...`）はその配信位置に合わせてあるので変えない。
 
 ## コスト集計（scripts/internal/）

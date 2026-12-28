@@ -10,6 +10,9 @@
 - **リトライはブラウザ状態をロールバックしない**: 前の失敗試行が実際に行った操作の結果を引き継いだまま次の試行に進むため、副作用のある操作（送信済みフォーム等）が絡むステップのリトライは意図通りにならない場合がある
 - **`add_expectation` が対応するmatcherが2種類のみ**: `toBeVisible`/`toHaveText` のみで、`toHaveValue`/`toBeChecked`/`toHaveCount`等は無い。AIが検証したい内容によっては表現できない
 - **AIが呼べる操作の種類が限定的**: `navigate`/`click`/`fill`/`press`/`select`/`check`/`uncheck`/`hover`/`add_expectation`のみ。ドラッグ&ドロップ・ファイルアップロード・ダイアログ操作（`dialog-accept`等）は `playwright-cli` 自体には存在するがツールとして配線されていない（`edge-unsupported-action-demo.yaml`/`edge-unsupported-drag-demo.yaml`が「未対応であることを検知してblockedになる」ことを確認する目的のフィクスチャとして存在する）
+- **暴走とコストの上限が設定できない**: 1 ステップのターン数（`MAX_TURNS_PER_STEP`）と試行回数（`MAX_STEP_ATTEMPTS`）はコードの定数で、API のタイムアウトは SDK の既定（1 回 10 分・再試行 2 回）のまま
+- **ストーリーや記録を読めないとセッションが残る**: `SessionManager.create()` はセッションを登録した後でストーリーを読むので、存在しないパスや壊れた YAML を渡すと例外の後も残り、上限（既定 5）を消費する。自動終了の対象にもならず、サーバーの再起動まで消えない（`POST /sessions` も同じ）。`/sessions/resume` で `tasks_log` を読めないときも残るが、こちらは自動終了（既定 30 分）で消える
+- **コスト集計の単価が古い可能性がある**: `scripts/internal/model_pricing.csv` の `gpt-6.1-terra`（入力 1.0・出力 5.0）が、アンブレラの `registry/models.yaml` の 2026-12-22 時点の写し（入力 2.0・出力 7.5）と違う。どちらが今の OpenAI の価格かは未確認で、CSV の方が古ければ `just cost` は実際より安く出る。`default` 行も同じ 1.0・5.0
 
 ## まだ無い
 

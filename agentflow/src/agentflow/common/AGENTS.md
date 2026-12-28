@@ -40,6 +40,8 @@
 | 上限（回数・費用・時間）か承認待ちで止まったときに添える文 | `LoopHooks(remaining_message=)`                                                                    |
 | 最後の検証の修正反復で何を頼むか                           | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
 | やり直し（`--wait`）の前に片付けるもの                     | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
+| 1 回の上限・タイムアウトに当たっても、前進していれば続ける | `LoopHooks(continue_after_limit=True)`。前進が無ければ `agent_failed` で止まる                     |
+| 起動をまたぐ費用の上限と、次に呼ぶものの額での判定         | `LoopOptions(spent_usd=)` と `LoopHooks(next_cost_cap=, on_spent=)`                                |
 | 書き換えさせないファイル（修正反復も同じ）                 | 返す `IterationCall` の `protected_paths`                                                          |
 | 先に進む前に起動者の承認を取る                             | `prepare` から `ApprovalRequest` を返す（[承認](docs/ask.md#承認)）                                |
 | 質問に答えるコマンドの案内                                 | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |

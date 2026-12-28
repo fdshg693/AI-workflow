@@ -14,8 +14,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 JS = Path(__file__).parent / "js"
 DESKTOP = {"width": 1280, "height": 800}
@@ -29,12 +30,17 @@ class BrowserError(RuntimeError):
 
 
 def _kill_tree(process: subprocess.Popen) -> None:
-    # .CMD の先の node まで止めないと、出力のパイプが閉じずに待ち続ける
+    # .CMD の先の node まで止めないと、裏で動き続ける
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
     else:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
+
+
+def _text(file: IO[bytes]) -> str:
+    file.seek(0)
+    return file.read().decode("utf-8", errors="replace")
 
 
 def script(name: str, args: dict) -> str:
@@ -61,22 +67,24 @@ class Browser:
         self.profile = profile
 
     def _run(self, *args: str, timeout: float = COMMAND_TIMEOUT) -> dict:
-        process = subprocess.Popen(
-            [self.command, f"-s={self.session}", *args, "--json"],
-            cwd=self.cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
-            errors="replace",
-            start_new_session=sys.platform != "win32",
-        )
-        try:
-            out, err = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_tree(process)
-            process.communicate()
-            raise BrowserError(f"playwright-cli が {timeout:.0f} 秒で終わりません: {args[0]}")
+        # パイプでなくファイルで受ける。`open` で残るブラウザの常駐プロセスが出力先を引き継ぐことがあり
+        # （Windows で mise の shim の node を使うとき）、パイプだと閉じるのを待ち続ける
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            process = subprocess.Popen(
+                [self.command, f"-s={self.session}", *args, "--json"],
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=stderr,
+                start_new_session=sys.platform != "win32",
+            )
+            try:
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(process)
+                process.wait()
+                raise BrowserError(f"playwright-cli が {timeout:.0f} 秒で終わりません: {args[0]}")
+            out, err = (_text(file) for file in (stdout, stderr))
         # 失敗しても終了コード 0 の版があるので、出力で判定する
         try:
             data = json.loads(out)

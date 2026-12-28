@@ -15,7 +15,7 @@ from review_scripts import (
     looked,
     step,
 )
-from site_review import cli, facts, settings
+from site_review import cli, facts, paths
 from site_review.material import Material, slices
 from site_review.review import Review
 from site_review.settings import (
@@ -355,7 +355,7 @@ def test_cut_images_have_the_right_size(crawl, tmp_path):
 
 
 def test_example_config_is_valid():
-    loaded = load_settings(settings.PROJECT / "config.example.toml")
+    loaded = load_settings(paths.PROJECT / "config.example.toml")
     assert loaded.resolve("walker").core.name == "claude"
 
 
@@ -388,5 +388,5 @@ def test_run_checks_the_settings_before_the_browser(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_browser", fail)
     shared = ["run", "--data", str(tmp_path), "http://localhost/"]
     assert cli.main([*shared, "--config", str(tmp_path / "none.toml")]) == 2
-    example = str(settings.PROJECT / "config.example.toml")
+    example = str(paths.PROJECT / "config.example.toml")
     assert cli.main([*shared, "--config", example, "--reuse"]) == 2

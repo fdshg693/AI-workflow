@@ -15,6 +15,7 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import anyio
 from agentflow.common.ask import AskOptions
@@ -22,7 +23,7 @@ from agentflow.common.config import Config, Resolved, load_config
 from agentflow.common.registry import CORE_MODULES, Registry
 from agentflow.common.env import load_dotenv
 from agentflow.common.interface import AgentEvent
-from agentflow.common.loop import resolve_loop_options
+from agentflow.common.loop import LoopOptions, resolve_loop_options
 from agentflow.common.paths import (
     CONFIG_ENV,
     LOG_DIR_ENV,
@@ -194,14 +195,22 @@ def positive_number(text: str) -> float:
 
 
 def add_loop_args(
-    parser: argparse.ArgumentParser, config: Config, workflow: str, *, workdir_default: str
+    parser: argparse.ArgumentParser,
+    config: Config,
+    workflow: str,
+    *,
+    workdir_default: str,
+    workdir_help: str,
 ) -> None:
-    """todo 系ワークフロー共通の --workdir / --max-iterations / --max-turns / --max-stagnant / --commit / --verify / --require-verify / --fix-final-verify / --verify-timeout / --max-total-cost-usd / --max-total-minutes / --wait / --ask / --ask-timeout-minutes。"""
+    """反復するワークフロー共通の、作業先・上限・検証・やり直し・質問の期限。
+
+    todo 系だけのもの（--commit など）は add_todo_args() が足す。
+    """
     settings = config.workflow(workflow).settings
     parser.add_argument(
         "--workdir",
         default=workdir_default,
-        help=f"todo.json / NEXT.md / 成果物を置く作業ディレクトリ（既定: ./{workdir_default}、CWD 基準）",
+        help=workdir_help,
     )
     parser.add_argument(
         "--max-iterations",
@@ -225,15 +234,6 @@ def add_loop_args(
         help=f"前進しないまま許容する連続回数（既定: {settings['max_stagnant']}）",
     )
     parser.add_argument(
-        "--commit",
-        action="store_true",
-        help=(
-            "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
-            f"{' / '.join(config.commit_branch_prefixes)} で始まるブランチ（config.toml の"
-            " [git] commit_branch_prefixes）で、開始時に差分が無いときだけ起動できる"
-        ),
-    )
-    parser.add_argument(
         "--verify",
         action="append",
         default=None,
@@ -242,23 +242,6 @@ def add_loop_args(
             "各反復の後でアプリが workdir で実行する検証コマンド（複数回指定可。順に実行し最初の失敗で止める）。"
             "シェルを通さず shlex で分ける（環境変数は `env KEY=VALUE cmd`）。"
             "失敗したら出力の末尾を次の反復のプロンプトに足す。コマンドはエージェントが書き換えたコードを実行しうる"
-        ),
-    )
-    parser.add_argument(
-        "--require-verify",
-        action="store_true",
-        help=(
-            "全タスクが完了しても最後の検証が失敗していたら終了コードを 1 にする（--verify が要る。"
-            "stop_reason は all_done のまま）。起動時点で全完了なら検証を 1 回走らせて決める"
-        ),
-    )
-    parser.add_argument(
-        "--fix-final-verify",
-        action="store_true",
-        help=(
-            "反復の中で全タスクが完了したとき最後の検証が失敗していたら、--max-iterations の残りから"
-            "検証を通すことだけをする反復を 1 回足す（--verify が要る。todo.json は書き込み禁止）。"
-            "上限の回に全完了したとき・起動時点で全完了のときは足さない"
         ),
     )
     parser.add_argument(
@@ -299,6 +282,46 @@ def add_loop_args(
         ),
     )
     parser.add_argument(
+        "--ask-timeout-minutes",
+        type=positive_number,
+        default=None,
+        metavar="MINUTES",
+        help=(
+            "1 つの質問の答えを待つ時間（既定: config.toml の [ask] timeout_minutes、"
+            f"今は {config.ask.timeout_minutes:g}）"
+        ),
+    )
+
+
+def add_todo_args(parser: argparse.ArgumentParser, config: Config) -> None:
+    """todo 系ワークフローだけの --commit / --require-verify / --fix-final-verify / --ask。"""
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help=(
+            "各反復の後で workdir の差分を git commit --no-verify する（state ファイルは除く）。"
+            f"{' / '.join(config.commit_branch_prefixes)} で始まるブランチ（config.toml の"
+            " [git] commit_branch_prefixes）で、開始時に差分が無いときだけ起動できる"
+        ),
+    )
+    parser.add_argument(
+        "--require-verify",
+        action="store_true",
+        help=(
+            "全タスクが完了しても最後の検証が失敗していたら終了コードを 1 にする（--verify が要る。"
+            "stop_reason は all_done のまま）。起動時点で全完了なら検証を 1 回走らせて決める"
+        ),
+    )
+    parser.add_argument(
+        "--fix-final-verify",
+        action="store_true",
+        help=(
+            "反復の中で全タスクが完了したとき最後の検証が失敗していたら、--max-iterations の残りから"
+            "検証を通すことだけをする反復を 1 回足す（--verify が要る。todo.json は書き込み禁止）。"
+            "上限の回に全完了したとき・起動時点で全完了のときは足さない"
+        ),
+    )
+    parser.add_argument(
         "--ask",
         action="store_true",
         help=(
@@ -306,16 +329,6 @@ def add_loop_args(
             f"質問は `{PROG} asks wait <run_id>` で待ち、`{PROG} asks answer` で答える"
             "（コマンドは起動時に出す）。答えが無ければ、エージェントが決めた進め方で続ける。"
             "待つ時間は 1 回の上限に数えず、--max-total-minutes には数える"
-        ),
-    )
-    parser.add_argument(
-        "--ask-timeout-minutes",
-        type=positive_number,
-        default=None,
-        metavar="MINUTES",
-        help=(
-            "1 つの質問の答えを待つ時間（--ask が要る。既定: config.toml の [ask] timeout_minutes、"
-            f"今は {config.ask.timeout_minutes:g}）"
         ),
     )
 
@@ -470,6 +483,35 @@ def ask_options(
     )
 
 
+def loop_options(
+    parser: argparse.ArgumentParser,
+    config: Config,
+    workflow: str,
+    args: argparse.Namespace,
+    *,
+    task_models: bool,
+    **chosen: Any,
+) -> LoopOptions:
+    """add_loop_args() の引数と、ワークフローが足した選択（chosen）から LoopOptions を作る。
+
+    守れない指定（費用の上限を持たないコアでの --max-total-cost-usd など）なら引数エラーで終了する。
+    """
+    return resolve_loop_options(
+        config,
+        workflow,
+        max_iterations=args.max_iterations,
+        max_stagnant=args.max_stagnant,
+        verify=tuple(args.verify or ()),
+        verify_timeout=args.verify_timeout,
+        max_total_cost_usd=args.max_total_cost_usd,
+        call_cost_cap_usd=call_cost_cap(parser, config, workflow, args, task_models=task_models),
+        max_total_minutes=args.max_total_minutes,
+        wait=args.wait,
+        ask=ask_options(parser, config, workflow, args, task_models=task_models),
+        **chosen,
+    )
+
+
 def missing_extras(config: Config, names: set[str]) -> list[str]:
     """names のコアのうち SDK が入っていないものの extra 名（重複なし・ソート済み）。"""
     return sorted(
@@ -544,30 +586,31 @@ def run_todo_loop(
     parser = workflow_parser(workflow, description)
     parser.add_argument("goal", help="達成したい目標")
     add_model_arg(parser, config, model_help)
-    add_loop_args(parser, config, workflow, workdir_default=workdir_default)
+    add_loop_args(
+        parser,
+        config,
+        workflow,
+        workdir_default=workdir_default,
+        workdir_help=(
+            f"todo.json / NEXT.md / 成果物を置く作業ディレクトリ（既定: ./{workdir_default}、CWD 基準）"
+        ),
+    )
+    add_todo_args(parser, config)
     add_show_arg(parser)
     args = parser.parse_args(argv)
     check_args(parser, args, config)
-    cost_cap = call_cost_cap(parser, config, workflow, args, task_models=task_models)
-    ask = ask_options(parser, config, workflow, args, task_models=task_models)
-    check_core_dependencies(config, workflow, args.model)
-    print(paths.describe(), flush=True)
-    options = resolve_loop_options(
+    options = loop_options(
+        parser,
         config,
         workflow,
-        max_iterations=args.max_iterations,
-        max_stagnant=args.max_stagnant,
+        args,
+        task_models=task_models,
         commit=args.commit,
-        verify=tuple(args.verify or ()),
-        verify_timeout=args.verify_timeout,
         require_verify=args.require_verify,
         fix_final_verify=args.fix_final_verify,
-        max_total_cost_usd=args.max_total_cost_usd,
-        call_cost_cap_usd=cost_cap,
-        max_total_minutes=args.max_total_minutes,
-        wait=args.wait,
-        ask=ask,
     )
+    check_core_dependencies(config, workflow, args.model)
+    print(paths.describe(), flush=True)
     if args.wait:
         keep_awake()
     exit_code = anyio.run(

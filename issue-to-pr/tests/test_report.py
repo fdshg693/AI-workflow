@@ -55,10 +55,14 @@ def test_report_posts_and_cleans_up_when_workdir_exists(monkeypatch) -> None:
 
 
 def test_report_without_workdir_skips_cleanup(monkeypatch) -> None:
-    monkeypatch.setattr(github, "create_issue_comment", lambda *args: None)
+    posted = []
+    monkeypatch.setattr(github, "create_issue_comment", lambda *args: posted.append(args))
     monkeypatch.setattr(worktree, "cleanup", lambda *args, **kwargs: 1 / 0)
 
     report.report_and_cleanup("o", "r", 7, "issue-agent/issue-7", None, _result())
+
+    # The branch line does not depend on the worktree.
+    assert "作業ブランチ: issue-agent/issue-7" in posted[0][3]
 
 
 def test_success_removes_worktree(monkeypatch) -> None:

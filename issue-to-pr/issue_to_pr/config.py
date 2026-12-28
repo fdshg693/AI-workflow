@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Self
 
 from claude_docker.config import AgentLimits, Catalog, StrictModel
+from claude_docker.paths import Places
 from pydantic import Field, model_validator
 
 ISSUE_TO_PR_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_FILE = ISSUE_TO_PR_ROOT / "config.toml"
+PLACES = Places("issue-to-pr", ISSUE_TO_PR_ROOT, "ISSUE_TO_PR_CONFIG")
 
 SECTIONS = ("limits", "paths")
 
@@ -40,6 +41,7 @@ class Limits(AgentLimits):
 
 class Paths(StrictModel):
     worktree_root: str = Field(min_length=1, pattern=r"\S")
+    """読み込み後は絶対パス。"""
 
 
 class Config(Catalog):
@@ -49,12 +51,10 @@ class Config(Catalog):
     paths: Paths
 
     @classmethod
-    def from_env(cls, path: Path | None = None) -> Self:
-        path = Path(path or CONFIG_FILE).resolve()
+    def from_env(cls, path: Path) -> Self:
+        """設定を読み、環境変数で上書きする。相対の worktree_root は、設定のフォルダを基準にする。"""
         if not path.is_file():
-            raise ValueError(
-                f"{path}: 設定がありません。cp config.example.toml config.toml を実行してください"
-            )
+            raise ValueError(f"{path}: 設定がありません。issue-to-pr init で作れます")
         try:
             with path.open("rb") as f:
                 data = tomllib.load(f)
@@ -72,8 +72,11 @@ class Config(Catalog):
                 value = os.environ.get(env, "").strip()
                 if value:
                     data[section][key] = value
-            return cls.model_validate(data)
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+            config = cls.model_validate(data)
+            root = Path(config.paths.worktree_root).expanduser()
+            config.paths.worktree_root = str((path.parent / root).resolve())
+            return config
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             raise ValueError(f"{path}: invalid configuration: {exc}") from exc
 
     @staticmethod

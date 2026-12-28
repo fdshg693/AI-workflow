@@ -38,17 +38,19 @@ sessions = SessionManager(
     allowed_domains=config.get_allowed_domains(),
 )
 
-# Lazy singleton: config.get_api_key() raises if OPENAI_API_KEY is unset, so
-# building this at import time would make AI-free endpoints (/snapshot,
-# /command) unable to start the server without an API key.
-_client: OpenAI | None = None
 
+def _open_model() -> tuple[str, OpenAI]:
+    """Model ID and a new client for one request; the caller closes the client.
 
-def _get_client() -> OpenAI:
-    global _client
-    if _client is None:
-        _client = OpenAI(api_key=config.get_api_key(), base_url=config.get_base_url())
-    return _client
+    config.toml is read on every call, so a client is never reused across a
+    provider change. Nothing here runs at import time: AI-free endpoints
+    (/snapshot, /command) work without config.toml or an API key.
+    """
+    try:
+        model = config.resolve_model()
+    except config.ConfigError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
+    return model.id, OpenAI(api_key=model.api_key, base_url=model.base_url)
 
 
 @app.post("/sessions", status_code=201)
@@ -99,15 +101,17 @@ def run_session(session_id: str) -> RunResponse:
         raise HTTPException(status_code=400, detail=f"session {session_id} has no story to run")
 
     out_path = f"tests/generated/{story.name}.spec.ts"
-    passed, spec_path, failure_notes, run_id = orchestrator.run_story(
-        cli,
-        _get_client(),
-        config.get_model(),
-        story,
-        out_path,
-        seed_code=sessions.get_seed_code(session_id),
-        should_stop=lambda: sessions.is_stop_requested(session_id),
-    )
+    model, client = _open_model()
+    with client:
+        passed, spec_path, failure_notes, run_id = orchestrator.run_story(
+            cli,
+            client,
+            model,
+            story,
+            out_path,
+            seed_code=sessions.get_seed_code(session_id),
+            should_stop=lambda: sessions.is_stop_requested(session_id),
+        )
     return RunResponse(
         passed=passed, spec_path=spec_path, failure_notes=failure_notes, run_id=run_id
     )
@@ -119,41 +123,45 @@ def resume_session(body: ResumeRequest) -> ResumeResponse:
     # never navigated: resume_story fast-forwards it from tasks_log itself
     # (docs/roadmap/05-recording-and-resume.md), same as a fresh CliExecutor
     # never having called open() until resume_story does.
-    session_id = uuid.uuid4().hex
-    try:
-        cli = sessions.create(session_id, story=body.story)
-    except SessionLimitExceededError as exc:
-        raise HTTPException(status_code=429, detail=str(exc)) from None
-    story = sessions.get_story(session_id)
-    if story is None:
-        sessions.close(session_id)
-        raise HTTPException(status_code=400, detail="resume requires a story")
+    # The model is resolved before create(), so a configuration error leaves no
+    # session behind.
+    model, client = _open_model()
+    with client:
+        session_id = uuid.uuid4().hex
+        try:
+            cli = sessions.create(session_id, story=body.story)
+        except SessionLimitExceededError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from None
+        story = sessions.get_story(session_id)
+        if story is None:
+            sessions.close(session_id)
+            raise HTTPException(status_code=400, detail="resume requires a story")
 
-    out_path = f"tests/generated/{story.name}.spec.ts"
-    try:
-        passed, spec_path, failure_notes, run_id = orchestrator.resume_story(
-            cli,
-            _get_client(),
-            config.get_model(),
-            story,
-            out_path,
-            body.tasks_log,
-            body.resume_before_step,
-            should_stop=lambda: sessions.is_stop_requested(session_id),
+        out_path = f"tests/generated/{story.name}.spec.ts"
+        try:
+            passed, spec_path, failure_notes, run_id = orchestrator.resume_story(
+                cli,
+                client,
+                model,
+                story,
+                out_path,
+                body.tasks_log,
+                body.resume_before_step,
+                should_stop=lambda: sessions.is_stop_requested(session_id),
+            )
+        except DisallowedNavigationError as exc:
+            sessions.close(session_id)
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except CliError as exc:
+            sessions.close(session_id)
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+        return ResumeResponse(
+            session_id=session_id,
+            passed=passed,
+            spec_path=spec_path,
+            failure_notes=failure_notes,
+            run_id=run_id,
         )
-    except DisallowedNavigationError as exc:
-        sessions.close(session_id)
-        raise HTTPException(status_code=400, detail=str(exc)) from None
-    except CliError as exc:
-        sessions.close(session_id)
-        raise HTTPException(status_code=502, detail=str(exc)) from None
-    return ResumeResponse(
-        session_id=session_id,
-        passed=passed,
-        spec_path=spec_path,
-        failure_notes=failure_notes,
-        run_id=run_id,
-    )
 
 
 @app.post("/sessions/{session_id}/stop")

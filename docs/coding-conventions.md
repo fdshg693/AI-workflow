@@ -17,17 +17,28 @@ status: draft
 
 ### 規則
 
-1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow-workflows/config.toml`）。例外は `automation` で、次の注記を参照。`agentflow-workflows` は他リポジトリから使う CLI なので、作業先・ユーザー共通の設定を先に探す（解決順は [agentflow の設定とログの場所](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）。
+1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow-workflows/config.toml`）。例外は `automation` で、次の注記を参照。他のリポジトリから使うものは、clone の外の設定を先に探す（次の「clone の外の設定」）。
 2. **Git 管理するのは見本の `config.example.toml` だけ。** 実ファイル `config.toml` は gitignore する（ルートの [`.gitignore`](../.gitignore) で一括指定済み）。見本はそのまま `cp` すれば動く値で埋め、各キーにコメントで意味・選べる値・既定値を書く。
 3. **モデル ID・プロバイダ・エンドポイントはコードに直書きしない。** `MODEL = "gpt-..."` のような定数や、`os.environ.get("X_MODEL", "sonnet")` のフォールバック値も直書きに当たる。値は `config.toml` にだけ書き、コードは設定から受け取る。
 4. **コードやラベル・TODO ファイルからは、カタログのエイリアスで指す。** 実 ID（`claude-opus-5-6` など）への対応は設定ファイルの `[models.<alias>]` に書く。モデルを差し替えるときは設定ファイル 1 か所を直せば済むようにする。
 5. **既定モデルは設定ファイルの `default` で決める。** コード側に既定モデルを持たない。
 6. **秘密情報は設定ファイルに書かない。** API キー・トークン・秘密鍵のパスは `.env`（見本は `.env.example`）か環境変数から読む。`config.toml` に秘密情報らしきキー（`*_key`、`*_token`、`*_secret`）があれば読み込み時にエラーで止める。
-7. **`config.toml` が無いときは、黙って見本を読まずにエラーで止める。** メッセージには探したパスと `cp config.example.toml config.toml` の手順を出す。
+7. **`config.toml` が無いときは、黙って見本を読まずにエラーで止める。** メッセージには探したパスと、作り方（`cp config.example.toml config.toml`。`init` があるものは `init`）を出す。
 
-**例外（automation）:** `automation` はモデルを扱わないため、設定を YAML にする（`config/timer.yaml`・`config/github-issue.yaml`、見本はそれぞれ `*.example.yaml`）。モデルを扱う `issue-to-pr` だけが `config.toml` を使う。
+**例外（automation）:** `automation` はモデルを扱わないため、設定を YAML にする（`config/timer.yaml`・`config/github-issue.yaml`、見本はそれぞれ `*.example.yaml`）。モデルを扱う `issue-to-pr` だけが `config.toml` を使う。設定は自動で探さず、必ずパスで受け取る。`timer sync` は YAML に無い登録を消すので、違う YAML を拾うと動いているジョブが消えるため。
 
 Cursor のプランナーが子エージェント用に選ぶモデルは、SDK の利用可能モデル一覧から選ぶためカタログ外も許容する。
+
+### clone の外の設定
+
+他のリポジトリから使うもの（`agentflow-workflows`・`site-review`・`claude-docker`・`issue-to-pr`）は、次のようにする。
+
+- 探す順は、`--config` → 環境変数 → 作業先の Git ルートの `.<名前>/` → `~/.config/<名前>/`（`XDG_CONFIG_HOME` に従う）→ clone の中。最初に見つかった 1 つを使う。
+- **他人が書けるリポジトリを対象にするもの（`claude-docker`・`issue-to-pr`）は、作業先の設定と `.env` を読まない。** コミットされた設定で、任意のコマンドが動いたり、費用の上限が変わったりするため。
+- 新しく作るものは、使った設定の場所を起動時に標準エラーへ 1 行出し、見本を写す `init` を持つ。`init` は、既にあれば上書きせずに止まり、秘密情報を書かず、ほかの設定との優先順位が変わるときは知らせる。
+- 作業先に作るフォルダには、中身が `*` の `.gitignore` を置く。作業先の `.gitignore` は触らない。
+
+`agentflow-workflows` の詳しい順は [agentflow の設定とログの場所](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)、`site-review` は [README](../site-review/README.md#設定の場所)。
 
 ### 設定の分け方
 
@@ -122,7 +133,8 @@ max_budget_usd = 5.0
 - ログに API キーやトークンを出さない。設定の表示でも秘密情報は有無だけを出す。
 - 反復するワークフローは起動ごとに実行 ID を振り、1 呼び出し 1 行のログと、起動単位の記録（条件・状態の推移・終わり方）をその ID で結ぶ。
 - ログは `logs/`、状態（SQLite 等）は `data/` に置く。どちらも gitignore 済み。相対パスはワークフローのディレクトリ基準で解決する。
-  - 例外: `automation` の時刻トリガーの履歴は、設定 YAML がどこにあっても無関係なフォルダに書かないよう、状態とログをまとめて YAML と同じフォルダの `timer-history/` に置く（`history_dir` で変更でき、見本は `../data/timer`）。
+  - 例外: `site-review` の記録は、どこから起動しても同じ台帳が続くよう、端末に 1 か所の場所に置く（[記録の扱い](../site-review/README.md#記録の扱い)）。
+  - 例外: `automation` の時刻トリガーの履歴は、設定 YAML がどこにあっても無関係なフォルダに書かないよう、状態とログをまとめて YAML と同じフォルダの `timer-history/` に置く（`history_dir` で変更でき、見本は `data/timer`）。
 
 ## 8. テスト
 
@@ -136,11 +148,3 @@ max_budget_usd = 5.0
 - ワークフローごとに `AGENTS.md`（または `README.md`）と、`@./AGENTS.md` だけを書いた `CLAUDE.md` を置く。
 - `AGENTS.md` には、セットアップ手順（`cp config.example.toml config.toml`、`cp .env.example .env`）、実行コマンド、設定キーの説明への導線を書く。設定キーの詳細は見本ファイルのコメントを正とし、二重に書かない。
 - 新しいワークフローを足したら [README](../README.md) の一覧に追加する。
-
-## 既存コードの移行
-
-2026-11-20 時点で残る食い違いは次のとおり。次に手を入れるときに揃える。
-
-| ワークフロー     | 現状                                                                                      | 揃え方                                         |
-| ---------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `playwright-app` | `scripts/vertical_slice/config.py` に既定モデル ID を直書きし、環境変数でも実 ID を受ける | カタログと見本設定を設け、エイリアスで指定する |

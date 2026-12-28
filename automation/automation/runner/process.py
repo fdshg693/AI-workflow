@@ -6,7 +6,7 @@ import contextlib
 import os
 import signal
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -32,11 +32,15 @@ def run_command(
     cwd: Path | None = None,
     timeout_seconds: float | None = None,
     handle_sigterm: bool = False,
+    extra_path: Sequence[Path] = (),
 ) -> RunResult:
-    """シェルを使わず同期実行する。タイムアウト時は子プロセスも終了する。"""
+    """シェルを使わず同期実行する。タイムアウト時は子プロセスも終了する。
+
+    ``extra_path`` は、実行ファイルの検索と子プロセスの両方で PATH の先頭に加える。
+    """
     stopped = False
     # 子孫が出力ハンドルを継承しても終了待ちがパイプの EOF に依存しない。
-    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+    with _path_prepended(extra_path), TemporaryFile() as stdout, TemporaryFile() as stderr:
         try:
             if os.name == "nt":
                 from .process_windows import run_in_job
@@ -59,6 +63,25 @@ def run_command(
             timed_out=returncode is None,
             stopped=stopped,
         )
+
+
+@contextlib.contextmanager
+def _path_prepended(directories: Sequence[Path]) -> Iterator[None]:
+    """自分の PATH を一時的に変える。Windows の実行ファイルの検索は、子に渡す環境ではなく親の PATH を見る。"""
+    if not directories:
+        yield
+        return
+    previous = os.environ.get("PATH")
+    os.environ["PATH"] = os.pathsep.join(
+        [*map(str, directories), *([previous] if previous else [])]
+    )
+    try:
+        yield
+    finally:
+        if previous is None:
+            del os.environ["PATH"]
+        else:
+            os.environ["PATH"] = previous
 
 
 def _run_posix(

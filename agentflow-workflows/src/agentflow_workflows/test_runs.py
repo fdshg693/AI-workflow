@@ -52,6 +52,26 @@ def test_list_newest_first_and_filters(tmp_path, capsys):
     assert "bbbb" in out and "aaaa" not in out
 
 
+@pytest.mark.parametrize(("cost", "shown"), [(0.01, "$0.0100"), (None, "-")])
+def test_totals_of_a_running_run(tmp_path, capsys, cost, shown):
+    """終わるまで meta.json に合計は無いので、反復の記録から出す。"""
+    run_id = "20261201T000000Z-todo_runner-aaaa"
+    recorder, log_file = make_run(tmp_path, run_id)
+    meta_path = recorder.run_dir / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta |= {"finished_at": None, "totals": {"iterations": 0, "cost_usd": None, "usage": {}}}
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    result_path = recorder.iteration_dir(1) / "result.json"
+    result = json.loads(result_path.read_text(encoding="utf-8")) | {"cost_usd": cost}
+    result_path.write_text(json.dumps(result), encoding="utf-8")
+    capsys.readouterr()
+
+    _, out, _ = run_cli(capsys, "show", run_id, "--log-file", str(log_file))
+    assert f"合計: 反復 1  コスト {shown}" in out
+    _, out, _ = run_cli(capsys, "list", "--log-file", str(log_file), "--json")
+    assert json.loads(out)[0]["cost_usd"] == cost
+
+
 def test_list_empty(tmp_path, capsys):
     code, out, _ = run_cli(capsys, "list", "--log-file", str(tmp_path / "agent.jsonl"))
     assert code == 0 and "実行記録がありません" in out

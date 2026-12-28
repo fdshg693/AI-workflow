@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -96,6 +97,8 @@ class TimerConfig(BaseModel):
     history_dir: Path = Path("timer-history")
     keep_runs: int = Field(default=100, ge=1, strict=True)
     on_change: OnChange | None = None
+    extra_path: list[Path] = Field(default_factory=list)
+    """ジョブと ``on_change`` の PATH の先頭に加えるフォルダ。"""
 
     @field_validator("history_dir", mode="before")
     @classmethod
@@ -103,6 +106,17 @@ class TimerConfig(BaseModel):
         if isinstance(value, str) and not value.strip():
             raise ValueError("history_dir は空にできません")
         return value
+
+    @field_validator("extra_path")
+    @classmethod
+    def _check_extra_path(cls, value: list[Path]) -> list[Path]:
+        directories = [path.expanduser() for path in value]
+        for path in directories:
+            if not path.is_absolute():
+                raise ValueError(f"extra_path は絶対パスか ~/ で始まるパスにしてください: {path}")
+            if os.pathsep in str(path):
+                raise ValueError(f"extra_path は 1 要素に 1 フォルダを書いてください: {path}")
+        return directories
 
     @model_validator(mode="after")
     def _check_unique_names(self) -> TimerConfig:

@@ -12,6 +12,7 @@ poll は起動前に ``record_attempt_start`` を呼ぶ。既に記録済み（�
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,23 @@ from pathlib import Path
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def read_attempts(db_path: Path) -> list[dict]:
+    """全件の試行記録を新しい順に返す。DB が無ければ空。
+
+    ``AttemptStore`` と違って読むだけで開き、フォルダ・DB・表を作らない。
+    """
+    if not db_path.exists():
+        return []
+    uri = db_path.absolute().as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT issue_number, started_at, finished_at, success, detail, log_file "
+            "FROM attempts ORDER BY started_at DESC, issue_number DESC"
+        )
+        return [dict(row) for row in rows]
 
 
 class AttemptStore:

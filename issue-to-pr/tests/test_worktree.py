@@ -6,10 +6,7 @@ from pathlib import Path
 import pytest
 
 from issue_to_pr import worktree
-from issue_to_pr.config import ISSUE_TO_PR_ROOT, Config
 from issue_to_pr.git_target import GitError, Target
-
-EXAMPLE = ISSUE_TO_PR_ROOT / "config.example.toml"
 
 
 def test_cleanup_removes_when_not_keeping(monkeypatch) -> None:
@@ -31,33 +28,13 @@ def test_cleanup_keeps_without_removing(monkeypatch) -> None:
     assert removed == []
 
 
-def test_default_worktree_root_is_a_sibling_of_the_umbrella() -> None:
-    # workflow/issue-to-pr から 3 つ上が C/ で、その下の ai-worktrees（アンブレラの外）に解決する。
-    umbrella = ISSUE_TO_PR_ROOT.parents[1]
-    default = Config.from_env(EXAMPLE).paths.worktree_root
-
-    resolved = worktree.resolve_worktree_root(default, umbrella)
-
-    assert resolved == umbrella.parent / "ai-worktrees"
-    assert not resolved.is_relative_to(umbrella)
-
-
-def test_default_worktree_root_is_outside_the_workflow_checkout() -> None:
-    default = Config.from_env(EXAMPLE).paths.worktree_root
-    resolved = worktree.resolve_worktree_root(default, ISSUE_TO_PR_ROOT.parent)
-    assert resolved == ISSUE_TO_PR_ROOT.parents[2] / "ai-worktrees"
-
-
-def test_worktree_root_inside_the_target_is_rejected() -> None:
-    umbrella = ISSUE_TO_PR_ROOT.parents[1]
-    with pytest.raises(GitError, match="outside the target"):
-        worktree.resolve_worktree_root("../../ai-worktrees", umbrella)
-
-
-def test_worktree_root_is_relative_to_the_package_not_the_cwd(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    resolved = worktree.resolve_worktree_root("custom", tmp_path / "target")
-    assert resolved == (ISSUE_TO_PR_ROOT / "custom").resolve()
+def test_worktree_root_inside_the_target_is_rejected(tmp_path) -> None:
+    target = tmp_path / "target"
+    for inside in (target, target / "trees", tmp_path / "x" / ".." / "target" / "trees"):
+        with pytest.raises(GitError, match="outside the target"):
+            worktree.resolve_worktree_root(str(inside), target)
+    outside = tmp_path / "target-trees"
+    assert worktree.resolve_worktree_root(str(outside), target) == outside.resolve()
 
 
 def test_docker_patch_is_committed_in_a_temporary_index(tmp_path):

@@ -3,7 +3,7 @@
 - agentflow-cli
 ---
 name: agentflow-cli
-description: 任意のリポジトリで `agentflow-workflows` CLI（旧名 `agentflow`）を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
+description: 任意のリポジトリで `agentflow-workflows` CLI（旧名 `agentflow`）を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、「プランを作って完了まで進めて」「このプランを最後まで実装して」と agentflow で頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner・plan_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
 # 前提条件: `agentflow-workflows` コマンドが PATH 上にあり、config.toml が用意済みであること（アンブレラのルートで `uv tool install --editable "workflow/agentflow-workflows[claude]"`）。このスキルはインストール・設定の作成は一切行わない
 # API キーの要否は使うコアによって違うので requires_env は none（ログイン認証で動くコアもある）
 # このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
@@ -17,5 +17,63 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.9
+  version: 1.4.1
+---
+
+- automation-cli
+---
+name: automation-cli
+description: コマンドを決まった時刻や間隔で自動実行する `automation` CLI の使い方を説明する。Windows タスクスケジューラ・macOS LaunchAgent・Linux（WSL）の systemd タイマーに、1 つの YAML から登録する。「毎朝このスクリプトを動かして」「30 分ごとに実行したい」「定期ジョブが動いていないので調べて」「ジョブが失敗したら知らせてほしい」「定期実行を止めて」と頼まれたとき、`timer sync` で既存の登録が消えないかを確かめたいときに使う。GitHub の ISSUE をきっかけにコマンドを起動できるかの案内も含む。Claude Code の会話内の繰り返しやクラウドの定期実行、cron の直接の編集、automation 自体の改善は対象外。
+# 前提条件: `automation` が PATH 上にあり、timer.yaml が用意済みであること（`skill-tools tools install automation`、`automation init`）。このスキルはインストール・設定の作成は一切行わない
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: automation
+  requires_env: none
+  dependencies: none
+  requires_install: uv tool install --editable workflow/automation
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: automation CLI でコマンドを定期実行し、登録の変化を確かめ、失敗を調べる
+  version: 1.0.1
+---
+
+- issue-to-pr-cli
+---
+name: issue-to-pr-cli
+description: GitHub の ISSUE 1 件を Docker の中の Claude に実装させ、PR にする `issue-to-pr` CLI の使い方を説明する。手動の 1 件、ラベルを付けた ISSUE を `automation issue poll` で 1 回だけ処理すること、定期実行に載せることを順に扱う。「この ISSUE を自動で PR にして」「ラベルを付けたら PR が作られるようにしたい」「ISSUE を見張って自動で対応させたい」「自動対応が失敗したので調べて」「試行済みの ISSUE をやり直したい」と頼まれたとき、`issue-to-pr`・`claude-docker`・`automation` の設定のどこが足りないかを確かめたいときに使う。今の会話の中で ISSUE を直接実装すること、ISSUE と関係ない定期実行（automation-cli を使う）、これらの CLI 自体の改善は対象外。
+# 前提条件: `issue-to-pr`・`claude-docker`（ラベルから起動するなら `automation` も）が PATH 上にあり、Docker・gh のログイン・設定・API キーが用意済みであること。このスキルはインストール・設定の作成は一切行わない
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: issue-to-pr, claude-docker, automation
+  requires_env: ANTHROPIC_API_KEY
+  dependencies: docker, gh, git
+  requires_install: uv tool install --editable workflow/issue-to-pr, uv tool install --editable workflow/claude-docker, uv tool install --editable workflow/automation
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
+  version: 1.1.0
+---
+
+- site-review-cli
+---
+name: site-review-cli
+description: Web サイトを巡回して画面つきの地図（HTML）を作り、移動の分かりやすさとデザインを AI で評価する `site-review` CLI の使い方を説明する。「このサイトの画面を一覧にして」「サイトの地図を作って」「リンク切れや迷いやすい所を探して」「サイトのデザインを評価して」「指摘を直したので、直ったか確かめて」と頼まれたとき、課金される操作とされない操作を区別したいとき、site-review の終了コードやレポートの読み方に迷うときに使う。決まった操作が動くかのテスト（E2E テスト）と、site-review 自体の改善は対象外。
+# 前提条件: `site-review` と `playwright-cli` が PATH 上にあること（`skill-tools tools install site-review`）。`run` には設定ファイルも要る。このスキルはインストール・設定の作成は一切行わない
+# ANTHROPIC_API_KEY が無ければ claude CLI のログインを使うので、requires_env は none
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: site-review
+  requires_env: none
+  dependencies: playwright-cli
+  requires_install: uv tool install --editable workflow/site-review
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: site-review CLI でサイトの地図を作り、評価し、直ったかを確かめる流れと結果の読み方
+  version: 1.0.1
 ---

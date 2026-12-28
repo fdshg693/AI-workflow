@@ -1,4 +1,4 @@
-"""``automation issue`` の poll / attempts list・show・reset。引数の処理と表示だけを持つ。"""
+"""``automation issue`` の poll（下見を含む） / attempts list・show・reset。引数の処理と表示だけを持つ。"""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ import typer
 import yaml
 
 from .attempts import AttemptStore, read_attempts
-from .config import load_config
+from .config import GithubIssueConfig, load_config
 from .github import GitHubError
+from .poll import Preview, preview
 from .poll import poll as poll_once
 
 app = typer.Typer(
@@ -43,11 +44,52 @@ def _outcome(attempt: dict) -> str:
     return f"{'成功' if attempt['success'] else '失敗'} / {attempt['detail']}"
 
 
+def _preview_line(loaded: GithubIssueConfig, item: Preview) -> str:
+    target = f"#{item.issue_number} (label={item.label})"
+    if item.outcome == "launch":
+        return f"[dry-run] 起動する: {target}"
+    reasons = {
+        "unauthorized": f"未認可（ラベルを付けた人: {item.actor or '不明'}）",
+        "attempted": "試行済み",
+        "limit": f"1 周期の上限（{loaded.max_issues_per_cycle} 件）に達したため次回以降",
+    }
+    return f"[dry-run] 飛ばす: {target} {reasons[item.outcome]}"
+
+
+def _dry_run(config: Path) -> None:
+    launches = skips = 0
+    try:
+        loaded = load_config(config)
+        for item in preview(loaded):
+            if item.outcome == "invalid":
+                typer.echo(
+                    f"警告: 不正な ISSUE 番号を含む検索結果をスキップします (label={item.label})",
+                    err=True,
+                )
+                continue
+            if item.outcome == "launch":
+                launches += 1
+            else:
+                skips += 1
+            typer.echo(_preview_line(loaded, item))
+    except (OSError, ValueError, yaml.YAMLError, GitHubError, sqlite3.Error) as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"[dry-run] 起動する {launches} 件 / 飛ばす {skips} 件（ラベルごと）")
+
+
 @app.command()
 def poll(
     config: Path = typer.Option(..., "--config", help="ISSUE トリガーの設定YAMLのパス"),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="起動する ISSUE と飛ばす ISSUE を理由つきで表示するだけ（起動も記録もしない）",
+    ),
 ) -> None:
     """1 周期分だけ ISSUE を検知し、認可された未試行の ISSUE のコマンドを起動して終了する。"""
+    if dry_run:
+        _dry_run(config)
+        return
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout
     )

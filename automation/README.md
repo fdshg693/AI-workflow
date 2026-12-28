@@ -196,13 +196,29 @@ GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコ�
 
 ```powershell
 $issue = 'workflow/automation/config/github-issue.yaml'
+uv run --locked automation issue poll --dry-run --config $issue
 uv run --locked automation issue poll --config $issue
 uv run --locked automation issue attempts list --config $issue
 uv run --locked automation issue attempts show --config $issue 12
 uv run --locked automation issue attempts reset --config $issue 12
 ```
 
-`poll` は 1 周期だけ処理して終了する。`attempts list` は試行の記録を新しい順に、この端末のローカル時刻で表示する（番号・開始時刻・結果。読むだけで、フォルダや DB を作らない）。ログのパスは `attempts show` で見る。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
+`poll` は 1 周期だけ処理して終了する。route のコマンドを起動するので、先に `poll --dry-run`（下見）で中身を確かめられる。下見は、次の `poll` で起動する ISSUE と、飛ばす ISSUE（未認可・試行済み・1 周期の上限）を理由つきで表示する。コマンドは起動せず、試行も記録せず、フォルダや DB も作らない。
+
+```text
+[dry-run] 起動する: #12 (label=tool:claude-code)
+[dry-run] 飛ばす: #13 (label=tool:claude-code) 未認可（ラベルを付けた人: outsider）
+[dry-run] 飛ばす: #9 (label=tool:claude-code) 試行済み
+[dry-run] 飛ばす: #14 (label=tool:claude-code) 1 周期の上限（1 件）に達したため次回以降
+[dry-run] 起動する 1 件 / 飛ばす 3 件（ラベルごと）
+```
+
+- 下見の結果は、その時点のもの。`poll` までにラベルや ISSUE が変わったり、別の `poll` が動いたりすれば変わる。
+- 「起動する」は ISSUE を選ぶ判定だけを表す。route の実行ファイルや `--checkout` のパスは確かめない。見本の `/path/to/issue-to-pr` が残っていても「起動する」と出て、`poll` では起動に失敗し、試行済みになる。
+- 認可はラベルごとなので、1 つの ISSUE が、あるラベルでは「未認可」、別のラベルでは「起動する」と出ることがある。
+- 下見は、上限に達した後の ISSUE も `gh` で判定する。ラベルの付いた ISSUE が多いと時間がかかる。そこで `gh` が失敗すると、`poll` は成功するのに下見だけが終了コード 1 で終わることがある。途中で失敗した下見は、それまでの行を残し、最後の集計の行を出さない。
+
+`attempts list` は試行の記録を新しい順に、この端末のローカル時刻で表示する（番号・開始時刻・結果。読むだけで、フォルダや DB を作らない）。ログのパスは `attempts show` で見る。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
 
 周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する)・[macOS](#macos-で登録する)・[Linux](#linux-で登録する) の手順と同じ。
 

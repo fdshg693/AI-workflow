@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順。1 つが 1 コミット
   attempts-list: done # 読むだけで記録を開く口と、attempts list
-  poll-dry-run: todo # 判定を本番と共有し、poll --dry-run を足す
+  poll-dry-run: done # 判定を本番と共有し、poll --dry-run を足す
   update-skills: todo # issue-to-pr の README と使い方スキルを合わせる
   wrap-up: todo
 ---
@@ -145,3 +145,5 @@ steps: # 上から実行順。1 つが 1 コミット
 - [ ] `attempts show` は、ヘルプに「読み取り専用」とあるが、DB が無いとフォルダと DB を作る（プラン作成時）
 
 ## 完了記録
+
+- poll-dry-run の確認（2026-12-28）: `workflow/automation/tests` は 235 passed・61 skipped。`fdshg693/issue-to-pr-trial` の #2 で、引数を表示するだけの route を使い、下見で「起動する」（`data/` はできない）→ `poll` が同じ #2 を起動して成功 → `attempts list` に「成功」→ 再下見で「試行済み」を確かめた。計画との差分は無い。

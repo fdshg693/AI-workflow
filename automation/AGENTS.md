@@ -127,6 +127,8 @@ OS のバックエンドは「今の登録一覧（`registrations`）」と「1 
 - `automation issue poll --config <yaml>` が 1 周期だけ処理して終了する。周期の起動はタイマーのジョブに任せる（見本は `timer.example.yaml` の `github-issue-poll`）。
 - 1 周期の流れ: routes の順にラベルで open の ISSUE を検索する → ラベルを最後に付けたユーザーを認可する（`allowed_logins`、空なら collaborator）→ 未認可なら飛ばす（試行記録は作らない）→ 試行開始を原子的に記録する → route の `CommandSpec` を runner で同期実行する → 終了コード・ログ・タイムアウトを記録する。
 - 試行記録は ISSUE 番号がキーで、1 ISSUE につき 1 回だけ起動する。複数のラベルが付いていても、routes の先頭に近い route だけが起動する。
+- `poll --dry-run`（下見）は、本番と同じ関数（番号の検証・認可・試行済み）で判定し、起動も記録もしない。試行の記録は読むだけで開き、フォルダや DB を作らない。本番と違い、上限に達した後も残りの ISSUE と route を判定する（起動する ISSUE は変わらない）。起動する・試行済み・上限と決まった ISSUE は後の route では出さず、未認可はラベルごとに出す。判定を変えるときは、本番と下見の両方に効く所で変える。
+- ISSUE の検索は `gh issue list` の既定のままで、1 つのラベルにつき新しい 30 件までしか返らない。試行済みで open のままの ISSUE が 30 件を超えると、それより古い ISSUE は起動されない。下見も同じ検索を使う。
 - `max_issues_per_cycle` は起動を試みた件数で数える。未認可や試行済みの ISSUE は数えない。
 - GitHub は読み取りだけを行う（`gh issue list`、`gh api` の events と collaborators）。コメントやラベルの書き込みはしない。未対応ラベルへの返信もない。ラベルの意味は route の先のアクションが決める。
 - 1 つの設定は 1 つのリポジトリを監視する。複数のリポジトリは設定ファイルを分け、timer のジョブを増やす。試行記録の DB（`state_db_path`）もリポジトリごとに分ける。ISSUE 番号だけをキーにしているため、同じ DB を複数のリポジトリで共有すると衝突する。
@@ -148,8 +150,8 @@ OS のバックエンドは「今の登録一覧（`registrations`）」と「1 
 | `github.py`    | `gh` 呼び出し（読み取りだけ）。共通の `_run_gh` と `GitHubError`                                     |
 | `authorize.py` | ラベル付与者の認可                                                                                   |
 | `attempts.py`  | SQLite の試行記録（スキーマは旧 issue-agent と同じ。既存の `state.db` を引き継げる）                 |
-| `poll.py`      | 1 周期の検知 → 認可 → 試行記録 → runner での起動 → 結果の記録                                        |
-| `cli.py`       | `poll`・`attempts` の `list`・`show`・`reset`                                                        |
+| `poll.py`      | 1 周期の検知 → 認可 → 試行記録 → runner での起動 → 結果の記録。同じ判定を使う下見                    |
+| `cli.py`       | `poll`（`--dry-run`）・`attempts` の `list`・`show`・`reset`                                         |
 
 ## 新しいトリガーを追加する
 

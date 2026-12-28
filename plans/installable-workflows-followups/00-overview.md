@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-automation-tests-and-example: done
-  02-issue-to-pr-messages: todo
+  02-issue-to-pr-messages: in-progress
   03-windows-scheduler-check: todo
   04-main-links: todo # main へのマージを待つ
   05-linux-scheduler-check: todo # WSL の clone の更新を待つ。最後の 1 件だけ課金あり

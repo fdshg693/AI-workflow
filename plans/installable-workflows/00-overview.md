@@ -7,7 +7,7 @@ steps: # 上から実行順
   03-automation: done
   04-issue-to-pr-install: done
   05-issue-to-pr-skill: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # ワークフローを別の環境に入れて使えるようにする 実装プラン - 概要

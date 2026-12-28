@@ -123,6 +123,16 @@ def event(event_type, **data):
     )
 
 
+def tool_done(call_id, *, success=True, result=None, error=None):
+    return event(
+        "tool.execution_complete",
+        tool_call_id=call_id,
+        success=success,
+        result=None if result is None else SimpleNamespace(content=result),
+        error=None if error is None else SimpleNamespace(message=error),
+    )
+
+
 def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
     observed = []
     request = replace(agent_request, on_event=observed.append)
@@ -131,7 +141,17 @@ def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
         event(
             "assistant.usage", model="actual", input_tokens=5, output_tokens=7, finish_reason=None
         ),
-        event("tool.execution_start", tool_name="view"),
+        event(
+            "tool.execution_start",
+            tool_call_id="t1",
+            tool_name="view",
+            arguments={"path": "a.py"},
+        ),
+        event("tool.execution_start", tool_call_id="t2", tool_name="grep", arguments=None),
+        # 呼び出しと違う順で終わる。失敗では result も付くことがある
+        tool_done("t2", success=False, result="long", error="denied"),
+        tool_done("t1", result="body"),
+        tool_done("t3"),
         event("assistant.turn_start"),
         event(
             "assistant.usage", model="actual", input_tokens=3, output_tokens=2, finish_reason="stop"
@@ -151,9 +171,21 @@ def test_session_arguments_fresh_runs_and_usage(sdk, agent_request):
     assert result.extra == {"finish_reason": "stop"}
     assert [(e.kind, e.text) for e in observed if e.kind != "session"] == [
         ("tool", "view"),
-        ("text", "hello"),
-        ("text", " world"),
+        ("tool", "grep"),
+        ("tool_result", "grep"),
+        ("tool_result", "view"),
+        ("tool_result", "（不明なツール）"),
+        ("text", "hello world"),
         ("result", "completed"),
+    ]
+    assert [e.data for e in observed if e.kind == "tool"] == [
+        {"input": {"path": "a.py"}},
+        {"input": None},
+    ]
+    assert [e.data for e in observed if e.kind == "tool_result"] == [
+        {"output": "denied", "is_error": True},
+        {"output": "body", "is_error": False},
+        {"output": "", "is_error": False},
     ]
     assert sdk.starts == [(None, True)]
     args = sdk.creates[0]
@@ -274,6 +306,74 @@ def test_external_timeout_aborts_stalled_session_and_stops_client(sdk, agent_req
     assert sdk.session.abort_calls == sdk.stop_calls == 1
     assert sdk.session.send_cancelled
     assert sdk.session.on_event is None
+
+
+def delta(message_id, text):
+    return event("assistant.message_delta", message_id=message_id, delta_content=text)
+
+
+@pytest.mark.parametrize(
+    ("last_event", "send_error", "status", "reason"),
+    [
+        (event("assistant.turn_start"), None, "limit_exceeded", "max_turns"),
+        (event("session.error"), None, "failed", "session.error"),
+        (None, RuntimeError("opaque"), "failed", "send_error"),
+    ],
+)
+def test_partial_text_is_emitted_once_before_result(
+    sdk, agent_request, last_event, send_error, status, reason
+):
+    observed = []
+    sdk.session.pending_send = send_error is None
+    sdk.session.send_error = send_error
+    sdk.session.events = [
+        event("assistant.turn_start"),
+        event("assistant.turn_start"),
+        delta("m", "half"),
+        delta("m", " way"),
+        *([last_event] if last_event else []),
+    ]
+    result = anyio.run(CORE.run, replace(agent_request, on_event=observed.append))
+    assert (result.status, result.terminal_reason) == (status, reason)
+    assert result.text == "half way"
+    assert [(e.kind, e.text) for e in observed if e.kind != "session"] == [
+        ("text", "half way"),
+        ("result", reason),
+    ]
+
+
+def test_partial_text_is_emitted_once_before_abort_on_timeout(sdk, agent_request):
+    observed = []
+    sdk.session.pending_send = True
+    sdk.session.events = [delta("m", "half"), delta("m", " way")]
+    seen_at_abort = []
+    original_abort = sdk.session.abort
+
+    async def abort():
+        seen_at_abort.extend(e.text for e in observed if e.kind == "text")
+        await original_abort()
+
+    sdk.session.abort = abort
+
+    async def run():
+        with pytest.raises(TimeoutError), anyio.fail_after(0.1):
+            await CORE.run(replace(agent_request, on_event=observed.append))
+
+    anyio.run(run)
+    assert seen_at_abort == ["half way"]
+    assert [(e.kind, e.text) for e in observed if e.kind != "session"] == [("text", "half way")]
+
+
+def test_message_with_empty_content_emits_streamed_text(sdk, agent_request):
+    observed = []
+    sdk.session.events = [
+        delta("m", "only "),
+        delta("m", "deltas"),
+        event("assistant.message", message_id="m", content=""),
+        event("assistant.message", message_id="n", content=""),
+    ]
+    anyio.run(CORE.run, replace(agent_request, on_event=observed.append))
+    assert [e.text for e in observed if e.kind == "text"] == ["only deltas"]
 
 
 def test_send_failure_and_session_error_are_failures(sdk, agent_request):

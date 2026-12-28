@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
@@ -13,9 +13,13 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 if TYPE_CHECKING:
     from agentflow.common.validate import Checker
 
-Access = Literal["read-only", "workspace-write"]
+# full は、そのマシンの利用者と同じ道具と設定（シェル、スキル、利用者とプロジェクトの設定）を渡す。使うかどうかは
+# 呼び出すワークフローがコードで決め、設定ファイルやコマンドラインからは広げられないようにする。
+Access = Literal["read-only", "workspace-write", "full"]
 Status = Literal["success", "failed", "timeout", "limit_exceeded"]
-EventKind = Literal["text", "tool", "result", "session"]
+EventKind = Literal[
+    "text", "tool", "tool_result", "result", "session", "final", "question", "answer"
+]
 # 指示や上限ではなく、サービス側の都合で失敗したときの種類。呼び出し側が「待つ・止める」を決めるのに使う。
 ErrorKind = Literal["usage_limit", "overloaded", "auth"]
 STATUSES: frozenset[str] = frozenset({"success", "failed", "timeout", "limit_exceeded"})
@@ -29,11 +33,39 @@ OptionsT = TypeVar("OptionsT")
 
 @dataclass(frozen=True)
 class AgentEvent:
-    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、result は終了の要約。"""
+    """進捗。text はエージェントの発話、tool はツール呼び出し（text にツール名）、tool_result はその結果
+    （text にツール名）、result は終了の要約。
+
+    tool の data["input"] は何に対して呼んだか。コアは受け取った入力を加工せずに渡し、共通層が 1 行の短い
+    要約（文字列）にしてから先へ流す。入力が無い・空なら、共通層から先のイベントには "input" が無い。
+    tool_result の data は "output"（結果の文字列。空のこともある）と "is_error"（失敗したか）。コアが文字列にして
+    渡し、共通層が短い 1 行に縮めてから先へ流す。結果が空でも流す（届いていないことと見分けるため）。
+    result の data["status"] は AgentResult.status と同じ値。
+    final は最後の応答（AgentResult.text）。共通層が run() の後に、空でなければ 1 回だけ流す（コアは流さない）。
+    同じ文が text としても流れているので、両方を表示すると重複する。
+    question・answer は、エージェントから起動者への質問とその答え（時間切れ・取り消しを含む）。共通層が置き場
+    （common/ask.py）を見て流す（コアは流さない）。data["question"] は ask.Question、answer の data["answer"] は
+    ask.Answer。
+    """
 
     kind: EventKind
     text: str
     data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AskTool:
+    """起動者に質問するツールを配る、stdio の MCP サーバーの起動方法。コアは自分の SDK の設定の形に直して渡す。
+
+    - server / tool: MCP サーバーとツールの名前
+    - timeout_seconds: ツールの呼び出し 1 回を、コアが切らずに待つ秒数（質問の期限より長い）
+    """
+
+    server: str
+    tool: str
+    command: str
+    args: tuple[str, ...]
+    timeout_seconds: float
 
 
 @dataclass(frozen=True)
@@ -49,6 +81,10 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - timeout_seconds は共通層が強制するので、コアは見なくてよい
     - log_dir: ログディレクトリ（agent.jsonl の親）。コアが専用 home など自分の記録を置くときはこの下に置く
       （common.paths.core_home(request.log_dir, "<name>_home")）。None なら既定のログディレクトリ
+    - ask: 起動者に質問するツール。None なら渡さない。capabilities.ask が True のコアにだけ渡る
+    - answer_schema: 最後の答えの形（JSON Schema）。None なら自由文。capabilities.answer_schema が True のコアにだけ渡る
+    - denied_commands: access="full" のシェルで、コアが決めた禁止コマンドに加えて拒否するコマンド。語の並び
+      （例: ("mytool", "answer")）で、並びの先頭がコマンド名、残りが引数の中に続けて現れたら拒否する
     """
 
     prompt: str
@@ -66,6 +102,9 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     timeout_seconds: float | None = None
     on_event: Callable[[AgentEvent], None] | None = None
     log_dir: Path | None = None
+    ask: AskTool | None = None
+    answer_schema: Mapping[str, Any] | None = None
+    denied_commands: tuple[tuple[str, ...], ...] = ()
 
     def emit(self, kind: EventKind, text: str, **data: Any) -> None:
         if self.on_event is not None:
@@ -85,6 +124,9 @@ class AgentResult:
       （待てば直る。request.limits の超過は status="limit_exceeded" で、これとは別）、overloaded は過負荷
       （間隔を空けてやり直す）、auth は認証（待っても直らない）。見分けられないコアは None のまま
     - retry_at: usage_limit が解ける時刻（Unix 秒）。分からなければ None
+    - answer: request.answer_schema の形に合うと確かめられた答え。求めていない・得られなかったなら None
+    - answer_error: 答えを求めたのに得られなかった理由。status とは別で、作業が終わっていれば status は "success" のまま。
+      聞き直すか失敗にするかは使う側が決める（書き込む役で聞き直すと、作業が二重になることがある）
     """
 
     status: Status
@@ -99,6 +141,8 @@ class AgentResult:
     violations: tuple[str, ...] = ()
     error_kind: ErrorKind | None = None
     retry_at: int | None = None
+    answer: Any = None
+    answer_error: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in STATUSES:
@@ -107,13 +151,16 @@ class AgentResult:
 
 @dataclass(frozen=True)
 class CoreCapabilities:
-    """コアごとの能力差。各コアの動作確認状況は agentflow/AGENTS.md を参照。
+    """コアごとの能力差。各コアの動作確認状況は cores/AGENTS.md を参照。
 
     - can_disable_shell: シェル系ツールを確実に外せるか
     - protection: "pre-deny" はフック等で保護ファイルへのアクセスを事前に拒否できる。"post-check" は共通層の事後検査だけ
     - system_prompt: "native" は SDK にシステムプロンプトを渡せる。"prepend" は共通層がプロンプトの先頭に入れる
     - write_scope: request.writable_paths の外への書き込みを事前に拒否できるか。False のコアに指定すると共通層がエラーにする
     - tool_guidance: ワークフローがプロンプトに足してよい、そのコア向けのツールの使い方（1〜2 行。空でもよい）
+    - ask: request.ask の MCP サーバーをエージェントに渡せるか。False のコアに指定すると共通層がエラーにする
+    - full_access: access="full" に対応するか。False のコアに指定すると、黙って狭い権限で動かさず共通層がエラーにする
+    - answer_schema: request.answer_schema の形で答えさせられるか。False のコアに指定すると共通層がエラーにする
     """
 
     can_disable_shell: bool
@@ -121,10 +168,20 @@ class CoreCapabilities:
     system_prompt: Literal["native", "prepend"]
     tool_guidance: str = ""
     write_scope: bool = False
+    ask: bool = False
+    full_access: bool = False
+    answer_schema: bool = False
 
 
 # 契約のメソッド。サブクラスが上書きするとき、引数の名前・種類はここと同じでなければならない。
-_CONTRACT_METHODS = ("parse_config", "parse_provider", "parse_limits", "parse_options", "run")
+_CONTRACT_METHODS = (
+    "parse_config",
+    "parse_provider",
+    "parse_limits",
+    "parse_options",
+    "call_cost_cap",
+    "run",
+)
 
 
 class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
@@ -153,16 +210,33 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
       キー名と単位はコアが決め、`config.example.toml` のコメントに書く
     - parse_options: コンポーネントの `options.<name>`
 
+    call_cost_cap()（任意）
+    - 1 回の呼び出しの費用の上限（USD）を、parse_limits の戻り値から返す。複数の呼び出しを合わせた上限を守るのに使う
+    - 上限で必ず止まり、かかった額を `AgentResult.cost_usd` で返すコアだけが上書きする。既定は None（分からない）
+
     run()
     - SDK は run() の中で遅延 import し、無ければ extra 名を添えた RuntimeError にする（モジュールの import で SDK を要求しない）
     - 1 回の呼び出しは常に新しいセッション・スレッドで実行する（resume しない）
     - request.access を守る（read-only なら書き込みツールを渡さない・拒否する）。シェルを外せないなら capabilities に出す
+    - capabilities.full_access なら、access="full" でシェル・スキル・サブエージェント・Web と、利用者とプロジェクトの設定を
+      使わせる。確認待ちで止まらせず、許可していないツールは拒否する。push など外へ書き込むコマンドと
+      request.denied_commands を拒否する（うっかりを防ぐもので、安全の境界ではない）
+    - capabilities.answer_schema なら request.answer_schema の形で答えさせ、合うものだけを AgentResult.answer に入れる。
+      得られなければ answer_error に理由を入れ、それだけを理由に status を failed にしない
     - capabilities.protection == "pre-deny" なら request.protected_paths へのアクセスを事前に拒否する
     - capabilities.write_scope なら request.writable_paths の外への書き込みを事前に拒否する（読み取りは許す）
+    - capabilities.ask なら request.ask の MCP サーバーを渡し、呼び出しを ask.timeout_seconds まで待つ。
+      許可するのはこのツールだけで、ほかのツールの権限は変えない
     - capabilities.system_prompt == "native" なら request.system_prompt を SDK に渡す（"prepend" なら常に None が来る）
     - 上限（request.limits）を超えたら止めて status="limit_exceeded" を返す
     - タイムアウトは共通層が強制する。キャンセルは握りつぶさず再送出し、SDK の後始末は遮蔽したスコープで行う
     - 進捗は request.emit で流す（発話は "text"、ツール呼び出しは "tool" でツール名、終了の要約を流すなら "result"）
+    - "result" には status=（返す AgentResult.status と同じ値）を付ける。"final" は共通層が流すので、コアは流さない
+    - "tool" にはツールの入力を加工せずに input= で付ける（要約は共通層がする。無ければ None か省略）。
+      ただしファイルの差分の本文など、対象を表さない大きな中身しか無いときは、対象（パスなど）だけを渡す
+    - ツールの結果が届いたら "tool_result" をツール名で流し、output=（結果を 1 つの文字列にしたもの）と is_error= を
+      付ける。空でも流す。文字の部分をつなぎ、画像などは種類名（`[image]`）に置き換え、構造しか無い結果は JSON にする。
+      長さは縮めない（共通層がする）
     - session ID が分かれば request.emit("session", "", session_id=ID) で通知する（任意、変更時は再通知）
     - AgentResult.violations は設定しない（共通層が事後検査で入れる）。SDK 固有の情報は terminal_reason / extra に入れる
     - SDK の異常（結果が来ないなど）は status="failed" で返す。設定・認証の不備は例外でよい
@@ -214,6 +288,11 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
 
     @abstractmethod
     def parse_options(self, raw: dict, checker: Checker, key: str) -> OptionsT: ...
+
+    def call_cost_cap(self, limits: LimitsT) -> float | None:
+        """1 回の呼び出しの費用の上限（USD）。None は分からない。"""
+        del limits
+        return None
 
     @abstractmethod
     async def run(

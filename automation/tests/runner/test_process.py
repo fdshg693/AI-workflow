@@ -72,7 +72,7 @@ def test_launch_agent_sigterm_kills_child_and_grandchild(tmp_path: Path) -> None
     runner = (
         "import sys; from automation.runner import run_command; "
         "result = run_command([sys.executable, '-c', *sys.argv[1:]], handle_sigterm=True); "
-        "assert not result.timed_out and result.launch_error is None; "
+        "assert result.stopped and not result.timed_out and result.launch_error is None; "
         "sys.exit(128 - result.returncode)"
     )
     with subprocess.Popen(
@@ -112,6 +112,7 @@ def test_launch_agent_sigterm_during_popen_reaps_child(monkeypatch) -> None:
         handle_sigterm=True,
     )
     assert result.returncode == -signal.SIGTERM
+    assert result.stopped
     assert not result.timed_out
     assert children[0].returncode == -signal.SIGKILL
     with pytest.raises(ChildProcessError):
@@ -130,3 +131,13 @@ def test_launch_agent_preserves_timeout_result_and_restores_handler() -> None:
     assert result.timed_out
     assert result.returncode is None
     assert signal.getsignal(signal.SIGTERM) == previous
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals required")
+def test_child_ending_itself_with_sigterm_is_not_a_stop_request() -> None:
+    result = run_command(
+        [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
+        handle_sigterm=True,
+    )
+    assert result.returncode == -signal.SIGTERM
+    assert not result.stopped

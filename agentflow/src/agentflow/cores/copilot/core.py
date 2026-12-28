@@ -17,11 +17,12 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
-    "github-copilot-sdk がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra copilot` を実行してください"
+    "github-copilot-sdk がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra copilot`。uv tool なら `[copilot]`）"
 )
 TOKEN_ENVS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 SHELL_TOOLS = ("bash", "powershell")
@@ -191,7 +192,10 @@ class _RunState:
     model: str | None = None
     finish_reason: str | None = None
     text: str = ""
-    deltas: dict[str, list[str]] = field(default_factory=dict)
+    deltas: dict[str, list[str]] = field(default_factory=dict)  # まだ完成していない応答の断片
+    partial_emitted: bool = False
+    # 結果には ID しか無いので、呼び出しから名前を引く（並行した呼び出しは、違う順で終わることがある）
+    tool_names: dict[str, str] = field(default_factory=dict)
 
     def observe(self, event: Any, request: AgentRequest) -> tuple[Status, str] | None:
         kind, data = event.type.value, event.data
@@ -216,15 +220,26 @@ class _RunState:
             self.model = data.new_model or self.model
         elif kind == "assistant.message_delta" and not event.agent_id:
             self.deltas.setdefault(data.message_id, []).append(data.delta_content)
-            request.emit("text", data.delta_content)
         elif kind == "assistant.message" and not event.agent_id:
-            streamed = self.deltas.pop(data.message_id, None)
+            text = data.content or "".join(self.deltas.get(data.message_id, ()))
+            self.deltas.pop(data.message_id, None)
             if data.content:
                 self.text = data.content
-                if streamed is None:
-                    request.emit("text", data.content)
+            if text:
+                request.emit("text", text)
         elif kind == "tool.execution_start":
-            request.emit("tool", data.tool_name)
+            self.tool_names[data.tool_call_id] = data.tool_name
+            request.emit("tool", data.tool_name, input=data.arguments)
+        elif kind == "tool.execution_complete":
+            output = data.result.content if data.result is not None else ""
+            if not data.success and data.error is not None:
+                output = data.error.message or output
+            request.emit(
+                "tool_result",
+                self.tool_names.get(data.tool_call_id, UNKNOWN_TOOL),
+                output=output,
+                is_error=not data.success,
+            )
         elif kind == "session.idle" and getattr(data, "aborted", False) and not event.agent_id:
             return "failed", "aborted"
         elif kind == "session.error":
@@ -232,6 +247,15 @@ class _RunState:
         elif kind == "session.shutdown":
             return "failed", f"session.shutdown:{data.shutdown_type.value}"
         return None
+
+    def emit_partial(self, request: AgentRequest) -> None:
+        """完成しなかった応答を 1 回だけ流す。断片は `result()` が本文に使うので消さない。"""
+        if self.partial_emitted:
+            return
+        self.partial_emitted = True
+        for parts in self.deltas.values():
+            if text := "".join(parts):
+                request.emit("text", text)
 
     def result(self, status: Status, reason: str, session_id: str) -> AgentResult:
         partial = next(reversed(self.deltas.values()), [])
@@ -284,17 +308,26 @@ async def _send_and_observe(session: Any, request: AgentRequest) -> AgentResult:
                 else:
                     outcome = state.observe(event, request)
             tasks.cancel_scope.cancel()
+        state.emit_partial(request)
         status, reason = outcome
         needs_abort = status == "limit_exceeded" or reason == "send_error"
         request.emit("result", reason, status=status)
         return state.result(status, reason, session.session_id)
     finally:
         unsubscribe()
-        if needs_abort:
-            with anyio.move_on_after(ABORT_TIMEOUT, shield=True):
-                # コンテキスト終了時には client.stop() でランタイムを停止する。
-                with contextlib.suppress(Exception):
-                    await session.abort()
+        try:
+            # タイムアウトなどのキャンセルと例外は、上の emit_partial を通らずにここへ来る
+            state.emit_partial(request)
+        finally:
+            if needs_abort:
+                await _abort(session)
+
+
+async def _abort(session: Any) -> None:
+    with anyio.move_on_after(ABORT_TIMEOUT, shield=True):
+        # コンテキスト終了時には client.stop() でランタイムを停止する。
+        with contextlib.suppress(Exception):
+            await session.abort()
 
 
 async def _stop_client(client: Any) -> None:

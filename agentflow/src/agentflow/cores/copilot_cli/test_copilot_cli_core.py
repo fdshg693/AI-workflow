@@ -277,8 +277,58 @@ def test_run_real_output(fake):
     assert record["stdin"] == ""  # stdin はパイプにしない（プロンプトに足されるため）
     assert [e.data["session_id"] for e in fake.events if e.kind == "session"] == [sent, sent]
     kinds = [(e.kind, e.text) for e in fake.events if e.kind != "session"]
-    assert kinds[:2] == [("tool", "view"), ("text", "alpha")]
+    assert kinds[:3] == [("tool", "view"), ("tool_result", "view"), ("text", "alpha")]
+    assert [e.data for e in fake.events if e.kind == "tool"] == [
+        {"input": {"path": "/work/input.txt"}}
+    ]
+    assert [e.data for e in fake.events if e.kind == "tool_result"] == [
+        {"output": "alpha beta\n", "is_error": False}
+    ]
     assert kinds[-1][0] == "result" and kinds[-1][1].startswith("success turns=2")
+    assert fake.events[-1].data == {"status": "success"}
+
+
+def test_tool_results_are_matched_by_id_and_prefer_the_error(tmp_path):
+    """並行した呼び出しは違う順で終わり、失敗でも result が付く（どちらも CLI 1.0.129 の実機で確認）。"""
+    events = []
+    request = AgentRequest(
+        prompt="p",
+        system_prompt=None,
+        workdir=tmp_path,
+        access="read-only",
+        alias="a",
+        model_id="m",
+        limits=CopilotCliLimits(5, 1000),
+        on_event=events.append,
+    )
+    state = core_module._RunState(request, core_module.SessionUsage(tmp_path / "none"))
+    failure = {"content": "Path /x does not exist. Please provide a valid path."}
+    for kind, data in [
+        ("start", {"toolCallId": "1", "toolName": "view"}),
+        ("start", {"toolCallId": "2", "toolName": "glob"}),
+        (
+            "complete",
+            {
+                "toolCallId": "2",
+                "success": False,
+                "result": failure,
+                "error": {"message": "Path does not exist", "code": "failure"},
+            },
+        ),
+        ("complete", {"toolCallId": "1", "success": True, "result": {"content": "body"}}),
+        ("complete", {"toolCallId": "9", "success": False, "result": failure}),
+        ("complete", {}),
+    ]:
+        state.feed(json.dumps({"type": f"tool.execution_{kind}", "data": data}).encode())
+    assert [
+        (e.text, e.data["output"], e.data["is_error"]) for e in events if e.kind == "tool_result"
+    ] == [
+        ("glob", "Path does not exist", True),
+        ("view", "body", False),
+        ("（不明なツール）", failure["content"], True),
+        ("（不明なツール）", "", False),
+    ]
+    assert state.tool_failures == 2
 
 
 @posix_only
@@ -303,6 +353,7 @@ def test_exit_without_result(fake):
     assert "gh auth login" in result.extra["hint"]
     assert result.extra["returncode"] == 1
     assert "stderr=Error: No authentication" in fake.events[-1].text
+    assert fake.events[-1].data == {"status": "failed"}
 
 
 @posix_only

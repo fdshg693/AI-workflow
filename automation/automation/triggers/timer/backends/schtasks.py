@@ -13,7 +13,9 @@ from ..config import TimerJob
 from . import Change, Registered
 
 TASK_FOLDER = "Automation"
-_RUN_ARGS = ("-I", "-m", "automation.cli", "timer", "run", "--")
+SCHEDULED_OPTION = "--scheduled"
+"""タスクからの起動を手動の実行と見分けるため、登録する引数に付ける隠しオプション。"""
+_RUN_ARGS = ("-I", "-m", "automation.cli", "timer", "run", SCHEDULED_OPTION, "--")
 
 
 def task_path(name: str) -> str:

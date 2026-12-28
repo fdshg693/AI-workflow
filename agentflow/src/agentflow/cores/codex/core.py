@@ -8,25 +8,25 @@
 - タイムアウトは共通層が thread_start からターン完了までをまとめて強制する。
   キャンセルされたら、遮蔽したスコープでターンの interrupt と app-server の終了をする
 
-実 API での確認範囲（2026-11-25、openai-codex 0.172.0）は agentflow/AGENTS.md を参照。
+実 API での確認範囲（2026-11-25、openai-codex 0.172.0）は cores/AGENTS.md を参照。
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 import anyio
 
-from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
+from agentflow.common.interface import AgentRequest, AgentResult, AskTool, Core, CoreCapabilities
 from agentflow.common.paths import core_home
+from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
-    "openai-codex がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra codex` を実行してください"
+    "openai-codex がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra codex`。uv tool なら `[codex]`）"
 )
 
 # thread.turn(effort=) に渡せる値（openai_codex.generated.v2_all.ReasoningEffort）。
@@ -63,8 +63,11 @@ class CodexOptions:
     effort: str | None = None
 
 
-def thread_config(access: str) -> dict[str, Any]:
-    """thread_start(config=) に渡す上書き。書き込みは作業ディレクトリだけ（/tmp・$TMPDIR を外す）。"""
+def thread_config(access: str, ask: AskTool | None = None) -> dict[str, Any]:
+    """thread_start(config=) に渡す上書き。書き込みは作業ディレクトリだけ（/tmp・$TMPDIR を外す）。
+
+    ask を渡すと、質問ツールの MCP サーバーを足す。
+    """
     config: dict[str, Any] = {
         "features": {name: False for name in DISABLED_FEATURES},
         "web_search": "disabled",
@@ -76,6 +79,19 @@ def thread_config(access: str) -> dict[str, Any]:
             "exclude_tmpdir_env_var": True,
             "network_access": False,
         }
+    if ask is not None:
+        config["mcp_servers"] = {
+            ask.server: {
+                "command": ask.command,
+                "args": list(ask.args),
+                "tool_timeout_sec": int(ask.timeout_seconds),
+                # approval_mode = deny_all のまま、このサーバーのツールだけを許す
+                "default_tools_approval_mode": "approve",
+            }
+        }
+        # 無いとモデルは JavaScript の実行（code mode）の中から呼び、待っている間も 30 秒ごとに動いて、
+        # max_items とトークンの上限を使い切る
+        config["features"]["code_mode"] = {"direct_only_tool_namespaces": [f"mcp__{ask.server}"]}
     return config
 
 
@@ -105,12 +121,6 @@ def _value(obj: Any) -> Any:
     return getattr(obj, "value", obj)
 
 
-def _summarize(value: Any) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    text = text.replace("\n", " ")
-    return text if len(text) <= 120 else text[:117] + "..."
-
-
 def normalize_usage(total: Any) -> dict[str, int]:
     """TokenUsageBreakdown（pydantic）か dict から、int の値だけを取る。"""
     data = total.model_dump(mode="json") if hasattr(total, "model_dump") else dict(total or {})
@@ -119,8 +129,33 @@ def normalize_usage(total: Any) -> dict[str, int]:
     }
 
 
+def _tool_output(item: Any, kind: str) -> tuple[str, bool]:
+    """完了した item から、結果の文字列と、失敗したかを取る。"""
+    status = _value(getattr(item, "status", None))
+    failed = declared = status in ("failed", "declined")
+    if kind == "fileChange":
+        return str(status or ""), failed  # 差分の本文は渡さない
+    if kind == "commandExecution":
+        output = getattr(item, "aggregated_output", None) or ""
+        if exit_code := getattr(item, "exit_code", None):
+            return f"exit code {exit_code}\n{output}", True
+    elif kind == "mcpToolCall":
+        if error := getattr(item, "error", None):
+            return error.message, True
+        result = getattr(item, "result", None)
+        output = output_text(getattr(result, "content", None))
+        output = output or output_text(getattr(result, "structured_content", None))
+    else:  # dynamicToolCall
+        blocks = getattr(item, "content_items", None) or []
+        output = output_text([block.model_dump(mode="json") for block in blocks])
+        failed = failed or getattr(item, "success", None) is False
+    return output or (str(status) if declared else ""), failed
+
+
 def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
+    """item は完了時に 1 回だけ届くので、ツールの呼び出しと結果を続けて流す。"""
     kind = getattr(item, "type", None)
+    name = None
     if kind == "agentMessage":
         text = getattr(item, "text", "") or ""
         if text:
@@ -129,13 +164,22 @@ def _emit_item(item: Any, request: AgentRequest, state: TurnState) -> None:
                 state.final_text = text
             request.emit("text", text)
     elif kind == "commandExecution":
-        request.emit("tool", "exec", input=_summarize(getattr(item, "command", "")))
+        name = "exec"
+        request.emit("tool", name, input=getattr(item, "command", None))
     elif kind == "fileChange":
         paths = [getattr(c, "path", str(c)) for c in getattr(item, "changes", None) or []]
-        request.emit("tool", "apply_patch", input=_summarize(paths))
+        # changes には差分の本文も入っているので、パスだけを渡す
+        name = "apply_patch"
+        request.emit("tool", name, input=paths)
     elif kind in ("mcpToolCall", "dynamicToolCall", "collabAgentToolCall"):
-        name = getattr(item, "tool", None) or getattr(item, "name", None) or kind
-        request.emit("tool", str(name))
+        name = str(getattr(item, "tool", None) or getattr(item, "name", None) or kind)
+        # collabAgentToolCall には arguments が無く、渡した指示は prompt に入る
+        field_name = "prompt" if kind == "collabAgentToolCall" else "arguments"
+        request.emit("tool", name, input=getattr(item, field_name, None))
+    # collabAgentToolCall には、結果に当たる項目が無い
+    if name is not None and kind != "collabAgentToolCall":
+        output, is_error = _tool_output(item, kind)
+        request.emit("tool_result", name, output=output, is_error=is_error)
 
 
 async def monitor(handle: Any, limits: CodexLimits, request: AgentRequest) -> TurnState:
@@ -246,6 +290,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             "ただしこの環境ではファイルを読む・探す手段がシェルしかないので、読み取り専用のコマンド"
             "（cat / sed -n / ls / rg など）に限って使ってよい。ファイルの作成・編集は apply_patch だけで行う。"
         ),
+        ask=True,
     )
 
     # --- 設定の検証 ---
@@ -291,7 +336,7 @@ class CodexCore(Core[dict, NoReturn, CodexLimits, CodexOptions]):
             approval_mode=sdk.ApprovalMode.deny_all,
             developer_instructions=request.system_prompt,
             ephemeral=False,
-            config=thread_config(request.access),
+            config=thread_config(request.access, request.ask),
         )
 
     async def run(self, request: AgentRequest) -> AgentResult:

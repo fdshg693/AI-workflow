@@ -1,0 +1,222 @@
+"""エージェントの呼び出し。費用と時間の上限・利用上限の待ち・記録をここに集める。
+
+1 回の呼び出しを agentflow の RunRecorder の 1 反復として残す。どのサイクルのものかは、返した記録を
+呼び出し側の台帳（``Cycle.calls``）に入れて結ぶ。
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TypeVar
+
+import anyio
+from agentflow.common.answer import OutputError, ask_again_prompt, last_json
+from agentflow.common.budget import Budget
+from agentflow.common.interface import AgentResult
+from agentflow.common.retry import RetryPolicy
+from agentflow.common.run import run_agent
+from agentflow.common.run_record import RunRecorder
+
+from agentflow_workflows.auto_refactor.config import PROJECT_DIR
+from agentflow_workflows.auto_refactor.settings import WORKFLOW, WRITERS, Settings, call_cap
+from agentflow_workflows.auto_refactor.state import State, Store
+from agentflow_workflows.auto_refactor.workspace import Workspace
+
+PROMPTS = PROJECT_DIR / "prompts"
+T = TypeVar("T")
+
+
+class Stop(Exception):
+    """キャンペーンを終える。reason は report.md に書く値。"""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason, self.detail = reason, detail
+
+
+class CycleFailed(Exception):
+    """この候補を破棄する。"""
+
+
+# RunRecorder に渡せる終わり方は決まっている。詳しい理由は report.md に書く。
+_RECORDED = {
+    "no_candidates": "all_done",
+    "max_cycles": "max_iterations",
+    "max_cost": "max_iterations",
+    "max_minutes": "max_iterations",
+    "consecutive_discards": "stagnant",
+    "interrupted": "cancelled",
+    "auth": "agent_failed",
+    "overloaded": "agent_failed",
+    "agent_failed": "agent_failed",
+}
+
+
+def system_prompt(role: str) -> str:
+    parts = [(PROMPTS / f"{name}.md").read_text(encoding="utf-8") for name in ("common", role)]
+    return "\n".join(parts)
+
+
+class Agents:
+    def __init__(
+        self,
+        settings: Settings,
+        ws: Workspace,
+        store: Store,
+        state: State,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.time,
+    ):
+        self.settings, self.ws, self.store, self.state = settings, ws, store, state
+        self.sleep, self.clock = sleep, clock
+        self._mark = clock()
+        self._recorder: RunRecorder | None = None
+        self._iteration = 0
+
+    # --- 上限 ---
+    def tick(self) -> None:
+        """経過時間を状態に足す（止まっていた間は数えない）。"""
+        now = self.clock()
+        self.state.seconds += now - self._mark
+        self._mark = now
+
+    def check_limits(self, cap: float = 0.0, wait: float = 0.0) -> None:
+        self.tick()
+        limits = Budget(
+            max_cost_usd=self.settings.max_cost_usd, max_minutes=self.settings.max_minutes
+        )
+        stop = limits.exceeded(
+            cost_usd=self.state.cost,
+            seconds=self.state.seconds,
+            next_cost_usd=cap,
+            wait_seconds=wait,
+        )
+        if stop == "max_minutes":
+            waiting = f"（利用上限が解けるまで {wait / 60:.0f} 分）" if wait else ""
+            raise Stop(stop, f"{self.settings.max_minutes} 分{waiting}")
+        if stop == "max_cost":
+            raise Stop(
+                stop,
+                f"使った ${self.state.cost:.2f} に次の呼び出しの上限 ${cap:.2f} を足すと"
+                f" ${self.settings.max_cost_usd} を超える",
+            )
+
+    # --- 呼び出し ---
+    def ask(self, role: str, prompt: str, calls: list[dict], parse: Callable[[Any], T]) -> T:
+        """JSON で答えさせる。形が違えば、理由を添えて 1 回だけ聞き直す。"""
+        text = self.call(role, prompt, calls)
+        try:
+            return parse(last_json(text))
+        except OutputError as exc:
+            again = ask_again_prompt(prompt, exc, text)
+        try:
+            return parse(last_json(self.call(role, again, calls)))
+        except OutputError as exc:
+            raise CycleFailed(f"{role} の出力が 2 回とも使えない: {exc}") from exc
+
+    def call(
+        self,
+        role: str,
+        prompt: str,
+        calls: list[dict],
+        *,
+        writable: tuple[str, ...] = (),
+    ) -> str:
+        """1 回動かして、最後の発話を返す。使った分は calls に足して保存する。"""
+        policy = RetryPolicy()
+        while True:
+            result = self._run_once(role, prompt, calls, writable)
+            if result.status == "success":
+                return result.text
+            detail = f"{role}: {result.status}（{result.terminal_reason}）"
+            decision = policy.decide(result, self.clock())
+            if decision.reason == "call_limit":
+                raise CycleFailed(f"エージェントが上限に達した: {detail}")
+            if decision.wait is None:
+                if decision.reason == "unknown":
+                    raise Stop("agent_failed", f"{detail} {result.text[-300:]}")
+                raise Stop(decision.reason, detail)
+            wait = decision.wait
+            self.check_limits(wait=wait)
+            print(f"  {detail}。{wait:.0f} 秒待ってやり直します", flush=True)
+            self.sleep(wait)
+
+    def _run_once(
+        self, role: str, prompt: str, calls: list[dict], writable: tuple[str, ...]
+    ) -> AgentResult:
+        resolved = self.settings.resolve(role)
+        cap = call_cap(resolved)
+        self.check_limits(cap)
+        recorder = self._start()
+        self._iteration += 1
+        recorder.begin_iteration(self._iteration)
+        system = system_prompt(role)
+        recorder.save_call(
+            prompt=prompt,
+            system_prompt=system,
+            component=role,
+            alias=resolved.alias,
+            core=resolved.core.name,
+        )
+        call = {"role": role, "run_id": recorder.run_id, "iteration": self._iteration}
+        # 途中で強制終了すると費用が分からない。再開したときに、上限まで使ったものとして数える。
+        self.state.inflight = {**call, "cost_usd": cap}
+        self.store.save(self.state)
+        writer = role in WRITERS
+
+        async def go() -> AgentResult:
+            return await run_agent(
+                resolved,
+                prompt=prompt,
+                system_prompt=system,
+                workdir=self.ws.root,
+                access="workspace-write" if writer else "read-only",
+                writable_paths=tuple(Path(path) for path in writable) if writer else None,
+                on_event=recorder.wrap_on_event(None),
+                log_file=self.store.log_file,
+                run_context=recorder.context(),
+            )
+
+        started = self.clock()
+        result = anyio.run(go)
+        recorder.save_result(result)
+        known = result.cost_usd is not None
+        call |= {
+            "status": result.status,
+            "model": result.model or resolved.model.id,
+            "cost_usd": result.cost_usd if known else cap,
+            "estimated": not known,
+            "denied": list(result.extra.get("permission_denials", [])),
+        }
+        calls.append(call)
+        self.state.inflight = None
+        self.tick()
+        self.store.save(self.state)
+        print(
+            f"  {role}: {result.status} ${call['cost_usd']:.2f}（{self.clock() - started:.0f} 秒）",
+            flush=True,
+        )
+        return result
+
+    def _start(self) -> RunRecorder:
+        if self._recorder is None:
+            self._recorder = RunRecorder(
+                WORKFLOW,
+                goal=f"auto-refactor {self.state.id}",
+                workdir=self.ws.root,
+                state_files=(),
+                config_path=self.settings.config.path,
+                log_file=self.store.log_file,
+            )
+            self._recorder.start(max_iterations=self.settings.max_cycles)
+            self.state.runs.append(self._recorder.run_id)
+        return self._recorder
+
+    def finish(self, reason: str, detail: str) -> None:
+        if self._recorder is not None:
+            recorded = _RECORDED.get(reason, "error")
+            code = 0 if recorded in ("all_done", "max_iterations") else 1
+            self._recorder.finish(code, recorded, detail or None)  # type: ignore[arg-type]

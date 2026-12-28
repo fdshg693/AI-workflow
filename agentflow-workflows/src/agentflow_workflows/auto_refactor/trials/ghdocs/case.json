@@ -1,0 +1,95 @@
+{
+  "candidate": {
+    "kind": "metric",
+    "title": "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py::list_via_contents: cognitive-complexity",
+    "repo": "skills",
+    "package": "skills/plugins/cc-knowledge/skills/writing-skill-web",
+    "anchors": [
+      {
+        "path": "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py",
+        "start": 152,
+        "end": 172,
+        "digest": ""
+      }
+    ],
+    "function": "list_via_contents",
+    "targets": [
+      {
+        "tool": "lizard",
+        "rule": "cognitive-complexity",
+        "path": "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py",
+        "symbol": "list_via_contents",
+        "line": 152
+      }
+    ],
+    "findings": [
+      "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py:152 lizard:cognitive-complexity cognitive complexity 16 > 15 (CCN 13, 20 NLOC)"
+    ]
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "list_via_contents は、ディレクトリをたどる処理と、一覧の 1 件が使えるかの確認（型・パス・拡張子）が 1 つのループに混ざり、continue が 3 つ並ぶ。1 件の確認は呼び出し元を読まなくても分かる役割なので、分ける価値がある。",
+    "files": [
+      "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py"
+    ],
+    "functions": [
+      "skills/plugins/cc-knowledge/skills/writing-skill-web/scripts/download_github_docs.py::list_via_contents"
+    ],
+    "removed": [],
+    "test_files": [
+      "skills/plugins/cc-knowledge/skills/writing-skill-web/tests/test_download_github_docs.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "list_via_contents の直前に `_doc_or_dir(item: object, rel_dir: str) -> tuple[str, str] | None` を作る。Contents API の一覧の 1 件を受け取り、たどるディレクトリか残す文書なら (type, docs_root からの相対パス) を、読み飛ばすものなら None を返す。",
+      "list_via_contents のループは、`_doc_or_dir` が None なら次へ進み、type が dir なら再帰した結果を足し、そうでなければ相対パスを足すだけにする。"
+    ],
+    "behaviors_to_keep": [
+      "list_via_contents の名前・引数・既定値・戻り値（docs_root からの相対パスの list）を変えない。",
+      "パスの並びは一覧の順のまま。ディレクトリの中身は、そのディレクトリが一覧に出た位置に入る。",
+      "API の呼び出しは 1 ディレクトリにつき 1 回で、一覧に出た順に深さ優先でたどる。",
+      "応答が list でなければ、今と同じ文言の RuntimeError を投げる。gh_json の例外はそのまま伝わる。",
+      "応答の形が想定と違う要素（dict でない、name や type が無い・文字列でない）は、例外にせず読み飛ばし、残りの要素の処理を続ける。",
+      "safe_rel が None を返すパスは、ディレクトリでも文書でも読み飛ばす。",
+      "type が dir と file 以外（symlink・submodule など）と、文書の拡張子でない file は読み飛ばす。"
+    ],
+    "out_of_scope": [
+      "list_via_tree の似た確認との共通化",
+      "docs_root の前後の / を取り除く処理の整理"
+    ],
+    "claim": "list_via_contents は「どの順にたどるか」だけを扱い、一覧の 1 件を使うかどうかの条件は `_doc_or_dir` の 1 か所で決まる。",
+    "commit": {
+      "subject": "separate listing entry checks from the contents walk",
+      "problem": "list_via_contents mixed walking directories with checking whether each listing entry was usable, so the recursion was hidden behind three skip conditions.",
+      "improvement": "A helper now decides whether one entry is a directory to follow or a doc to keep, and the walk only recurses and collects."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "name が文字列かを確かめる前に safe_rel(name) を呼ぶ順になり（短絡評価の変化）、docs ルート直下の一覧に name が無い・null の要素があると、読み飛ばさずに TypeError で落ちる。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "構造: 結果の list を _walk_directory と _visit_entry が書き換えて回り、(repo, ref, docs_root) の組と rel_dir も渡し回す。2 つの関数は互いに呼び合い、どちらも単独では意味を持たず、元の 1 関数より追いにくい。",
+      "plan": {
+        "reason": "list_via_contents は、ディレクトリをたどる処理と、一覧の 1 件の扱い（型・パス・拡張子の確認）が 1 つのループに混ざり、continue が 3 つ並ぶ。一覧の取得と 1 件の処理に分ける。",
+        "steps": [
+          "`_visit_entry(item: object, source: tuple[str, str, str], rel_dir: str, paths: list[str]) -> None` を作る。一覧の 1 件を確かめ、ディレクトリなら `_walk_directory` でたどり、文書なら paths に足す。",
+          "`_walk_directory(source: tuple[str, str, str], rel_dir: str, paths: list[str]) -> None` を作る。source は (repo, ref, docs_root)。一覧を取得し、1 件ずつ `_visit_entry` に渡す。",
+          "list_via_contents は、空の list を作って `_walk_directory` に渡し、その list を返す。"
+        ],
+        "claim": "一覧の取得は `_walk_directory`、1 件の扱いは `_visit_entry` の 1 か所になり、list_via_contents は API の応答の形を知らなくてよくなる。",
+        "commit": {
+          "subject": "split the contents walk into directory and entry steps",
+          "problem": "list_via_contents mixed listing a directory with handling each entry in it, so one loop held every skip condition and the recursion.",
+          "improvement": "One helper lists a directory and another handles a single entry, leaving list_via_contents as the entry point."
+        }
+      }
+    }
+  ]
+}

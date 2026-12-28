@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import textwrap
 import time
@@ -25,10 +26,11 @@ from agentflow.cores.agy.core import (
 )
 
 checker = Checker(Path("config.toml"))
+posix_only = pytest.mark.skipif(os.name == "nt", reason="Windows では直接の子だけを止める")
 
 FAKE_AGY = textwrap.dedent(
     r"""
-    import json, os, sys, time
+    import json, os, subprocess, sys, time
 
     scenario = os.environ["FAKE_AGY_SCENARIO"]
     record_path = os.environ["FAKE_AGY_RECORD"]
@@ -43,12 +45,19 @@ FAKE_AGY = textwrap.dedent(
         with open(settings_path, "r", encoding="utf-8") as fp:
             settings_data = json.load(fp)
 
+    # 孫プロセス（フックなどに当たる）。stdout / stderr も受け継ぐ
+    grandchild = None
+    if os.environ.get("FAKE_AGY_GRANDCHILD"):
+        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]).pid
+
     stdin_lines = sys.stdin.read().splitlines()
     with open(record_path, "w", encoding="utf-8") as fp:
         json.dump(
             {
                 "argv": argv,
                 "cwd": os.getcwd(),
+                "pid": os.getpid(),
+                "grandchild": grandchild,
                 "mailbox_disable": os.environ.get("AGENT_MAILBOX_DISABLE"),
                 "settings_path": settings_path,
                 "settings": settings_data,
@@ -107,6 +116,19 @@ FAKE_AGY = textwrap.dedent(
     elif scenario == "many_tokens_result":
         send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "ok"}})
         send({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "ok", "num_turns": 1, "usage": {"input_tokens": 900, "output_tokens": 200, "total_tokens": 1100}}})
+
+    elif scenario.startswith("pending_tool_"):
+        send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "read_file"}})
+        if scenario == "pending_tool_result":
+            send({"event": "result", "result": {"conversation_id": "conv-123", "status": "SUCCESS", "response": "ok", "num_turns": 1}})
+        elif scenario == "pending_tool_limit":
+            send({"event": "step_update", "step_update": {"conversation_id": "conv-123", "step_index": 2, "state": "DONE", "step_type": "agent_response", "text_delta": "big", "usage": {"input_tokens": 900, "output_tokens": 200}}})
+            time.sleep(5)
+        elif scenario == "pending_tool_crash":
+            sys.exit(2)
+        elif scenario == "pending_tool_hang":
+            while True:
+                time.sleep(0.5)
 
     elif scenario == "error_result":
         send({"event": "result", "result": {"conversation_id": "conv-123", "status": "ERROR", "finished_reason": "error", "error": "invalid model selection", "num_turns": 0, "usage": {}}})
@@ -290,6 +312,7 @@ def test_success_events_settings_cleanup_and_long_line(tmp_path, fake_agy):
     ]
     assert [(e.kind, e.text) for e in events][:-1] == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
         ("tool", "write_file: Permission denied for write_file(todo.json)"),
         ("text", "hello world"),
     ]
@@ -389,6 +412,72 @@ def test_cancel_terminates_process_cleans_settings_and_reraises(tmp_path, fake_a
     assert not Path(rec["settings_path"]).exists()
 
 
+def _gone(pid: int, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("scenario", "status"),
+    [("one_step_ok", "success"), ("many_tokens_step", "limit_exceeded"), ("hang", None)],
+)
+def test_grandchild_is_stopped(tmp_path, fake_agy, monkeypatch, scenario, status):
+    """正常終了・上限・キャンセルのどれでも、agy が起動した子孫を残さない。"""
+    read_record = fake_agy(scenario)
+    monkeypatch.setenv("FAKE_AGY_GRANDCHILD", "1")
+    results: list = []
+
+    async def main():
+        with anyio.move_on_after(1.5 if status is None else 30) as scope:
+            results.append(await CORE.run(make_request(tmp_path)))
+        return scope.cancelled_caught
+
+    assert anyio.run(main) is (status is None)
+    assert [result.status for result in results] == ([] if status is None else [status])
+    if status == "success":
+        assert results[0].extra["returncode"] == 0  # 自分で終わるのを待ってから止めた
+    record = read_record()
+    assert _gone(record["pid"]) and _gone(record["grandchild"])
+
+
+@pytest.mark.parametrize(
+    ("scenario", "status", "kinds"),
+    [
+        ("pending_tool_result", "success", ["tool", "result"]),
+        ("pending_tool_limit", "limit_exceeded", ["text", "tool", "result"]),
+        ("pending_tool_crash", "failed", ["tool", "result"]),
+    ],
+)
+def test_pending_tool_is_emitted_once_before_result(tmp_path, fake_agy, scenario, status, kinds):
+    fake_agy(scenario)
+    events: list = []
+    assert run(make_request(tmp_path, events)).status == status
+    assert [e.kind for e in events] == kinds
+    assert [e.text for e in events if e.kind == "tool"] == ["read_file"]
+
+
+def test_pending_tool_is_emitted_when_cancelled(tmp_path, fake_agy, monkeypatch):
+    fake_agy("pending_tool_hang")
+    monkeypatch.setattr(core_module, "CLOSE_SECONDS", 0.5)
+    monkeypatch.setattr(core_module, "TERMINATE_WAIT_SECONDS", 0.3)
+    events: list = []
+
+    async def main():
+        with anyio.move_on_after(1.5) as scope:
+            await CORE.run(make_request(tmp_path, events))
+        return scope.cancelled_caught
+
+    assert anyio.run(main) is True
+    assert [(e.kind, e.text) for e in events] == [("tool", "read_file")]
+
+
 def test_missing_command_raises_runtime_error_with_install_hint(tmp_path):
     with pytest.raises(RuntimeError, match="https://antigravity.google/docs/install"):
         run(make_request(tmp_path, core_config=AgyConfig(command="no-such-agy-binary-xyz")))
@@ -453,7 +542,7 @@ def test_process_event_new_step_after_max_steps_stops_without_text_or_tool(tmp_p
     assert state.limit_reason == "max_steps"
     assert state.steps == 1
     assert state.text_buffers == {}
-    assert emitted == [("tool", "read_file")]
+    assert emitted == [("tool", "read_file"), ("tool_result", "read_file")]
 
 
 def test_process_event_at_max_steps_continues_counted_step_and_non_agent_step(tmp_path):
@@ -502,12 +591,98 @@ def test_process_event_tool_emitted_once_per_step_but_error_always(tmp_path):
     )
     assert emitted == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
         ("tool", "write_file"),
         ("tool", "write_file: denied"),
         ("tool", "tool: boom"),
     ]
     assert state.tool_errors == ["write_file: denied", "tool: boom"]
     assert state.steps == 3
+
+
+def feed_tools(tmp_path, msgs):
+    """ツールの通知を (text, input) で返す。"""
+    events: list = []
+    request = make_request(tmp_path, events)
+    state = core_module.RunState()
+    for msg in msgs:
+        core_module._process_event(msg, request, AgyLimits(50, 1000), state)
+    return [(e.text, e.data.get("input")) for e in events if e.kind == "tool"], state
+
+
+def test_tool_result_follows_the_held_call_once(tmp_path):
+    info = {"parameters": {"path": "a"}, "output": "1 lines, 40 bytes"}
+    done = step(1, "DONE", "tool", tool_name="read_file", tool_info=info)
+    events: list = []
+    request = make_request(tmp_path, events)
+    state = core_module.RunState()
+    for msg in [
+        step(1, "ACTIVE", "tool", tool_name="read_file"),
+        done,
+        done,
+        step(2, "DONE", "tool", tool_name="ls", tool_info={"output": {"files": 2}}),
+        step(3, "DONE", "tool", tool_name="touch"),
+        step(4, "ERROR", "tool", tool_name="rm", error="denied"),
+        step(4, "DONE", "tool", tool_name="rm"),  # 失敗を通知したら、結果は流さない
+    ]:
+        core_module._process_event(msg, request, AgyLimits(50, 1000), state)
+    assert [(e.kind, e.text) for e in events][:2] == [
+        ("tool", "read_file"),
+        ("tool_result", "read_file"),
+    ]
+    assert [(e.text, e.data) for e in events if e.kind == "tool_result"] == [
+        ("read_file", {"output": "1 lines, 40 bytes", "is_error": False}),
+        ("ls", {"output": '{"files": 2}', "is_error": False}),
+        ("touch", {"output": "", "is_error": False}),
+    ]
+
+
+def test_tool_input_in_active_is_emitted_immediately_and_once(tmp_path):
+    info = {"name": "read_file", "parameters": {"path": "a.md"}}
+    active = step(1, "ACTIVE", "tool", tool_name="read_file", tool_info=info)
+    done = step(1, "DONE", "tool", tool_name="read_file", tool_info={**info, "output": "x"})
+    assert feed_tools(tmp_path, [active])[0] == [("read_file", {"path": "a.md"})]
+    assert feed_tools(tmp_path, [active, done])[0] == [("read_file", {"path": "a.md"})]
+
+
+def test_tool_input_only_in_done_is_held_until_it_arrives(tmp_path):
+    active = [step(i, "ACTIVE", "tool", tool_name=f"t{i}") for i in (1, 2)]
+    done = [
+        step(i, "DONE", "tool", tool_name=f"t{i}", tool_info={"parameters": {"n": i}})
+        for i in (2, 1)
+    ]
+    emitted, state = feed_tools(tmp_path, active)
+    assert emitted == []
+    assert state.pending_tools == {1: "t1", 2: "t2"}
+    emitted, state = feed_tools(tmp_path, active + done)
+    assert emitted == [("t2", {"n": 2}), ("t1", {"n": 1})]
+    assert state.pending_tools == {}
+
+
+@pytest.mark.parametrize("fields", [{}, {"tool_info": "bad"}, {"tool_info": {"parameters": "bad"}}])
+def test_tool_without_usable_input_is_emitted_at_done(tmp_path, fields):
+    msgs = [
+        step(1, "ACTIVE", "tool", tool_name="ls", **fields),
+        step(1, "DONE", "tool", tool_name="ls", **fields),
+    ]
+    assert feed_tools(tmp_path, msgs[:1])[0] == []
+    assert feed_tools(tmp_path, msgs)[0] == [("ls", None)]
+
+
+def test_tool_without_step_index_is_not_held(tmp_path):
+    emitted, state = feed_tools(tmp_path, [step(None, "ACTIVE", "tool", tool_name="ls")])
+    assert emitted == [("ls", None)]
+    assert state.pending_tools == {}
+
+
+@pytest.mark.parametrize("final_state", ["DONE", "ERROR"])
+def test_tool_failure_follows_the_held_call(tmp_path, final_state):
+    info = {"parameters": {"path": "a"}, "error": {"type": "denied", "message": "no"}}
+    failure = step(1, final_state, "tool", tool_name="write_file", tool_info=info)
+    msgs = [step(1, "ACTIVE", "tool", tool_name="write_file"), failure, failure]
+    emitted, state = feed_tools(tmp_path, msgs)
+    assert emitted == [("write_file", {"path": "a"}), ("write_file: no", None)]
+    assert state.tool_errors == ["write_file: no"]
 
 
 def test_process_event_init_and_conversation_id_updates(tmp_path):

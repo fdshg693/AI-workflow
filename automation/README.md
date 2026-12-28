@@ -18,6 +18,49 @@ uv run --locked automation timer run $jobs example-trigger-arguments
 
 単体 clone では、ルートから `uv run --project automation automation …` を使い、`$jobs` の先頭の `workflow/` を外す。
 
+## 実行の履歴を見る
+
+`timer run` は、手動でもスケジューラーからでも、起動ごとに結果と出力を残す。
+
+```sh
+uv run --locked automation timer history "$jobs"                     # 全ジョブの新しい 20 件
+uv run --locked automation timer history "$jobs" daily-report --limit 5
+uv run --locked automation timer list "$jobs"                        # 最後の結果と、最後に成功した時刻
+```
+
+- 置き場所は YAML の `history_dir`、残す回数はジョブごとに `keep_runs`（既定 100）。`history_dir` を書かなければ、YAML と同じフォルダの `timer-history/`。ログにはジョブの出力がそのまま入る。
+- 手動では成功し、スケジューラーからは PATH の違いなどで失敗することがある。`list` の「最後の成功」の起動元を確かめる。
+- 「終了の記録なし」は、実行中か、強制終了や電源断で中断した回。
+- 履歴を残す前の版で登録した Windows と Linux のジョブは、再同期するまでスケジューラーの起動も「手動」と記録される。macOS は再同期が要らない。
+- 設定 YAML を読めない回は記録されない。終了コードは 1 で、理由は OS 側のログ（macOS は `~/Library/Logs/automation/`、Linux は journald）に出る。動かなかった回（電源オフなど）も記録されないので、「最後の成功」からの日数で気づく。
+
+## 失敗と復旧を知らせる
+
+YAML のトップレベルに `on_change` を書くと、ジョブが失敗に変わったときと、失敗から直ったときに、そのコマンドを 1 回起動する。全ジョブ共通で、失敗が続いている間は繰り返さない。条件と渡せる値は [AGENTS.md](AGENTS.md#状態が変わったときの起動on_change) を参照する。macOS で通知を出す例:
+
+```yaml
+on_change:
+  command:
+    - /usr/bin/osascript
+    - -e
+    - on run argv
+    - -e
+    - display notification (item 2 of argv) & " (終了コード " & (item 3 of argv) & ")" with title "automation timer" subtitle (item 1 of argv)
+    - -e
+    - end run
+    - --
+    - { trigger: job_name }
+    - { trigger: event }
+    - { trigger: exit_code }
+```
+
+- 書き足したら `automation timer list "$jobs"` で読めることを確かめる。`on_change` の書き間違いは設定全体のエラーになり、全ジョブが動かなくなる。再同期は要らない。
+- 試すときは、必ず失敗するジョブ（例: `command: [/bin/sh, -c, "exit 3"]`）だけを書いた別の YAML に同じ `on_change` を入れ、`automation timer run` で起動する。その YAML で `sync` はしない（既存のジョブが消える）。2 回目からは失敗が続いている扱いになり、起動しない。
+- macOS の通知が出ないときは、システム設定の「通知」で「スクリプトエディタ」の許可と、集中モードを確かめる。`osascript` は通知が表示されなくても成功で終わることがある。
+- コマンドが失敗したら次の回で再送する。理由は `timer run` の標準エラー（スケジューラーからなら OS 側のログ）に出る。
+- 手動の `timer run` でも知らせる。手動では成功し、スケジューラーからは失敗するジョブでは、`recovery` の後に次の回で `failure` がまた届く。
+- 動かなかった回（電源オフなど）と、YAML を読めない回は知らせない。
+
 ## Windows で登録する
 
 対象ジョブの実行とタスクの登録に必要な権限を持つユーザーで実行する。アンブレラのルートで上の `$jobs` を設定し、次の順に実行する。
@@ -51,6 +94,8 @@ uv run --locked automation timer list "$jobs"
 - 標準出力と標準エラーは `~/Library/Logs/automation/<label>.stdout.log` と `<label>.stderr.log` に保存される。登録解除後もログは残る。
 
 ### macOS の復旧
+
+まず [`timer history`](#実行の履歴を見る) で、起動したかどうかと、その回の結果・ログを見る。記録が無いか、登録に問題がありそうなら、次に進む。
 
 対象ジョブ名からラベルを求める。ここではジョブ名を `daily-report` としている。単体 clone では `uv run --locked` を `uv run --project automation` に置き換える。
 
@@ -90,9 +135,11 @@ uv run --locked automation timer list "$jobs"
 - スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。ユニットの PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。mise や uv で入れたツールには実行ファイルの絶対パスを指定する。
 - `daily` と `weekly` はローカル時刻の `OnCalendar=` で発火し、`Persistent=true` を付ける。電源オフや WSL の停止で逃した回は、次にタイマーが起動したときに 1 回だけ実行する（何回逃しても 1 回）。新しく登録したジョブで過去の回を追い実行することはない。
 - `interval` は 1 分以上。有効化から指定周期が経過して初回発火し、以後は前回の起動から周期ごとに発火する。更新・修復・WSL の再起動のたびに周期の起点がずれる。実行が周期より長いと回を重ねず、終了直後に 1 回起動する。停止中に逃した回は繰り越さない。
-- 出力は journald に保存され、ログファイルは作らない。`journalctl --user -u automation-timer-<hash>.service` で見る。
+- 出力は journald に保存される（履歴のログにも同じ内容が残る）。`journalctl --user -u automation-timer-<hash>.service` で見る。
 
 ### Linux の復旧
+
+まず [`timer history`](#実行の履歴を見る) で、起動したかどうかと、その回の結果・ログを見る。記録が無いか、登録に問題がありそうなら、次に進む。
 
 対象ジョブ名からユニット名を求める。ここではジョブ名を `daily-report` としている。単体 clone では `uv run --locked` を `uv run --project automation` に置き換える。
 

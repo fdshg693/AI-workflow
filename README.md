@@ -2,7 +2,7 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここに置くものは既定では `registry/repo-tools.yaml` に登録せず、付属スキルも持たない。例外は、他のリポジトリから使うインストール型の CLI（現在は `agentflow` だけ）。これは登録し、使い方スキルを [`_plugin/workflow-tools`](_plugin/workflow-tools/README.md) に置く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
+`tools/` の配布 CLI と違い、ここに置くものは既定では `registry/repo-tools.yaml` に登録せず、付属スキルも持たない。例外は、他のリポジトリから使うインストール型の CLI（現在は `agentflow-workflows` だけ）。これは登録し、使い方スキルを [`_plugin/workflow-tools`](_plugin/workflow-tools/README.md) に置く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
@@ -14,8 +14,10 @@
 
 ### AI コーディングツールの CLI ラッパー
 
-- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えられるワークフローと、TODO 駆動の反復ランナー。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow/dogfood/`）付き
-  - 他のリポジトリで使う: `skill-tools tools install agentflow`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow list` / `agentflow <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [agentflow の「他のリポジトリで使う」](agentflow/AGENTS.md#他のリポジトリで使う)
+- [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えて呼ぶコア。ライブラリだけで、コマンドは持たない
+- [agentflow-workflows](agentflow-workflows/AGENTS.md) — agentflow を使うワークフロー（1 回の問い合わせ、TODO 駆動の反復ランナー 2 つ、自動リファクタ）と、起動するコマンド。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow-workflows/dogfood/`）付き
+  - 他のリポジトリで使う: `skill-tools tools install agentflow-workflows`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow-workflows list` / `agentflow-workflows <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow-workflows/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [「他のリポジトリで使う」](agentflow-workflows/AGENTS.md#他のリポジトリで使う)
+  - `auto_refactor`（自動リファクタ）: アンブレラのコードの指定した場所を使い捨てのクローンでリファクタし、機械判定（ゲート）と独立レビューの両方を通ったものだけを採用する。アンブレラのルートで `just auto-refactor` から動かす（単体の clone では動かない）。コマンドは [README](agentflow-workflows/src/agentflow_workflows/auto_refactor/README.md)、使いどころと設計判断は [auto-refactor](../maintenance/docs/auto-refactor.md)、手順は [running-auto-refactor](../maintenance/plugin/skills/running-auto-refactor/SKILL.md) スキル
   - 使い方スキル: [`agentflow-cli`](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)（`skill-tools skills install agentflow-cli`）
 
 ### トリガーとアクション

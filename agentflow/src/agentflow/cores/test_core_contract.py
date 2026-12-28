@@ -7,6 +7,7 @@ Python の SDK はコアの sdk_module / sdk_extra（SDK_MODULES はそこから
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 import subprocess
@@ -16,8 +17,10 @@ from pathlib import Path
 
 import pytest
 
+from agentflow.common.config import ModelInfo, Resolved
 from agentflow.common.interface import AgentRequest, Core, CoreCapabilities, check_core
 from agentflow.common.registry import CORE_MODULES, Registry
+from agentflow.common.run import run_agent
 from agentflow.common.validate import Checker
 
 PACKAGE = Path(__file__).resolve().parent.parent  # src/agentflow
@@ -235,3 +238,37 @@ def test_check_core_rejects_non_core_and_bad_name():
     half.sdk_module = "some_sdk"
     with pytest.raises(TypeError, match="sdk_extra"):
         check_core(half)
+
+
+@pytest.mark.parametrize(
+    ("capability", "kw"),
+    [("full_access", {"access": "full"}), ("answer_schema", {"answer_schema": {"type": "object"}})],
+)
+def test_unsupported_request_is_rejected_before_running(core, tmp_path, capability, kw):
+    """対応を宣言していないコアは、狭い権限や自由文で黙って動く前に、共通層が止める。"""
+    if getattr(core.capabilities, capability):
+        pytest.skip("対応しているコア")
+    model = ModelInfo(alias="a", core=core.name, id="m", note="n")
+    resolved = Resolved(
+        workflow="w",
+        component="c",
+        model=model,
+        core=core,
+        timeout_seconds=5,
+        limits=None,
+        options=None,
+        core_config=None,
+        provider=None,
+    )
+    kw = {"access": "read-only", **kw}
+    with pytest.raises(ValueError, match="対応していません"):
+        asyncio.run(
+            run_agent(
+                resolved,
+                prompt="p",
+                system_prompt=None,
+                workdir=tmp_path,
+                log_file=tmp_path / "agent.jsonl",
+                **kw,
+            )
+        )

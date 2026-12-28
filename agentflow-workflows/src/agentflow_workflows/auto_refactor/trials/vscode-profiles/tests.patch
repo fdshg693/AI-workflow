@@ -1,0 +1,29 @@
+diff --git a/vscode-profiles/tests/test_jsonc.py b/vscode-profiles/tests/test_jsonc.py
+index 52ffd85..db1251e 100644
+--- a/vscode-profiles/tests/test_jsonc.py
++++ b/vscode-profiles/tests/test_jsonc.py
+@@ -27,3 +27,24 @@ def test_loads_comments_and_trailing_commas() -> None:
+ def test_unterminated_block_comment_fails() -> None:
+     with pytest.raises(CliError, match="comment"):
+         loads("{ /* ")
++
++
++@pytest.mark.parametrize(
++    ("text", "expected"),
++    [
++        ('// head\r\n{"a": 1} // tail', {"a": 1}),
++        ('{"a": /* x * / y **/ 1/**/, "b": 2}/* end */', {"a": 1, "b": 2}),
++        ('{"a": "// kept", "b": "/* kept */"} // "', {"a": "// kept", "b": "/* kept */"}),
++        ('{"a": "\\\\"} // "', {"a": "\\"}),
++        ('{"a": "x\\" // kept"}', {"a": 'x" // kept'}),
++        ('{"a": 1 // one\n, "b": 2}', {"a": 1, "b": 2}),
++    ],
++)
++def test_loads_ignores_comments_outside_strings(text: str, expected: object) -> None:
++    assert loads(text) == expected
++
++
++@pytest.mark.parametrize("text", ["{} /*", "{} /*/", "{} /* *", '{"a": 1 /* }'])
++def test_block_comment_without_an_end_fails(text: str) -> None:
++    with pytest.raises(CliError, match="unterminated block comment"):
++        loads(text)

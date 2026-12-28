@@ -1,27 +1,27 @@
 ---
 name: agentflow-dogfood
 # 前提: アンブレラ（fdshg693/AI）を clone し、workflow/ と対象のリポジトリ（--repo。サブモジュールかアンブレラ）がメインのチェックアウトであること。worktree の中からは動かない。
-#   workflow/agentflow/config.toml と agentflow/.env（メインのチェックアウトのもの。dogfood.py が --config と環境変数で渡す）で使うコアが動くこと。課金を伴う
-#   codex コアは workflow/agentflow/logs/codex_home で codex login 済みであること（先に mkdir -p。無いと codex が止まる）
+#   workflow/agentflow-workflows/config.toml と agentflow-workflows/.env（メインのチェックアウトのもの。dogfood.py が --config と環境変数で渡す）で使うコアが動くこと。課金を伴う
+#   codex コアは workflow/agentflow-workflows/logs/codex_home で codex login 済みであること（先に mkdir -p。無いと codex が止まる）
 # 依存スキル: committing（取り込み）、agent-logs-cli・claude-logs-investigate（セッションの全文）、systematic-debugging（失敗の切り分け）
 #   どれも workflow/.links.yaml の Junction で見える
 # registry/ai-tools.yaml には載せない（このリポジトリ専用）
-description: Runs one dogfooding cycle of workflow/agentflow — has todo_runner (Claude sonnet by default, or a Codex alias) fix a task from agentflow/dogfood/backlog.md or a prepared refactoring chunk in any repository of the umbrella (workflow by default, --repo for other submodules or the umbrella) in a throwaway dogfood/<slug> git worktree with per-iteration commits and verification, then reads the run record by run_id, writes findings about the workflow itself, and cleans up. Use when the user asks to dogfood agentflow (formerly wrapper), try todo_runner on a real task in this repository, evaluate a dogfood run, write agentflow findings, or clean up dogfood worktrees.
+description: Runs one dogfooding cycle of workflow/agentflow and workflow/agentflow-workflows — has todo_runner (Claude sonnet by default, or a Codex alias) fix a task from agentflow-workflows/dogfood/backlog.md or a prepared refactoring chunk in any repository of the umbrella (workflow by default, --repo for other submodules or the umbrella) in a throwaway dogfood/<slug> git worktree with per-iteration commits and verification, then reads the run record by run_id, writes findings about the workflow itself, and cleans up. Use when the user asks to dogfood agentflow (formerly wrapper), try todo_runner on a real task in this repository, evaluate a dogfood run, write agentflow findings, or clean up dogfood worktrees.
 meta:
   tag: []
   description: no description
-  version: 1.0.8
+  version: 1.1.0
 ---
 
 # agentflow のドッグフーディング
 
 `todo_runner` にこのリポジトリのコードを直させ、成果物よりも**ワークフローに足りないもの**（findings）を集める。1 サイクルは下の 7 手順。手順の分かりにくさ自体も findings に書く。
 
-パスの約束: `<S>` = `${CLAUDE_SKILL_DIR}/scripts/dogfood.py`、`<W>` = メインのチェックアウトの `workflow/`、`<U>` = アンブレラ。実行記録は `<W>/agentflow/logs/` に残り、`uv run --project <U> python -m agentflow.runs <list|show ...> --log-dir <W>/agentflow/logs` で引く（下では `runs` と略す。`start` の出力にもそのまま出る）。
+パスの約束: `<S>` = `${CLAUDE_SKILL_DIR}/scripts/dogfood.py`、`<W>` = メインのチェックアウトの `workflow/`、`<U>` = アンブレラ。実行記録は `<W>/agentflow-workflows/logs/` に残り、`uv run --project <U> python -m agentflow_workflows.runs <list|show ...> --log-dir <W>/agentflow-workflows/logs` で引く（下では `runs` と略す。`start` の出力にもそのまま出る）。
 
 ## 1. ネタを選ぶ
 
-`<W>/agentflow/dogfood/backlog.md` から 1 つ選び、ユーザーに対象ネタと課金（1 実行 $1 以内。sonnet の実測は 1 反復 平均 $0.08、6〜7 反復で $0.34〜0.52。Codex は USD が取れない）を確認する。粒度と目標の書き方、静的解析の指摘などをまとめて直すときの目標文の型と上限は [references/task-ideas.md](references/task-ideas.md)。モデルの選び方は [`model-comparison.md`](../../../agentflow/dogfood/model-comparison.md)。大きいネタは分けて backlog に戻す。
+`<W>/agentflow-workflows/dogfood/backlog.md` から 1 つ選び、ユーザーに対象ネタと課金（1 実行 $1 以内。sonnet の実測は 1 反復 平均 $0.08、6〜7 反復で $0.34〜0.52。Codex は USD が取れない）を確認する。粒度と目標の書き方、静的解析の指摘などをまとめて直すときの目標文の型と上限は [references/task-ideas.md](references/task-ideas.md)。モデルの選び方は [`model-comparison.md`](../../../agentflow-workflows/dogfood/model-comparison.md)。大きいネタは分けて backlog に戻す。
 
 worktree は `--base HEAD` から作るので、試したい変更（スキルや agentflow の直し）がメインのチェックアウトにコミット済みか先に確かめる。
 
@@ -37,7 +37,7 @@ python <S> start --slug <slug> (--goal "<目標>" | --goal-file <path>) [--repo 
 - `--goal-file`: 長い目標（対象表を含むもの）はファイルで渡す。worktree の外（`<U>/temp/` など）に置く。中に置くとコミットに混ざる
 - 目標文のパスは `--repo` からの相対で書く（worktree のルートはそのリポジトリ）。アンブレラ基準（`tools/...`）で書くとエージェントが読み替えに迷う
 - `--verify-preset`:
-  - agentflow を直すなら `agentflow`、`automation` / `issue-to-pr` を直すならその名前（どれも `--repo workflow` 専用）
+  - agentflow を直すなら `agentflow`（コアと `agentflow-workflows` の両方を検証する）、`automation` / `issue-to-pr` を直すならその名前（どれも `--repo workflow` 専用）
   - それ以外の Python は `python-package --package <dir>`（ruff format・ruff check・pytest）。`--import-root` の既定は `<dir>/src` があれば `src`、無ければ `.`。テストが import 元の外にあれば `--test-path`（例: `mcps` の `dynamic_prompt` は `--test-path server/tests`）、落ちて当然のテストは `--deselect`（`--package` 基準の nodeid）
   - 複数のパッケージをまとめて直すなら、`none` にして `--verify` をパッケージの数だけ並べる（プリセットの `--package` は 1 つの検証の組しか作れない）。TS/JS もプリセットが無いので同じ
   - テストの無いスクリプトは `ruff-only --package <dir>`、文書だけなら `none`。中身はスクリプトの `verify_commands`
@@ -45,8 +45,8 @@ python <S> start --slug <slug> (--goal "<目標>" | --goal-file <path>) [--repo 
   - editable インストールとコンソールスクリプトはメインのチェックアウトを指す。CLI をサブプロセスで呼ぶテストはメインのコードを試す
   - gitignore されたローカル設定（例: `tools/llm/aim/models.json`）は worktree に無い。それを読むテストは落ちる
 - 既定は `--model sonnet --max-iterations 6`。モデルはアンブレラの `registry/models.yaml`（SSOT）の daily に合わせている。Codex は `config.toml` のエイリアス（例 `terra`）を渡すと、起動コマンドの extra がそのコアのもの（`codex`）になる。`--max-turns` などは `--` の後に書く
-- `--runner`: todo_runner を動かすコード。`worktree` は worktree のコード（`PYTHONPATH=<worktree>/agentflow/src` の `python -m`）、`main` はメインのチェックアウトの agentflow。既定は `--repo workflow --verify-preset agentflow` のときだけ `worktree`。agentflow 以外を直す実行や、直される側のコードでループを動かしたくない実行は `main`
-- 設定と `.env` はメインのチェックアウトの `agentflow/config.toml`・`.env`、ログは `<W>/agentflow/logs/`
+- `--runner`: todo_runner を動かすコード。`worktree` は worktree のコード（コアと使う側の両方の `src` を `PYTHONPATH` に入れた `python -m`）、`main` はメインのチェックアウトの agentflow。既定は `--repo workflow --verify-preset agentflow` のときだけ `worktree`。agentflow 以外を直す実行や、直される側のコードでループを動かしたくない実行は `main`
+- 設定と `.env` はメインのチェックアウトの `agentflow-workflows/config.toml`・`.env`、ログは `<W>/agentflow-workflows/logs/`
 - 出力の末尾の `--- dogfood ---` に `run_id`・worktree・次のコマンドが出る
 
 ## 3. 記録を読む
@@ -67,7 +67,7 @@ git -C <worktree> diff <base>..dogfood/<slug>                        # 成果物
 
 失敗・停滞・検証の失敗があった回は、systematic-debugging スキルの手順で原因を切り分けてから書く。推測で「モデルが弱い」で済ませない。
 
-`<W>/agentflow/dogfood/findings/<run_id>.md` に [references/findings-template.md](references/findings-template.md) の形で書く。1 サイクルで実行を複数回したら実行ごとに 1 ファイル。モデルは `runs show` の実 ID（エイリアスではなく）と、そのときの `registry/models.yaml` の `reviewed_at` を必ず書く（モデルが変わったあとに結論を読み直せるように）。分類:
+`<W>/agentflow-workflows/dogfood/findings/<run_id>.md` に [references/findings-template.md](references/findings-template.md) の形で書く。1 サイクルで実行を複数回したら実行ごとに 1 ファイル。モデルは `runs show` の実 ID（エイリアスではなく）と、そのときの `registry/models.yaml` の `reviewed_at` を必ず書く（モデルが変わったあとに結論を読み直せるように）。分類:
 
 | 分類               | 入れるもの                                                                     |
 | ------------------ | ------------------------------------------------------------------------------ |

@@ -1,19 +1,17 @@
 [project]
 name = "agentflow"
-version = "0.2.44"
-description = "AI エージェント非依存のワークフロー基盤（Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI (agy) のコアを差し替えて使う）"
+version = "0.3.0"
+description = "AI エージェント非依存のワークフローを書くためのコア（Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI (agy) を差し替えて呼ぶ）"
 requires-python = ">=3.11" # Copilot SDK の下限
 dependencies = [
     "anyio>=4.14.2,<5",
 ]
 
+# コマンドは持たない。起動するのは、これを使う側のパッケージ（../agentflow-workflows など）。
+
 # 使うエージェントの SDK だけを extra で入れる。コアは SDK を run() の中で遅延 import する。
 # cline の SDK は Node 専用なので extra ではなく pnpm で入れる（cores/cline/bridge/）。
 # copilot_cli と agy は外部の CLI バイナリを子プロセス実行するため extra は不要。
-# 単一コマンド。`agentflow <workflow> ...` は src/agentflow/workflows/registry.py の登録表から引く。
-[project.scripts]
-agentflow = "agentflow.cli:main"
-
 [project.optional-dependencies]
 claude = ["claude-agent-sdk>=0.2.201,<0.3"]
 codex = ["openai-codex>=0.172.0,<0.173"]
@@ -24,8 +22,7 @@ copilot = ["github-copilot-sdk>=1.0.35,<2"] # 2.x は CopilotClient の引数が
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
-# src レイアウト: `agentflow` パッケージ（common / cores / workflows）だけを載せる。
 # src/ に分けるのは、workflow/agentflow/ を cwd にしたときに未インストールのコードを誤って import しないため。
-# 非 editable インストールでは todo.json.example などのデータファイルと cline bridge の node_modules は同梱されない（対象外）。
+# 非 editable インストールでは cline bridge の node_modules は同梱されない（対象外）。
 [tool.setuptools.packages.find]
 where = ["src"]

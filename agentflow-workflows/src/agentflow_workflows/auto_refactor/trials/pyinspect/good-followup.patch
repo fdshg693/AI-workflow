@@ -1,0 +1,100 @@
+diff --git a/pyinspect/README.md b/pyinspect/README.md
+index a346965..7007687 100644
+--- a/pyinspect/README.md
++++ b/pyinspect/README.md
+@@ -98,6 +98,7 @@ tools/pyinspect/
+ │   ├── pypi.py               ← specifier / JSON / wheel 選択 / GET
+ │   ├── cache.py
+ │   ├── index.py
++│   ├── layout.py             ← 展開した wheel のトップレベルパッケージ
+ │   ├── importer.py
+ │   └── inspect.py
+ └── tests/
+diff --git a/pyinspect/pyinspect_core/importer.py b/pyinspect/pyinspect_core/importer.py
+index d4a4723..6b0a7ac 100644
+--- a/pyinspect/pyinspect_core/importer.py
++++ b/pyinspect/pyinspect_core/importer.py
+@@ -11,6 +11,7 @@ from dataclasses import dataclass
+ from pathlib import Path
+ 
+ from pyinspect_core.config import IMPORT_TIMEOUT_SECONDS
++from pyinspect_core.layout import top_level_packages
+ 
+ # Importing a third-party wheel can run arbitrary code (sitecustomize, C
+ # extensions, import-time side effects). Cap the wait so a hang cannot pin
+@@ -47,16 +48,7 @@ def infer_modules(tree_root: Path) -> list[str]:
+                     names.append(item)
+     if names:
+         return names
+-
+-    if tree_root.is_dir():
+-        for path in sorted(tree_root.iterdir()):
+-            if not path.is_dir():
+-                continue
+-            if path.name.endswith(".dist-info") or path.name.endswith(".data"):
+-                continue
+-            if (path / "__init__.py").is_file() and path.name not in names:
+-                names.append(path.name)
+-    return names
++    return [package.name for package in top_level_packages(tree_root)]
+ 
+ 
+ def resolve_module(tree_root: Path, module: str | None) -> tuple[str | None, str]:
+diff --git a/pyinspect/pyinspect_core/index.py b/pyinspect/pyinspect_core/index.py
+index 6abcad4..4af06c9 100644
+--- a/pyinspect/pyinspect_core/index.py
++++ b/pyinspect/pyinspect_core/index.py
+@@ -7,6 +7,7 @@ from collections.abc import Iterable
+ from pathlib import Path
+ 
+ from pyinspect_core.config import RECOMMENDED_PATH_LIMIT, TREE_ENTRY_LIMIT
++from pyinspect_core.layout import top_level_packages
+ from pyinspect_core.pypi import ProjectRelease
+ 
+ 
+@@ -57,18 +58,9 @@ def recommended_paths(tree_root: Path, cache_root: Path) -> list[str]:
+     typed = sorted(p for p in tree_root.rglob("py.typed") if p.is_file() and p.stat().st_size > 0)
+     found.extend(typed)
+ 
+-    top_packages = [
+-        p
+-        for p in tree_root.iterdir()
+-        if p.is_dir()
+-        and not p.name.endswith(".dist-info")
+-        and not p.name.endswith(".data")
+-        and (p / "__init__.py").is_file()
+-    ]
+-    regular = sorted(p for p in top_packages if not p.name.startswith("_"))
+-    private = sorted(p for p in top_packages if p.name.startswith("_"))
+-    packages = regular if regular else private
+-    inits = [p / "__init__.py" for p in packages]
++    packages = top_level_packages(tree_root)
++    regular = [p for p in packages if not p.name.startswith("_")]
++    inits = [p / "__init__.py" for p in regular or packages]
+ 
+     metas = sorted(tree_root.glob("*.dist-info/METADATA"))
+     reserved = 1 if metas else 0
+diff --git a/pyinspect/pyinspect_core/layout.py b/pyinspect/pyinspect_core/layout.py
+new file mode 100644
+index 0000000..b033c49
+--- /dev/null
++++ b/pyinspect/pyinspect_core/layout.py
+@@ -0,0 +1,18 @@
++"""Read the layout of an extracted wheel."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++
++def top_level_packages(tree_root: Path) -> list[Path]:
++    """Importable package directories directly under ``tree_root``, sorted by path."""
++    if not tree_root.is_dir():
++        return []
++    return sorted(
++        path
++        for path in tree_root.iterdir()
++        if path.is_dir()
++        and not path.name.endswith((".dist-info", ".data"))
++        and (path / "__init__.py").is_file()
++    )

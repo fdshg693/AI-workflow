@@ -17,6 +17,8 @@ from ..config import TimerJob
 from . import Change, Registered
 
 UNIT_PREFIX = "automation-timer-"
+SCHEDULED_ENV = "AUTOMATION_TIMER_SCHEDULED"
+"""起動元を示す環境変数。起動引数は管理形式として照合するので、引数を足すと既存の登録がエラーになる。"""
 _RUN_ARGS = ("-I", "-m", "automation.cli", "timer", "run", "--")
 _PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _WEEKDAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
@@ -74,7 +76,10 @@ def build_units(job: TimerJob, config: Path) -> tuple[str, str]:
         if any(_CONTROL.search(arg) for arg in argv):
             raise ValueError("起動引数に改行・制御文字があります")
         exec_start = "ExecStart=" + " ".join(_quote(arg) for arg in argv)
-        service = f"[Service]\nType=oneshot\nEnvironment=PATH={_PATH}\n{exec_start}\n"
+        service = (
+            f"[Service]\nType=oneshot\nEnvironment=PATH={_PATH}\n"
+            f"Environment={SCHEDULED_ENV}=1\n{exec_start}\n"
+        )
         # quote と escape で引数が変わる場合も書き込み前に拒否する。
         if _exec_argv(service) != argv:
             raise ValueError("ExecStart= で元の値を保持できません")

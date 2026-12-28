@@ -25,11 +25,15 @@ type: Plan Step
 
 ## 調査結果
 
-（実行時に書く）
+2026-12-28、Windows 11 Pro 26H2（ビルド 26300.10251）で確認した。すべて期待どおり。
+
+- 登録したタスクの引数は `-I -m automation.cli timer run --scheduled -- <YAML> <ジョブ名>`。
+- 起動元は、スケジューラーからの回が「スケジューラー」、手動の回が「手動」と履歴に出た。`timer list` の「最後の成功」も、手動の回の前は「スケジューラー」、後は「手動」だった。
+- `enabled: false` にして `sync` し、`\Automation\` にタスクが無いことを確かめ、確認用のフォルダを消した。
 
 ## 作業単位
 
-- [ ] 確認して登録を消し、`automation/README.md` の「Windows 実機の確認項目」に、項目・日付・Windows のバージョン・結果を足す。「macOS での確認手順」に、LaunchAgent からの `extra_path` を未確認の項目として足す
+- [x] 確認して登録を消し、`automation/README.md` の「Windows 実機の確認項目」に、項目・日付・Windows のバージョン・結果を足す。「macOS での確認手順」に、LaunchAgent からの `extra_path` を未確認の項目として足す
 
 ## 進め方
 

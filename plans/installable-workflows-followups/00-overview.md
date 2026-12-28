@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-automation-tests-and-example: done
   02-issue-to-pr-messages: done
-  03-windows-scheduler-check: todo
+  03-windows-scheduler-check: done
   04-main-links: todo # main へのマージを待つ
   05-linux-scheduler-check: todo # WSL の clone の更新を待つ。最後の 1 件だけ課金あり
   99-wrap-up: todo

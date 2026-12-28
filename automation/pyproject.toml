@@ -1,6 +1,6 @@
 [project]
 name = "automation"
-version = "0.1.4"
+version = "0.1.5"
 description = "トリガー（時刻など）を契機に、設定したコマンドを共通ランナーで実行する自動実行基盤"
 requires-python = ">=3.11"
 dependencies = [

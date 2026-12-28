@@ -13,7 +13,7 @@ meta:
   requires_skills: none
   status: experimental
   description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
-  version: 1.0.1
+  version: 1.0.2
 ---
 
 # issue-to-pr CLI の使い方
@@ -152,4 +152,4 @@ jobs:
 - **origin が一致しない・clone が見つからない**: `--checkout` の先の `git remote -v`
 - **push したあとに止まった**: 同じ `--checkout` でもう一度起動すると、続きから PR を作る。作業ブランチを先に消さない
 
-失敗した試行の worktree の場所は記録に出る。中は空で、Claude の変更は残っていないので、調べるには `detail` と標準エラーを使う。ISSUE のコメントに作業ブランチの名前が出ていても、push されたとは限らない。worktree の片付け・PR を閉じること・ブランチの削除は、ユーザーに確かめてから行う（[worktree の後片付け](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#worktree-の後片付け)）。
+失敗した試行の worktree の場所は記録に出る。中は空で、Claude の変更は残っていないので、調べるには `detail` と標準エラーを使う。ISSUE のコメントに「作業ブランチ」の行があれば、そのブランチは GitHub にある。無ければ、あるかどうかを確認できていない。worktree の片付け・PR を閉じること・ブランチの削除は、ユーザーに確かめてから行う（[worktree の後片付け](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#worktree-の後片付け)）。

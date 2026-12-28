@@ -39,6 +39,8 @@ def run(config: Config, repository: str, issue_number: int, checkout: Path | Non
     deadline = monotonic() + config.limits.total_timeout_seconds
     branch = git_target.branch_name(issue_number)
     workdir: Path | None = None
+    # True once GitHub is known to have the work branch; unrelated to whether a worktree exists.
+    branch_on_github = False
 
     try:
         issue = github.get_issue(owner, repo, issue_number)
@@ -48,8 +50,10 @@ def run(config: Config, repository: str, issue_number: int, checkout: Path | Non
         base = github.get_default_branch(owner, repo)
         target = git_target.resolve_target(owner, repo, base, issue_number, checkout)
         pr = github.get_pr_for_branch(owner, repo, branch, base)
+        branch_on_github = pr is not None
         if pr is None:
             remote_head = target.remote_head()
+            branch_on_github = remote_head is not None
             pending = target.pending()
             commit = target.recover(remote_head, pending)
             if commit is None:
@@ -80,8 +84,11 @@ def run(config: Config, repository: str, issue_number: int, checkout: Path | Non
                 try:
                     target.push(commit)
                 except GitError:
-                    if target.remote_head() != commit:
+                    pushed_head = target.remote_head()
+                    branch_on_github = pushed_head is not None
+                    if pushed_head != commit:
                         raise
+                branch_on_github = True
             try:
                 github.create_pr(owner, repo, branch, base, issue_number)
             except GitHubError:
@@ -109,5 +116,7 @@ def run(config: Config, repository: str, issue_number: int, checkout: Path | Non
     except Exception as exc:
         result["detail"] = f"想定外のエラー: {exc}"
 
-    report_and_cleanup(owner, repo, issue_number, branch, workdir, result)
+    report_and_cleanup(
+        owner, repo, issue_number, branch if branch_on_github else None, workdir, result
+    )
     return result

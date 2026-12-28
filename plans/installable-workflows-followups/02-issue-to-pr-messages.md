@@ -62,7 +62,7 @@ type: Plan Step
 
 - [x] PR の本文・テスト・AGENTS.md・`isolated-verify` の記述
 - [x] `run_git` の時間切れとテスト
-- [ ] 作業ブランチの行の条件・テスト・AGENTS.md・スキル
+- [x] 作業ブランチの行の条件・テスト・AGENTS.md・スキル
 
 ## 進め方
 

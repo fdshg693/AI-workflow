@@ -1066,3 +1066,71 @@ def test_answer_schema_and_denied_commands_reach_the_agent(tmp_path, loop_setup)
     assert seen[0].answer == {"n": 1} and seen[1].answer_error
     saved = json.loads((recorder.iteration_dir(1) / "result.json").read_text(encoding="utf-8"))
     assert saved["answer"] == {"n": 1} and saved["answer_error"] is None
+
+
+# --- 1 回の上限に当たっても続ける・費用の引き継ぎ ---
+
+
+@pytest.mark.parametrize("status", ["limit_exceeded", "timeout"])
+def test_continue_after_limit_while_progressing(tmp_path, loop_setup, status):
+    core, _, call = loop_setup
+    limited = AgentResult(status=status, terminal_reason="max_turns")
+    core.steps = [FakeStep(result=limited), FakeStep(result=limited)]
+    seen, progress = [], [True, False]
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        continue_after_limit=True,
+        after_run=lambda result: seen.append(result.status),
+        made_progress=lambda _: progress.pop(0),
+        recorder=(recorder := make_recorder(tmp_path)),
+    )
+
+    # 2 回目は前進が無いので、停滞の上限（2 回）を待たずに止まる
+    assert (code, seen, len(core.requests)) == (1, [status, status], 2)
+    assert read_meta(recorder)["stop_reason"] == "agent_failed"
+
+
+@pytest.mark.parametrize(
+    ("status", "options"),
+    [("limit_exceeded", {}), ("failed", {"continue_after_limit": True})],
+    ids=["off", "not-a-limit"],
+)
+def test_other_failures_still_stop(tmp_path, loop_setup, status, options):
+    core, _, call = loop_setup
+    core.steps = [FakeStep(result=AgentResult(status=status))]
+
+    code = run_test_loop(tmp_path, lambda _: call, after_run=unexpected_callback, **options)
+
+    assert (code, len(core.requests)) == (1, 1)
+
+
+def test_limit_can_finish_the_last_task(tmp_path, loop_setup):
+    """上限に当たった回で全部終わっていたら、次を呼ばずに完了にする。"""
+    core, _, call = loop_setup
+    core.steps = [FakeStep(result=AgentResult(status="limit_exceeded"))]
+
+    code = run_test_loop(tmp_path, lambda _: call, continue_after_limit=True, finished=lambda: True)
+
+    assert (code, len(core.requests)) == (0, 1)
+
+
+def test_total_cost_counts_earlier_runs_and_the_next_call(tmp_path, loop_setup):
+    core, _, call = loop_setup
+    core.steps = [FakeStep(result=AgentResult(status="success", cost_usd=1.0)) for _ in range(3)]
+    caps, spent = [2.0, 2.0, 5.0], []
+
+    code = run_test_loop(
+        tmp_path,
+        lambda _: call,
+        max_total_cost_usd=10.0,
+        call_cost_cap_usd=9.0,  # 一番高いものの額では、1 回も動けない
+        spent_usd=4.0,
+        next_cost_cap=lambda: caps.pop(0),
+        on_spent=spent.append,
+        recorder=(recorder := make_recorder(tmp_path)),
+    )
+
+    assert (code, spent) == (1, [5.0, 6.0])
+    assert read_meta(recorder)["stop_reason"] == "max_cost"

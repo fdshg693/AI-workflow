@@ -13,7 +13,7 @@ meta:
   requires_skills: none
   status: experimental
   description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # issue-to-pr CLI の使い方
@@ -58,10 +58,10 @@ meta:
 上から順に確かめ、最初に足りない所で止まる。どれも課金は無い。自分でインストールや設定の作成をせず、README の [別のリポジトリで使う](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#別のリポジトリで使う) の、足りない手順を案内する。
 
 1. `issue-to-pr --help` と `claude-docker --help` — コマンドがあるか
-2. `docker image inspect claude-docker:local --format "{{.Id}}"` — Docker が動き、イメージがあるか
+2. `docker image inspect claude-docker:local --format "{{.Id}}"` — Docker が動き、イメージがあるか。AI の clone を更新したあとに作り直したか分からなければ、`claude-docker build` を案内する（変更が無ければすぐ終わる）
 3. `gh auth status` と `gh repo view <owner/repo> --json viewerPermission,visibility` — ログイン中か、書き込める権限（`WRITE` 以上）があるか
 4. `~/.config/issue-to-pr/config.toml` があるか（`XDG_CONFIG_HOME` があれば `$XDG_CONFIG_HOME/issue-to-pr/`。AI の clone の `workflow/issue-to-pr/config.toml` でもよい）
-5. `ANTHROPIC_API_KEY` が、環境変数か、4 と同じフォルダの `.env` にあるか。**値を表示しない**。あるかどうかだけを見る（例: `grep -c '^ANTHROPIC_API_KEY=.' <.env>`）。無いまま起動しても、GitHub には触らず終了コード 2 で止まる
+5. `ANTHROPIC_API_KEY` が、次のどれか 1 つにあるか: 環境変数、`~/.config/issue-to-pr/.env`、AI の clone の `workflow/issue-to-pr/.env`、`~/.config/claude-docker/.env`、AI の clone の `workflow/claude-docker/.env`。設定と別の場所でもよい。**値を表示しない**。あるかどうかだけを見る（例: `grep -c '^ANTHROPIC_API_KEY=.' <.env>`）。無いまま起動しても、GitHub には触らず終了コード 2 で止まる
 6. 対象リポジトリの手元の clone で `git remote -v` と `git config user.name`・`git config user.email` — `origin` の fetch と push が両方とも対象を指し、コミットの名前があるか
 
 `claude-docker` の `config.toml` は要らない。
@@ -89,10 +89,10 @@ issue-to-pr --repository <owner/repo> --issue-number <番号> --checkout <手元
 
 ## 2. ラベルを付けた ISSUE を 1 回だけ処理する
 
-1 で PR まで進んだリポジトリで行う。先に確かめること:
+1 で PR まで進んだリポジトリで行う。`poll` を `timer.yaml` のジョブとして `automation timer run` で 1 回動かすときも、ここの確認を先に済ませる（ジョブの書き方は 3）。先に確かめること:
 
 - `automation --help` が動くか
-- `~/.config/automation/github-issue.yaml` があるか。無ければ README の [ラベルから起動する](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#ラベルから起動する) を案内して止まる
+- `~/.config/automation/github-issue.yaml`（`XDG_CONFIG_HOME` があれば `$XDG_CONFIG_HOME/automation/`）があるか。無ければ README の [ラベルから起動する](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#ラベルから起動する) を案内して止まる
 - その YAML の中身:
   - `repository` が対象と一致する。1 つの YAML で見張れるのは 1 つのリポジトリで、`state_db_path` もリポジトリごとに分ける
   - `tool:claude-code` の route の `command` が、`issue-to-pr` と `--checkout` の両方を絶対パスで指す。見本の `/path/to/...` が残っていない
@@ -135,6 +135,8 @@ jobs:
     schedule: { type: interval, minutes: 15 }
 ```
 
+- `timer.yaml` は `github-issue.yaml` とは別のファイルで、`automation init` が作る。無ければ、その手順を案内して止まる
+- `timer run` は `enabled: true` のジョブだけを動かす。`true` のまま `sync` すると定期実行が始まるので、1 回試すだけなら、終わったら `false` に戻す
 - 実行ファイルの場所は `uv tool dir --bin` で分かる。Windows では `automation.exe`
 - `timeout_seconds` は、route の `timeout_seconds` × `max_issues_per_cycle` より長くし、数分の余裕を足す。短いと、結果が記録されないまま打ち切られる
 - macOS と Linux では、`gh`・`docker`・`git` のあるフォルダを `timer.yaml` の `extra_path` に書く。手動では動き、定期実行でだけ失敗する原因の多くはこれ
@@ -150,4 +152,4 @@ jobs:
 - **origin が一致しない・clone が見つからない**: `--checkout` の先の `git remote -v`
 - **push したあとに止まった**: 同じ `--checkout` でもう一度起動すると、続きから PR を作る。作業ブランチを先に消さない
 
-失敗した試行の worktree は、調べるために残る。場所は記録に出る。片付け・PR を閉じること・ブランチの削除は、ユーザーに確かめてから行う（[worktree の後片付け](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#worktree-の後片付け)）。
+失敗した試行の worktree の場所は記録に出る。中は空で、Claude の変更は残っていないので、調べるには `detail` と標準エラーを使う。ISSUE のコメントに作業ブランチの名前が出ていても、push されたとは限らない。worktree の片付け・PR を閉じること・ブランチの削除は、ユーザーに確かめてから行う（[worktree の後片付け](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#worktree-の後片付け)）。

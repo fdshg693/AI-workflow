@@ -59,8 +59,15 @@ type: Plan Step
 ## 作業単位
 
 - [x] 登録・スキル・README
-- [ ] テスト用リポジトリでの 2 件の試行と修正
+- [x] テスト用リポジトリでの 2 件の試行と修正
 - [x] `workflow/README.md` の入口の表
+
+## 実行中に判明した変更
+
+- 試行は、非公開の `fdshg693/issue-to-pr-trial` で、`claude -p`（sonnet）の新しいセッションに任せた。1 回目は ISSUE #1 で `git apply failed` になり、直したあとの 2 回目で、手動の 1 件と `automation timer run` からの 1 件がどちらも PR まで進んだ。費用は 1 件 $0.03 以下。
+- 失敗の原因は `claude-docker`。`core.autocrlf=true`（Git for Windows の既定）では `git archive` が CRLF で書き出し、返った差分がコミットに当たらない。改行を変えずに書き出すように直し、テストを足した。
+- 失敗した試行の worktree はファイルを展開しておらず、中は空。「調査用に残す」と読める README を直した。
+- 試行は Windows だけで行った。macOS と Linux で PATH を絞った起動は試していない。
 
 ## 進め方
 

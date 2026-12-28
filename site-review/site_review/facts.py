@@ -61,6 +61,17 @@ def lines(mat: Material, id_: str, view: str, shown: int) -> list[str]:
             f"{name}: {item['size']}px の小さい文字が {item['count']} か所。"
             f"例「{item['text']}」（{at(item)}）"
         )
+    for item in facts.get("clipped", []):  # 前の版の巡回の記録には無い
+        how = "横に動かせば見える" if item["scroll"] else "横に動かしても見えない"
+        result.append(
+            f"{name}: 枠の右端で切れて、見えていない文字が {item['count']} か所。{how}。"
+            f"例「{item['text']}」（枠は{at(item)}）"
+        )
+    for item in facts.get("dead", []):
+        result.append(
+            f"{name}: 下線があるのに、リンクでもボタンでもない文字が {item['count']} か所。"
+            f"「{item['text']}」（{at(item)}）"
+        )
     if facts["tiny"]:
         result.append(f"{name}: 幅か高さが 24px に満たない、押す所が {facts['tiny_count']} 個")
         result += [

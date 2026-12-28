@@ -24,7 +24,11 @@ PAGES = {
     "/new": """<h1>移動先</h1><details><summary style="list-style:none">詳しく</summary><input>
       <button>中のボタン</button><a href="/late">中のリンク</a></details>
       <div style="background:#fff"><p style="color:#bbb;font-size:10px">薄くて小さい</p></div>
-      <p>文の中の<a href="/late">リンク</a></p><button style="height:15px;padding:0">低い</button>""",
+      <p>文の中の<a href="/late">リンク</a></p><button style="height:15px;padding:0">低い</button>
+      <div style="width:200px;overflow:hidden"><table style="width:900px"><tr><td>月</td><td>土曜の枠</td></tr></table></div>
+      <div style="width:200px;overflow:auto"><p style="width:900px"><span style="margin-left:500px">右の文</span></p></div>
+      <div style="position:absolute;left:100%">外のメニュー</div>
+      <p><span style="text-decoration:underline">詳しく見る</span><a href="/late">本物</a></p>""",
     "/frame": "<h1>枠の中</h1>",
     "/spa": "<script>setTimeout(() => history.replaceState(null, '', '/'), 50)</script>",
     "/wide": "<h1>広い</h1><div style='width:3000px'>x</div><script>throw new Error('壊れた')</script>",
@@ -135,7 +139,7 @@ def test_real_browser(tmp_path):
     assert data["pages"][f"{base}/"]["states"] == ["押す"]
     folded = data["pages"][f"{base}/new"]
     assert folded["states"] == ["低い"]
-    assert [link["visible"] for link in folded["links"]] == [False, True]
+    assert [link["visible"] for link in folded["links"]] == [False, True, True]
     for facts in folded["views"].values():
         [item] = facts["folded"]
         assert (item["text"], item["mark"], item["fields"], item["buttons"]) == (
@@ -148,6 +152,9 @@ def test_real_browser(tmp_path):
         assert [(f["text"], f["size"]) for f in facts["small"]] == [("薄くて小さい", 10)]
         assert "低い" in [t["text"] for t in facts["tiny"]]
         assert "リンク" not in [t["text"] for t in facts["tiny"]]
+        cut = {(c["text"], c["scroll"]) for c in facts["clipped"]}
+        assert cut == {("土曜の枠", False), ("右の文", True)}
+        assert [d["text"] for d in facts["dead"]] == ["詳しく見る"]
     assert data["pages"][f"{base}/frame"]["embedded"]
     for page in data["pages"].values():
         images = site.run_dir(run.id) / "pages" / page["id"]

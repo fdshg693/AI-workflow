@@ -58,6 +58,18 @@ async page => {
     };
     const faint = new Map(), small = new Map();
     const add = (map, key, make) => { const hit = map.get(key); if (hit) hit.count++; else map.set(key, { ...make(), count: 1 }); };
+    // Text cut off at the right edge of a box, and text that is underlined like a link but is not one.
+    const cut = new Map(), dead = new Map();
+    const cutter = el => {
+      for (let p = el; p && p !== document.documentElement; p = p.parentElement) {
+        const style = getComputedStyle(p);
+        if (p !== el && style.overflowX !== 'visible') return p;
+        if (/fixed|absolute/.test(style.position)) return null; // a menu waiting outside the screen
+      }
+      return null;
+    };
+    const underlined = el => { for (let p = el, i = 0; p && i < 3; p = p.parentElement, i++) if (getComputedStyle(p).textDecorationLine.includes('underline')) return true; return false; };
+    const ACTIVE = 'a,button,summary,label,u,ins,abbr,[role=link],[role=button],[onclick]';
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let i = 0, node; i < 20000 && (node = walker.nextNode()); i++) {
       const el = node.parentElement, text = clean(node.data);
@@ -65,6 +77,11 @@ async page => {
       const r = el.getBoundingClientRect();
       if (r.width <= 1 || r.height <= 1) continue;
       const style = getComputedStyle(el), size = parseFloat(style.fontSize);
+      const box = cutter(el);
+      if (box && (r.left + r.right) / 2 > box.getBoundingClientRect().right) {
+        add(cut, box, () => ({ text, y: top(box.getBoundingClientRect()), scroll: /auto|scroll/.test(getComputedStyle(box).overflowX) }));
+      }
+      if (style.cursor !== 'pointer' && !el.closest(ACTIVE) && underlined(el)) add(dead, text, () => ({ text, y: top(r) }));
       if (size < 12) add(small, size, () => ({ size: Math.round(size * 10) / 10, text, y: top(r) }));
       const under = back(el), own = rgba(style.color);
       if (!under) continue;
@@ -82,7 +99,7 @@ async page => {
       tiny.push({ text: clean(el.getAttribute('aria-label') || el.innerText || el.value), width: Math.round(r.width), height: Math.round(r.height), y: top(r) });
     }
     const most = map => [...map.values()].sort((a, b) => b.count - a.count).slice(0, LIMIT);
-    return { folded: folded.slice(0, 10), folded_count: folded.length, faint: most(faint), small: most(small), tiny: tiny.slice(0, LIMIT), tiny_count: tiny.length };
+    return { folded: folded.slice(0, 10), folded_count: folded.length, faint: most(faint), small: most(small), clipped: most(cut), dead: most(dead), tiny: tiny.slice(0, LIMIT), tiny_count: tiny.length };
   };
   for (const [view, size] of Object.entries(args.views)) {
     await page.setViewportSize(size);

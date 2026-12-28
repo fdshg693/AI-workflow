@@ -133,7 +133,7 @@ OS のバックエンドは「今の登録一覧（`registrations`）」と「1 
 - GitHub は読み取りだけを行う（`gh issue list`、`gh api` の events と collaborators）。コメントやラベルの書き込みはしない。未対応ラベルへの返信もない。ラベルの意味は route の先のアクションが決める。
 - 1 つの設定は 1 つのリポジトリを監視する。複数のリポジトリは設定ファイルを分け、timer のジョブを増やす。試行記録の DB（`state_db_path`）もリポジトリごとに分ける。ISSUE 番号だけをキーにしているため、同じ DB を複数のリポジトリで共有すると衝突する。
 - 相対パス（`state_db_path`・`log_dir`・route の `cwd`）は設定ファイルのディレクトリ基準。
-- ログは `log_dir/issue-<番号>-<UTC 時刻>.log` に標準出力と標準エラーを保存する。試行記録は `automation issue attempts list --config <yaml>` で新しい順に一覧し、1 件の確認と再試行の許可は `attempts show|reset --config <yaml> <番号>` で行う。`list` は読むだけで、フォルダや DB を作らない（DB が無ければ 0 件）。
+- ログは `log_dir/issue-<番号>-<UTC 時刻>.log` に標準出力と標準エラーを保存する。試行記録は `automation issue attempts list --config <yaml>` で新しい順に一覧し、1 件の確認と再試行の許可は `attempts show|reset --config <yaml> <番号>` で行う。`list` は読むだけで、フォルダや DB を作らない（DB が無ければ 0 件）。`attempts show` と `reset` は、DB が無いとフォルダと DB を作る。
 
 ### ISSUE トリガーのタイムアウトの関係
 

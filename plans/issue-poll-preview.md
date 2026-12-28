@@ -5,7 +5,7 @@ steps: # 上から実行順。1 つが 1 コミット
   attempts-list: done # 読むだけで記録を開く口と、attempts list
   poll-dry-run: done # 判定を本番と共有し、poll --dry-run を足す
   update-skills: done # issue-to-pr の README と使い方スキルを合わせる
-  wrap-up: todo
+  wrap-up: paused
 ---
 
 # ISSUE トリガーに下見と試行の一覧を足す 実装プラン
@@ -141,11 +141,12 @@ steps: # 上から実行順。1 つが 1 コミット
 
 ## 報告事項
 
-- [ ] `poll` は、1 つのラベルにつき新しい 30 件までしか ISSUE を見ない。試行済みで open のままの ISSUE が 30 件を超えると、それより古い ISSUE は起動されない（プラン作成時）
-- [ ] `attempts show` は、ヘルプに「読み取り専用」とあるが、DB が無いとフォルダと DB を作る（プラン作成時）
-- [ ] 別の人の未追跡ファイル `agentflow-workflows/dogfood/memo-tmp.md` が、2026-12-28 21:57 ごろ（アンブレラのポインタ更新のコミット中の時刻）に無くなった。poll-dry-run の担当はステージも削除もしておらず、原因は分からない。Git に入っていないので戻せない。読んだ時点の内容は「別の人の作業メモ（書きかけ）。」の 1 行（poll-dry-run）
+- [x] `poll` は、1 つのラベルにつき新しい 30 件までしか ISSUE を見ない。試行済みで open のままの ISSUE が 30 件を超えると、それより古い ISSUE は起動されない（プラン作成時） → ルールに追記: `automation/AGENTS.md` と `automation/README.md` の「ISSUE トリガー」（poll-dry-run で記載済み）。件数は変えない（決定事項）
+- [x] `attempts show` は、ヘルプに「読み取り専用」とあるが、DB が無いとフォルダと DB を作る（プラン作成時） → ルールに追記: `automation/AGENTS.md` の「ISSUE トリガー」。コードは今回の範囲外なので直さない
+- [x] 別の人の未追跡ファイル `agentflow-workflows/dogfood/memo-tmp.md` が、2026-12-28 21:57 ごろ（アンブレラのポインタ更新のコミット中の時刻）に無くなった。poll-dry-run の担当はステージも削除もしておらず、原因は分からない。Git に入っていないので戻せない。読んだ時点の内容は「別の人の作業メモ（書きかけ）。」の 1 行（poll-dry-run） → 報告のみ（最後のステップの時点でも、ファイルは無いまま）
 
 ## 完了記録
 
 - poll-dry-run の確認（2026-12-28）: `workflow/automation/tests` は 235 passed・61 skipped。`fdshg693/issue-to-pr-trial` の #2 で、引数を表示するだけの route を使い、下見で「起動する」（`data/` はできない）→ `poll` が同じ #2 を起動して成功 → `attempts list` に「成功」→ 再下見で「試行済み」を確かめた。計画との差分は無い。
 - update-skills の確認（2026-12-28）: 4 ファイルを直し、下見の説明を `poll.py`・`cli.py` の出力と照らした。影響範囲の列挙で出る下流は `issue-to-pr-cli` だけで、直し済み。`plans` の lint は 0 件。計画に足したのは、SKILL.md の「open の ISSUE をすべて見て」を「新しい順に 30 件まで」に直したことと、下見が終了コード 1 で終わったときは出た行だけで了承を取らないこと。
+- 完了した範囲（2026-12-28）: `attempts list`、`poll --dry-run`、`issue-to-pr` の README と使い方スキル 2 つの更新。`issue-to-pr` 本体の dry-run、失敗の通知、費用の記録、GitHub への書き込み、`poll` の終了コードと本番の動きの変更はしていない。最後の確認で `workflow/automation/tests` は 237 passed・61 skipped。計画との差分は、上の update-skills の 2 点と、レビューの指摘で足したテスト 1 件と README の 1 行（30 件の制限）。

@@ -1,6 +1,6 @@
 ---
 type: Rough Plan
-status: drafting
+status: promoted
 ---
 
 # 別の環境で使うワークフローに残っている問題 ラフプラン

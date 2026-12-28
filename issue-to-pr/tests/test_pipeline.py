@@ -69,6 +69,11 @@ def test_repository_comes_from_the_argument_not_the_config(config, fakes):
     assert git_target.resolve_target.call_args.args[:2] == ("someone", "elsewhere")
 
 
+def test_checkout_is_passed_to_the_target(config, fakes):
+    pipeline.run(config, REPOSITORY, 7, Path("/clone"))
+    assert git_target.resolve_target.call_args.args == ("o", "r", "main", 7, Path("/clone"))
+
+
 def test_issue_without_tool_label_still_runs(config, fakes):
     # The trigger's route decides what starts the run; the pipeline does not check tool labels.
     assert pipeline.run(config, REPOSITORY, 7)["success"]

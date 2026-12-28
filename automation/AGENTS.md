@@ -25,7 +25,7 @@
 ## 設定の場所
 
 - **設定は自動で探さない。** どのコマンドも YAML のパスを必ず受け取る。`sync` は YAML に無い登録を消すので、違う YAML を拾うと、動いているジョブが消える。
-- 別の環境では `automation init` が `~/.config/automation/timer.yaml` を作る。ほかの標準の場所（`~/.config/automation/`・clone の `config/`）に `timer.yaml` があれば知らせる。
+- 別の環境では `automation init` が `~/.config/automation/timer.yaml` を、`automation init --issue` が同じ場所に `github-issue.yaml` を作る。ほかの標準の場所（`~/.config/automation/`・clone の `config/`）に同じ名前の YAML があれば知らせる。
 - 見本の記録とログの場所は、YAML と同じフォルダの `data/` の下にする。`../data` のように外を指すと、`~/.config/` に写したときに無関係なフォルダへ書く。clone の中では `.gitignore` の `data/` が効く。
 
 ## 時刻トリガー（`automation timer`）

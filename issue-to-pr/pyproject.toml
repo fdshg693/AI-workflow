@@ -9,6 +9,9 @@ dependencies = [
     "python-dotenv>=1.2.2,<2",
 ]
 
+[project.scripts]
+issue-to-pr = "issue_to_pr.__main__:main"
+
 [tool.uv.sources]
 claude-docker = { path = "../claude-docker", editable = true }
 

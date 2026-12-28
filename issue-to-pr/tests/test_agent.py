@@ -7,7 +7,7 @@ import pytest
 
 from claude_docker.runner import Result
 from issue_to_pr import agent
-from issue_to_pr.config import ISSUE_TO_PR_ROOT, Config
+from issue_to_pr.config import ISSUE_TO_PR_ROOT, PLACES, Config
 
 CONFIG = Config.from_env(ISSUE_TO_PR_ROOT / "config.example.toml")
 
@@ -54,6 +54,7 @@ def test_run_agent_passes_model_id_limits_and_prompt(monkeypatch) -> None:
     assert kwargs["model"] == CONFIG.models["opus"].id
     assert kwargs["limits"] is CONFIG.limits
     assert kwargs["deadline"] == 123.0
+    assert kwargs["env_files"] == PLACES.env_candidates()
     assert "ISSUE #7「直す」" in kwargs["prompt"]
     assert "--- ISSUE 本文 ---\n本文です\n" in kwargs["prompt"]
 

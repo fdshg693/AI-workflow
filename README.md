@@ -22,7 +22,7 @@
 
 ### トリガーとアクション
 
-`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラ・macOS の LaunchAgent・Linux（WSL を含む）の systemd --user タイマーは `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `python -m issue_to_pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
+`automation` は時刻や GitHub ISSUE などのトリガーで、設定したコマンドを共通ランナーで起動する。Windows タスクスケジューラ・macOS の LaunchAgent・Linux（WSL を含む）の systemd --user タイマーは `automation timer run` を起動し、時刻トリガーのジョブとして `automation issue poll` を周期的に起動する。poll は認可済みの ISSUE に対して route のコマンドを 1 回だけ起動する。見本の route は `issue-to-pr` を起動する。どのトリガーにも任意のコマンドをつなげられる。
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
     Runner --> Any["任意のコマンド"]
     Runner -->|"automation issue poll"| Issue["github_issue トリガー"]
     Issue --> Runner2["runner（共通の実行）"]
-    Runner2 -->|"python -m issue_to_pr"| PR["issue-to-pr アクション"]
+    Runner2 -->|"issue-to-pr"| PR["issue-to-pr アクション"]
     Runner2 --> Any2["任意のコマンド"]
     PR --> Docker["claude-docker"]
 ```

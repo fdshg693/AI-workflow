@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from .config import ISSUE_TO_PR_ROOT
 
-# workflow/ 自身と、その親（アンブレラを含む clone の場合のアンブレラ）を対象 checkout の候補にする。
+# --checkout が無いとき、起動したフォルダの次に、workflow/ とその親（アンブレラ）を候補にする。
 REPO_ROOT = ISSUE_TO_PR_ROOT.parent
 REPOSITORY = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
 OID = re.compile(r"[0-9a-f]{40,64}")
@@ -164,32 +164,57 @@ class Target:
         )
 
 
-def resolve_target(owner: str, repo: str, base: str, issue_number: int) -> Target:
+def _toplevel(path: Path) -> Path | None:
+    top = git_text(path, "rev-parse", "--show-toplevel", allow_failure=True)
+    return Path(top) if top else None
+
+
+def find_checkout(repository: str, checkout: Path | None = None) -> Path:
+    """origin が `repository` と一致する手元の clone。
+
+    `checkout` を指定したら、それだけを照合する。合わなくてもほかは探さない。
+    エラーは ISSUE に投稿されるので、手元のパスを書かない。
+    """
+    if checkout is not None:
+        root = _toplevel(checkout)
+        if root is None:
+            raise GitError("--checkout is not inside a Git worktree")
+        if not _remote_matches(root, repository.lower()):
+            raise GitError(f"origin fetch and push URLs of --checkout do not match {repository}")
+        return root
+    for root in (_toplevel(Path.cwd()), REPO_ROOT, REPO_ROOT.parent):
+        if root is not None and _remote_matches(root, repository.lower()):
+            return root
+    raise GitError(
+        f"No local checkout has matching origin fetch and push URLs for {repository}. "
+        "Pass --checkout with the path of its local clone"
+    )
+
+
+def resolve_target(
+    owner: str, repo: str, base: str, issue_number: int, checkout: Path | None = None
+) -> Target:
     repository = f"{owner}/{repo}"
     if not REPOSITORY.fullmatch(repository):
         raise GitError("Invalid GitHub repository identifier")
     branch = branch_name(issue_number)
     if base == branch:
         raise GitError("The work branch must differ from the default branch")
-    for root in (REPO_ROOT, REPO_ROOT.parent):
-        if _remote_matches(root, repository.lower()):
-            base_ref = f"refs/heads/{base}"
-            run_git(root, "check-ref-format", base_ref)
-            fetched_ref = f"refs/issue-agent/fetch/{uuid4().hex}"
-            try:
-                run_git(
-                    root,
-                    "fetch",
-                    "--no-tags",
-                    "--no-write-fetch-head",
-                    "--no-recurse-submodules",
-                    "origin",
-                    f"{base_ref}:{fetched_ref}",
-                )
-                sha = object_id(
-                    git_text(root, "rev-parse", "--verify", f"{fetched_ref}^{{commit}}")
-                )
-            finally:
-                run_git(root, "update-ref", "-d", fetched_ref, allow_failure=True)
-            return Target(root, repository, base, sha, branch)
-    raise GitError(f"No local checkout has matching origin fetch and push URLs for {repository}")
+    root = find_checkout(repository, checkout)
+    base_ref = f"refs/heads/{base}"
+    run_git(root, "check-ref-format", base_ref)
+    fetched_ref = f"refs/issue-agent/fetch/{uuid4().hex}"
+    try:
+        run_git(
+            root,
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "origin",
+            f"{base_ref}:{fetched_ref}",
+        )
+        sha = object_id(git_text(root, "rev-parse", "--verify", f"{fetched_ref}^{{commit}}"))
+    finally:
+        run_git(root, "update-ref", "-d", fetched_ref, allow_failure=True)
+    return Target(root, repository, base, sha, branch)

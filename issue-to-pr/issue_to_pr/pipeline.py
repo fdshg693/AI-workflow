@@ -26,7 +26,7 @@ class PipelineError(RuntimeError):
     """エージェントの実行結果が、PR を作れる状態ではない。"""
 
 
-def run(config: Config, repository: str, issue_number: int) -> dict:
+def run(config: Config, repository: str, issue_number: int, checkout: Path | None = None) -> dict:
     owner, repo = git_target.split_repository(repository)
     result = {
         "issue_number": issue_number,
@@ -46,7 +46,7 @@ def run(config: Config, repository: str, issue_number: int) -> dict:
         model = agent.resolve_model_label(labels, config)
 
         base = github.get_default_branch(owner, repo)
-        target = git_target.resolve_target(owner, repo, base, issue_number)
+        target = git_target.resolve_target(owner, repo, base, issue_number, checkout)
         pr = github.get_pr_for_branch(owner, repo, branch, base)
         if pr is None:
             remote_head = target.remote_head()

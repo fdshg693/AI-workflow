@@ -4,31 +4,40 @@
 
 ## 役割
 
-認可済みの GitHub ISSUE 1 件を、`python -m issue_to_pr --repository <owner/repo> --issue-number <N>` で処理する。どの ISSUE を処理するかは呼び出し側が決める。ISSUE の検知・ラベル付与者の認可・試行記録は [automation](../automation/AGENTS.md) の ISSUE トリガーが行う。
+認可済みの GitHub ISSUE 1 件を、`issue-to-pr --repository <owner/repo> --issue-number <N> [--checkout <clone>]` で処理する。登録済みの route が使うので、`python -m issue_to_pr` も残す。どの ISSUE を処理するかは呼び出し側が決める。ISSUE の検知・ラベル付与者の認可・試行記録は [automation](../automation/AGENTS.md) の ISSUE トリガーが行う。
 
 このパッケージは `automation` を import しないし、その設定ファイルも読まない。`tool:` などのラベルの意味は持たない。`model:` ラベルだけ解釈する。
 
 ## ファイルの分担
 
-| ファイル         | 責務                                                                              |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `__main__.py`    | 引数（`--repository` の検証を含む）、設定の読み込み、終了コード、結果の JSON 出力 |
-| `pipeline.py`    | 1 件の処理の流れ。ISSUE 取得 → Docker → コミット → push → PR 確認                 |
-| `report.py`      | ISSUE への返信文の組み立てと投稿、実行後の worktree の後片付け                    |
-| `agent.py`       | `model:` ラベルの解決と、claude-docker の単体実行入口の呼び出し                   |
-| `prompts.py`     | ISSUE 本文を埋め込むプロンプト（ISSUE 本文は外部入力として扱う）                  |
-| `github.py`      | `gh` の呼び出し（この処理に必要なものだけ）                                       |
-| `git_target.py`  | 対象 checkout の特定、保留 ref、作業ブランチの push                               |
-| `worktree.py`    | detached worktree の作成、差分の検証とコミット、後片付け                          |
-| `config.py`      | `config.toml` の読み込み、`ISSUE_TO_PR_*` による一時上書き                        |
-| `environment.py` | `.env` の読み込み（固定パス、既存の環境変数を上書きしない）                       |
+| ファイル         | 責務                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `__main__.py`    | 引数（`--repository` の検証を含む）、`init`、設定の読み込み、終了コード、結果の JSON 出力 |
+| `pipeline.py`    | 1 件の処理の流れ。ISSUE 取得 → Docker → コミット → push → PR 確認                         |
+| `report.py`      | ISSUE への返信文の組み立てと投稿、実行後の worktree の後片付け                            |
+| `agent.py`       | `model:` ラベルの解決と、claude-docker の単体実行入口の呼び出し                           |
+| `prompts.py`     | ISSUE 本文を埋め込むプロンプト（ISSUE 本文は外部入力として扱う）                          |
+| `github.py`      | `gh` の呼び出し（この処理に必要なものだけ）                                               |
+| `git_target.py`  | 対象 checkout の特定、保留 ref、作業ブランチの push                                       |
+| `worktree.py`    | detached worktree の作成、差分の検証とコミット、後片付け                                  |
+| `config.py`      | `config.toml` の読み込み、`ISSUE_TO_PR_*` による一時上書き                                |
+| `environment.py` | `.env` の読み込み（既存の環境変数を上書きしない）。場所は claude-docker の `Places`       |
 
 ## 入力
 
-- 引数: `--repository owner/repo`（`owner/repo` の形式に限る）と `--issue-number N`（正の整数）。リポジトリは引数だけで決まり、設定ファイルには書かない。
+- 引数: `--repository owner/repo`（`owner/repo` の形式に限る）と `--issue-number N`（正の整数）。リポジトリは引数だけで決まり、設定ファイルには書かない。`--checkout` は対象の手元の clone（次の節）。
+- 設定と `.env` の場所は [README](README.md#設定) の順。起動したフォルダと対象リポジトリの設定・`.env` は、候補に足さない。`.env` は全変数を環境に入れるので、コミットされた `GIT_SSH_COMMAND` などで任意のコマンドが動く。
 - `.env` と環境変数: 秘密（`ANTHROPIC_API_KEY`）。環境変数が優先。
-- `config.toml`: `[models]`（エイリアスと ID）、`[limits]`（上限）、`[paths]`（worktree の置き場）。見本は [config.example.toml](config.example.toml)。
+- `config.toml`: `[models]`（エイリアスと ID）、`[limits]`（上限）、`[paths]`（worktree の置き場。相対パスは設定ファイルのフォルダ基準で、`Config.from_env` が絶対パスにする）。見本は [config.example.toml](config.example.toml)。
 - 環境変数による一時上書き: `ISSUE_TO_PR_MAX_TURNS`、`ISSUE_TO_PR_AGENT_TIMEOUT_SECONDS`、`ISSUE_TO_PR_TOTAL_TIMEOUT_SECONDS`、`ISSUE_TO_PR_MAX_BUDGET_USD`、`ISSUE_TO_PR_WORKTREE_ROOT`。空文字は未設定として扱う。
+
+## 対象の clone の決め方
+
+`git_target.find_checkout` が決める。`--checkout` があればそれだけを、無ければ起動したフォルダの Git ルート → `workflow/` → その親の順に見る。
+
+- **origin の照合を外さない。** fetch と push の URL が両方とも `--repository` と一致したものだけを使う。`--checkout` でも省かず、合わなければほかを探さずに止まる。違うリポジトリへ push しないため。
+- worktree の置き場が対象の内側に入らない検査は、どの決め方でも効かせる。
+- 保留 ref は対象の clone の中だけにある。同じリポジトリには同じ clone を使い続ける。
 
 ## GitHub に見える識別子は変えない
 
@@ -61,7 +70,9 @@
 
 - 0: PR を確認できた。
 - 1: 処理に失敗した（Docker・Git・GitHub のいずれか）。失敗時の worktree は調査用に残す。
-- 2: 引数または設定が不正。GitHub は呼ばない。
+- 2: 引数・設定・API キーが不正か、無い。GitHub は呼ばない。
+
+失敗の `detail` は ISSUE に投稿される。自分で書くエラーには、手元のパスを入れない。
 
 ISSUE へのコメント投稿と worktree の後片付けの失敗は、ログに残すだけで結果を変えない。
 

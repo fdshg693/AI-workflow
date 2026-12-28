@@ -5,7 +5,7 @@ steps: # 上から実行順
   01-site-review-install: done
   02-site-review-skill: done
   03-automation: done
-  04-issue-to-pr-install: todo
+  04-issue-to-pr-install: done
   05-issue-to-pr-skill: todo
   99-wrap-up: todo
 ---

@@ -37,9 +37,9 @@ type: Plan Step
 
 ### 変更
 
-- `claude-docker/claude_docker/{cli,config}.py`、`claude-docker/tests/test_runner.py`
+- `claude-docker/claude_docker/{cli,config,runner}.py`、`claude-docker/pyproject.toml`
 - `issue-to-pr/pyproject.toml` — コマンド
-- `issue-to-pr/issue_to_pr/{__main__,config,environment,git_target,pipeline,worktree}.py` と、対応する `issue-to-pr/tests/`
+- `issue-to-pr/issue_to_pr/{__main__,agent,config,environment,git_target,pipeline,worktree}.py` と、対応する `issue-to-pr/tests/`
 - `issue-to-pr/config.example.toml` — `worktree_root`
 - 両方の `README.md`・`AGENTS.md`・見本の冒頭の説明
 - `automation/config/github-issue.example.yaml` — route の `command` と `cwd`
@@ -74,11 +74,18 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `claude-docker` の設定を探す処理・`init`・`build`
-- [ ] `issue-to-pr` のコマンド・設定・`worktree_root`
-- [ ] `--checkout` と、対象を探す順
-- [ ] README・見本の route・`automation init`
-- [ ] `claude-docker` のテストを CI の対象に入れる
+- [x] `claude-docker` の設定を探す処理・`init`・`build`
+- [x] `issue-to-pr` のコマンド・設定・`worktree_root`
+- [x] `--checkout` と、対象を探す順
+- [x] README・見本の route・`automation init`
+- [x] `claude-docker` のテストを CI の対象に入れる
+
+## 実行中に判明した変更
+
+- 失敗の詳細は ISSUE に投稿される。探した場所の一覧（手元のパス）が公開されないよう、API キーは GitHub を呼ぶ前に確かめ、無ければ終了コード 2 で止める。前は ISSUE にコメントして 1 で終わっていた。`--checkout` のエラーにもパスを書かない。
+- `github-issue.yaml` は `automation init --issue` で作る。`timer.yaml` を既に持つ人も使えるように分けた。
+- 相対パスの `XDG_CONFIG_HOME` は無視する。使うと、作業先の設定を読むことになるため。
+- `claude-docker` のテストを CI で走らせるため、`pyproject.toml` に `dev` グループ（`pytest`）を足した。`uv.lock` も変わる。
 
 ## 進め方
 

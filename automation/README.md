@@ -192,7 +192,7 @@ journalctl --user -u "$unit.service" -n 50
 
 GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコマンドを 1 回だけ起動する。監視は読み取りだけで、GitHub にはコメントもラベルも書き込まない。設計と設定項目は [AGENTS.md](AGENTS.md#issue-トリガーautomation-issue) を参照する。
 
-設定は [github-issue.example.yaml](config/github-issue.example.yaml) を `config/github-issue.yaml` にコピーして作る。1 つの設定は 1 つのリポジトリを監視する。`routes` のラベルごとに起動するコマンドを書き、見本では `tool:claude-code` を `python -m issue_to_pr` へつなぐ。`python` は issue-to-pr の環境の Python の絶対パスに置き換える。`tool:echo` は引数を表示するだけの動作確認用。
+設定は `automation init --issue` で作る（見本は [github-issue.example.yaml](config/github-issue.example.yaml)。置き場所は `timer.yaml` と同じ `~/.config/automation/`）。clone の中で使うなら、見本を `config/github-issue.yaml` にコピーしてもよい。1 つの設定は 1 つのリポジトリを監視する。`routes` のラベルごとに起動するコマンドを書き、見本では `tool:claude-code` を [`issue-to-pr`](../issue-to-pr/README.md) へつなぐ。`issue-to-pr` と `--checkout`（対象リポジトリの手元の clone）は、絶対パスに置き換える。`tool:echo` は引数を表示するだけの動作確認用。
 
 ```powershell
 $issue = 'workflow/automation/config/github-issue.yaml'
@@ -288,7 +288,7 @@ GUI ログイン中の対象ユーザーで、`uv run --locked automation timer 
 | `[github]` `allowed_logins`                                                                                                              | `allowed_logins`                                                | 同じ意味。空なら collaborator と照合する                                                                                                                                                                                                                                                                         |
 | `[limits]` `max_issues_per_cycle`                                                                                                        | `max_issues_per_cycle`（トップレベル）                          | 同じ意味。起動前の認可で飛ばした ISSUE は数えない                                                                                                                                                                                                                                                                |
 | `[paths]` `state_db_path`・`log_dir`                                                                                                     | `state_db_path`・`log_dir`                                      | 相対パスは設定 YAML のあるディレクトリ基準。見本の `data/state.db`・`data/logs` は、設定を `workflow/automation/config/` に置けば `workflow/automation/config/data/` を指す                                                                                                                                      |
-| `issue-agent/config.toml` の `[models]`・`[limits]`（`max_turns`・`agent_timeout_seconds`・`max_budget_usd`）・`[paths]` `worktree_root` | `issue-to-pr/config.toml`（同名の節）                           | 同じ値を使える。既定の `worktree_root`（`../../../ai-worktrees`）は新しい深さでアンブレラの親の `ai-worktrees` に解決する                                                                                                                                                                                        |
+| `issue-agent/config.toml` の `[models]`・`[limits]`（`max_turns`・`agent_timeout_seconds`・`max_budget_usd`）・`[paths]` `worktree_root` | `issue-to-pr/config.toml`（同名の節）                           | 同じ値を使える。既定の `worktree_root`（`../../../ai-worktrees`）は、clone の中の `config.toml` に書けばアンブレラの親の `ai-worktrees` に解決する。相対パスは設定ファイルのフォルダが基準                                                                                                                       |
 | `[limits]` `worker_timeout_seconds`                                                                                                      | `issue-to-pr/config.toml` の `[limits]` `total_timeout_seconds` | 名前だけ変わる。route の `timeout_seconds` はこれより長くする                                                                                                                                                                                                                                                    |
 | `issue-agent/.env`（`ANTHROPIC_API_KEY`）                                                                                                | `workflow/issue-to-pr/.env`                                     | 内容をそのまま移す。どちらも gitignore 済みで、Git には載らない                                                                                                                                                                                                                                                  |
 
@@ -356,7 +356,7 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 1. `automation issue poll` を設定の `repository` に対して手動で 1 周期実行し、既存の試行記録がある ISSUE がスキップされることを確認する（`automation issue attempts show` で試行済みを確かめる）。
 2. 引数を表示する route（見本の `tool:echo`）を付けたテスト ISSUE で、ログにリポジトリ・ISSUE 番号・ラベルが出ることを確認する。
-3. route を `tool:claude-code`（`python -m issue_to_pr`）に切り替え、テスト用リポジトリで PR の作成と ISSUE への返信まで通ることを確認する（[issue-to-pr の確認手順](../issue-to-pr/README.md#github-テスト用リポジトリで確認する)）。
+3. route を `tool:claude-code`（`issue-to-pr`）に切り替え、テスト用リポジトリで PR の作成と ISSUE への返信まで通ることを確認する（[issue-to-pr の確認手順](../issue-to-pr/README.md#github-テスト用リポジトリで確認する)）。
 4. `automation timer sync --dry-run`・`sync`・`list` で登録し、LaunchAgent（`com.fdshg693.automation.timer.<hash>`）から `github-issue-poll` が発火することを確認する。発火時刻と `last exit code` を記録する。
 
 旧構成（ai-schedule）で未確認だった次の項目も、隔離環境で確認する。

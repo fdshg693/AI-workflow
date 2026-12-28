@@ -1,17 +1,18 @@
-""".env の読み込み。`workflow/issue-to-pr/.env`（gitignore 対象）を `ISSUE_TO_PR_ROOT` 基準の固定パスで解決する。
+""".env の読み込み。場所は `claude_docker.paths` が決め、作業先のフォルダは探さない。
 
-カレントディレクトリ探索ではなく固定パスにしているのは、リポジトリルート等どこから起動しても
-同じ `.env` を拾えるようにするため。既存の環境変数を `.env` の値で上書きしない（`override=False`）。
+作業先は他人も書ける対象リポジトリでありうる。`.env` の変数はすべて環境に入るので、コミットされた
+`GIT_SSH_COMMAND` などで任意のコマンドが動いてしまう。
+
+既存の環境変数と、先に読んだ `.env` の値は上書きしない（`override=False`）。
 """
 
 from __future__ import annotations
 
 from dotenv import load_dotenv
 
-from .config import ISSUE_TO_PR_ROOT
-
-ENV_PATH = ISSUE_TO_PR_ROOT / ".env"
+from .config import PLACES
 
 
 def load_environment() -> None:
-    load_dotenv(ENV_PATH, override=False)
+    for path in PLACES.env_candidates():
+        load_dotenv(path, override=False)

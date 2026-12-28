@@ -9,7 +9,9 @@ type: Plan Step
 ## 報告事項
 
 - [ ] CI は Ubuntu だけなので、Windows でだけ落ちるテストには今後も気づけない（プラン作成時）
-- [ ] WSL の定期ジョブ `agent-log-archive-upload` は、clone を更新すると失敗し始める恐れがある（プラン作成時）
+- [ ] WSL の定期ジョブ `agent-log-archive-upload` は、呼び出すスクリプトが無くなり、2026-12-28 から毎回失敗している（Step 5 の更新より前から）。替えるか消すかは WSL 側で決める（Step 5）
+- [ ] WSL の `gh` は 2.45 で、`automation issue` が動かない。`issue-to-pr-cli` スキルの前提条件にも、`gh` 2.48 以上の確認が無い（Step 5）
+- [ ] テスト用リポジトリ `issue-to-pr-trial` に、PR #5 とブランチ `issue-agent/issue-2` が残っている（Step 5）
 - [ ] macOS の LaunchAgent から、`extra_path` と `issue-to-pr` の PR の作成を確かめていない（プラン作成時。対象外にした。README の「macOS での確認手順」に項目を残す）
 
 ## 完了記録

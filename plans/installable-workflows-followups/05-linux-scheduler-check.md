@@ -41,12 +41,19 @@ type: Plan Step
 
 ## 調査結果
 
-（実行時に書く）
+2026-12-29、WSL の clone を `main`（アンブレラ `9b04b23`、`workflow` `85029ed`）に更新して確認した。Ubuntu 24.04.4、systemd 255。3 つとも期待どおり。
+
+- **1**: `.service` に `AUTOMATION_TIMER_SCHEDULED=1` が入り、systemd からの回は「スケジューラー」、手動の回は「手動」と出た。
+- **2**: `extra_path` に mise の shims を書くと、`uv` を直接呼ぶジョブも子プロセスから呼ぶジョブも成功した。消すと、再同期せずに次の回から両方失敗した。
+- **3**: `issue-to-pr-trial` の ISSUE #2 から PR #5 とコメントができた（haiku、$0.0014）。PR の本文と「作業ブランチ」の行は Step 2 の形だった。
+- 登録と `timer.yaml` は元に戻し、一時ファイルと API キーの写しは消した。PR #5 とブランチ `issue-agent/issue-2`、`timer-history` の確認用ジョブの記録は残っている。
+
+実行中に判明した変更: 調査観点の「WSL では `gh` が `/usr/bin` にあるので `extra_path` の効果は分からない」は外れた。`/usr/bin/gh` は 2.45 で、`automation issue` が使う `gh api --slurp`（2.48 以上）が無く失敗した。新しい `gh` を一時フォルダに置き、`extra_path` で渡した。条件は `automation/README.md` の「ISSUE トリガー」に書いた。
 
 ## 作業単位
 
-- [ ] 1 と 2 を確かめ、`automation/README.md` の「Linux（WSL）での確認項目」に結果を足す
-- [ ] 3 を確かめ、同じ節に結果を足す
+- [x] 1 と 2 を確かめ、`automation/README.md` の「Linux（WSL）での確認項目」に結果を足す
+- [x] 3 を確かめ、同じ節に結果を足す
 
 ## 進め方
 

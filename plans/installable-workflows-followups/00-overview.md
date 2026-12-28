@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-issue-to-pr-messages: done
   03-windows-scheduler-check: done
   04-main-links: done
-  05-linux-scheduler-check: todo # WSL の clone の更新を待つ。最後の 1 件だけ課金あり
+  05-linux-scheduler-check: done
   99-wrap-up: todo
 ---
 

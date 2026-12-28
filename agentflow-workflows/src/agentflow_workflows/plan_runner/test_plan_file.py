@@ -11,6 +11,7 @@ from agentflow_workflows.plan_runner.plan_file import (
     find_plans,
     load,
     locate,
+    nearby_rules,
     parse_frontmatter,
 )
 
@@ -93,6 +94,16 @@ def test_find_plans(tmp_path):
     (folder.parent / "memo.md").write_text("メモ", encoding="utf-8")
     (folder.parent / "small.md").write_text("---\ntype: Plan\n---\n", encoding="utf-8")
     assert find_plans(tmp_path) == {"plans/foo/00-overview.md", "plans/small.md"}
+
+
+def test_nearby_rules_go_up_to_just_below_the_workdir(tmp_path):
+    overview = _folder(tmp_path) / "00-overview.md"
+    (tmp_path / "AGENTS.md").write_text("全体", encoding="utf-8")
+    assert nearby_rules(tmp_path, overview) == []
+    for folder in ("plans", "plans/foo"):
+        (tmp_path / folder / "AGENTS.md").write_text("ルール", encoding="utf-8")
+    assert nearby_rules(tmp_path, overview) == ["plans/foo/AGENTS.md", "plans/AGENTS.md"]
+    assert nearby_rules(tmp_path, tmp_path / "root.md") == []
 
 
 UMBRELLA_PLANS = Path(__file__).resolve().parents[5] / "plans"

@@ -1,6 +1,7 @@
 """役ごとの指示文と、承認の依頼の文。
 
-プランの書き方や進め方のルールは写さない。作業先の `plans/AGENTS.md` から辿らせる（正本を 1 つに保つ）。
+プランの書き方や進め方のルールは写さない。作業先の `AGENTS.md` から辿らせる（正本を 1 つに保つ）。
+例外は `steps` に書ける値だけ。アプリが解釈する契約なので、`plan_file.STATES` から作って載せる。
 ツール名とスキル名も書かない。
 """
 
@@ -9,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from .plan_file import Plan, read_text
+from .plan_file import STATES, Plan, read_text
 from .record import Record
 from .stage import Stage
 
@@ -21,22 +22,33 @@ _COMMON = """\
 段階を進めるのはアプリで、あなたは今回頼まれた役だけをします。次の段階には進まないでください。
 あなたの文脈は今回限りです。次の役に伝えることは、プランのファイルと、最後の答えに書きます。
 
-- プランの書き方・進め方は、作業ディレクトリの plans/AGENTS.md と、そこから辿れるガイドに従う。
-  無ければ、plans/ にある既存のプランの形に合わせる
+{rules}
+- 概要の frontmatter の steps に書ける値は、{states} だけ。アプリはこの値で進み具合を判断する
 - 答えの outcome は、頼まれたことが終わったら done、自分では進められなければ blocked にする
 """
+_DEFAULT_RULES = """\
+- プランの書き方・進め方は、作業ディレクトリの plans/AGENTS.md と、そこから辿れるガイドに従う。
+  無ければ、plans/ にある既存のプランの形に合わせる"""
+_NEARBY_RULES = """\
+- プランの書き方・進め方は、次のファイルと、そこから辿れるガイドに従う。食い違えば、先に書いたものを優先する
+{files}"""
 _WRITES = """
 ## 変更とコミット
 
 - コミットの手順（使うスキルやラッパー・件名・ブランチ）は、作業先の決まりに従う。push はしない
 - 自分の作業に関係ない変更は、変更もコミットも退避もしない
 - プランの削除と、プラン本文の承認は、アプリが利用者に確かめる。自分で了承を求めたり、済んだことにしたりしない
+- .claude/ の下や .mcp.json などの保護されたファイルは、編集を拒否される。拒否されたら、シェルなど別の手段で
+  書こうとしない。書く先のパスと追記する文を質問ツールで渡し、起動した側に書いてもらう。
+  書いてもらった変更は自分の作業なので、今回のうちにコミットする。
+  答えが無ければ、パスと文をプランの報告事項に残して先へ進む
 
 ## 質問
 
 質問ツールで利用者に聞くのは、次のときだけ。
 
 - 目的・利用者・対象外が変わる、課金する実行、外部への書き込み、戻せない操作、本人にしかできない操作
+- 保護されたファイルへの追記（上の「変更とコミット」）
 
 聞かずに自分で決めるもの: 読めば分かること、後で直せる実装の細部、「次に進んでよいか」。
 """
@@ -146,9 +158,19 @@ _DELETE = """\
 """
 
 
-def system_prompt(stage: Stage, workdir: Path, guidance: str, verify: Sequence[str]) -> str:
-    """guidance は、読むだけの役にだけ足す（ほかの役は、普段と同じ道具を持つ）。"""
-    text = _COMMON.format(workdir=workdir)
+def system_prompt(
+    stage: Stage, workdir: Path, guidance: str, verify: Sequence[str], rules: Sequence[str] = ()
+) -> str:
+    """guidance は、読むだけの役にだけ足す（ほかの役は、普段と同じ道具を持つ）。
+
+    rules は、プランの近くにある AGENTS.md（近い順）。無ければ plans/AGENTS.md を案内する。
+    """
+    files = "\n".join(f"  - {name}" for name in rules)
+    text = _COMMON.format(
+        workdir=workdir,
+        rules=_NEARBY_RULES.format(files=files) if rules else _DEFAULT_RULES,
+        states=" / ".join(STATES),
+    )
     if stage.component == "review":
         return f"{text}{_READS}{guidance}\n"
     text += _WRITES

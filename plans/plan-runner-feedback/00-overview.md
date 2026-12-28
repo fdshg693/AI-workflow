@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-started
 steps: # 上から実行順
-  01-handwritten-plans: todo
+  01-handwritten-plans: in-progress
   02-max-steps-and-note: todo
   03-skill-and-feedback: todo
   99-wrap-up: todo

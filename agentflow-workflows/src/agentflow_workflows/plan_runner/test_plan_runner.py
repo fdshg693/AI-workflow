@@ -237,6 +237,27 @@ def test_adopting_a_handwritten_plan_always_needs_approval(
         assert "手書き" in capsys.readouterr().out  # 報告が無いので、概要を載せる
 
 
+def test_rules_near_the_plan_and_the_contract_are_told(launch, workdir):
+    (workdir / "docs" / "plans").mkdir(parents=True)
+    (workdir / "docs" / "AGENTS.md").write_text("ルール", encoding="utf-8")
+    plan = "docs/plans/foo.md"
+    (workdir / plan).write_text(plan_text("planning-breakdown"), encoding="utf-8")
+    _, requests = launch(
+        [step(report(plan=plan)), step(findings())], request="", plan=plan, max_iterations=2
+    )
+    write, review = (request.system_prompt for request in requests)
+    for text in (write, review):
+        assert "docs/AGENTS.md" in text and "plans/AGENTS.md" not in text
+        assert "todo / in-progress / paused / done" in text
+    # 書けないときの頼み方は、書き込む役にだけ伝える
+    assert ".claude/" in write and ".claude/" not in review
+
+
+def test_default_rules_without_a_nearby_file(launch):
+    _, requests = launch([DRAFT, step(findings())], max_iterations=2)
+    assert all("plans/AGENTS.md" in request.system_prompt for request in requests)
+
+
 def test_missing_plan_is_refused(launch, log_file):
     assert launch([], request="", plan="plans/none.md") == (1, [])
     assert not (log_file.parent / "plans").exists()

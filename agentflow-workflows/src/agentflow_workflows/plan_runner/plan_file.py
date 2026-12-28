@@ -14,6 +14,7 @@ from pathlib import Path
 
 OVERVIEW = "00-overview.md"
 PLANS_DIR = "plans"
+RULES_FILE = "AGENTS.md"
 STATES = ("todo", "in-progress", "paused", "done")
 UNITS_SECTION = "作業単位"
 _NOT_PLANS = {"agents.md", "claude.md", "readme.md"}
@@ -117,6 +118,20 @@ def locate(workdir: Path, given: str | Path) -> Path:
     if not path.is_file():
         raise PlanError(f"プランがありません: {path}")
     return path
+
+
+def nearby_rules(workdir: Path, plan: Path) -> list[str]:
+    """プランのフォルダから上へたどって見つかる AGENTS.md（近い順。workdir からの相対パス）。
+
+    workdir の直下のものは入れない。プランのルールとは限らず、普段の指示として別に読まれる。
+    """
+    root, found = workdir.resolve(), []
+    for folder in plan.resolve().parents:
+        if folder == root or not folder.is_relative_to(root):
+            break
+        if (folder / RULES_FILE).is_file():
+            found.append((folder / RULES_FILE).relative_to(root).as_posix())
+    return found
 
 
 def load(path: Path) -> Plan:

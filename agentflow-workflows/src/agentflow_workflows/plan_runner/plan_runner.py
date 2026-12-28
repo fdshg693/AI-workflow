@@ -235,7 +235,11 @@ class _Runner:
             resolved,
             prompt=prompts.prompt(stage, record, plan, dirty=dirty, diff=diff),
             system_prompt=prompts.system_prompt(
-                stage, self.workdir, resolved.core.capabilities.tool_guidance, self.verify
+                stage,
+                self.workdir,
+                resolved.core.capabilities.tool_guidance,
+                self.verify,
+                plan_file.nearby_rules(self.workdir, plan.path) if plan is not None else (),
             ),
             access="read-only" if read_only else "full",
             protected_paths=(record.file,),

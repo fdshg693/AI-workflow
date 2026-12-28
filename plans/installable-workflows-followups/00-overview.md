@@ -7,7 +7,7 @@ steps: # 上から実行順
   03-windows-scheduler-check: done
   04-main-links: done
   05-linux-scheduler-check: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # 別の環境で使うワークフローに残っている問題 実装プラン - 概要

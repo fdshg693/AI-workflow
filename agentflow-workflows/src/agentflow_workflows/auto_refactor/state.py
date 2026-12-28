@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import fcntl
 import json
 import os
 from collections.abc import Iterator
@@ -194,6 +193,8 @@ class Store:
     @contextlib.contextmanager
     def lock(self) -> Iterator[None]:
         """同じキャンペーンの二重起動を止める。プロセスが落ちれば OS が外す。"""
+        import fcntl  # Windows には無い。先頭で読むと、--help も出せない
+
         self.home.mkdir(parents=True, exist_ok=True)
         with (self.home / "lock").open("w") as file:
             try:

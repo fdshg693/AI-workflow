@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -467,8 +468,9 @@ def test_missing_keys_fail_before_client_construction(sdk, agent_request):
     ],
 )
 def test_settings_validation(parser, raw, bad_key):
-    checker = Checker(Path("/test/config.toml"))
-    with pytest.raises(ValueError, match=f"/test/config.toml: item\\.{bad_key}:"):
+    path = Path("/test/config.toml")
+    checker = Checker(path)
+    with pytest.raises(ValueError, match=f"{re.escape(str(path))}: item\\.{bad_key}:"):
         getattr(CORE, parser)(raw, checker, "item")
 
 

@@ -1,11 +1,11 @@
 ---
 type: Plan
-status: planning-breakdown
+status: implementing-in-progress
 steps: # 上から実行順
-  decide-auto-refactor: todo # auto_refactor を Windows で動かすか、対象外にするかをユーザーと決める
-  fix-expectations: todo # テストの期待値を、パスの区切りと改行によらない形に直す
-  auto-refactor: todo # 決めたとおりに直す
-  wrap-up: todo
+  decide-auto-refactor: done # auto_refactor を Windows で動かすか、対象外にするかをユーザーと決める
+  fix-expectations: done # テストの期待値を、パスの区切りと改行によらない形に直す
+  auto-refactor: done # 決めたとおりに直す
+  wrap-up: paused
 ---
 
 # agentflow のテストを Windows で通す 実装プラン
@@ -47,11 +47,11 @@ steps: # 上から実行順
 ### 変更
 
 - 上の表のテスト
-- `auto_refactor/state.py` か、`auto_refactor` のテストと README（最初のステップの結果による）
+- `auto_refactor/cli.py`（起動時に止める）・`state.py`（`fcntl` を使うときに読む）・`tests/conftest.py`（skip）・README、`agentflow-workflows` の `AGENTS.md`・`docs/workflows.md`
 
 ## 決定事項・注意点／落とし穴
 
-- **未決定**: `auto_refactor` を Windows で動かすか。動かすなら、`fcntl` だけでなくプロセスの片付けなども要る。対象外にするなら、起動時に理由を出して止め、テストは Windows で skip し、README に書く。どちらでも、テストが止まったまま終わらない状態は残さない。
+- **決定（2026-12-29、ユーザー）**: `auto_refactor` は Windows の対象外にする。`fcntl` のほかに、プロセスの片付け（`/proc`・`ps -E`）、`.venv/bin/python`、`:` 区切りの `PATH` も POSIX 専用だった。起動時に理由を出して止め、テストは Windows で skip する。
 - `test_loop_endings.py` は、同じ形の差分を 1 件だけ全文で確かめた。残りの 13 件に別の原因が隠れていないかは、直した後に見る。
 - 原因はどれもテストの期待値の側に見える（`fcntl` を除く）。製品のコードの表示を `/` に揃えて通すことはしない。直すときに、利用者に困る表示でないかだけ確かめる。
 - 直した後は、macOS か Linux でも流す。
@@ -66,4 +66,15 @@ steps: # 上から実行順
 
 ## 報告事項
 
+- `running-auto-refactor` スキル（アンブレラ側）には、対象の OS を書いていない。Windows で起動すれば理由が出るので、追わない。
+
 ## 完了記録
+
+- 2026-12-29 完了。残っていた失敗はどれもテストの期待値の側で、製品の表示は変えていない。`test_loop_endings.py` の 14 件に別の原因は無かった。
+
+| パッケージ            | Windows                 | Linux（WSL）          |
+| --------------------- | ----------------------- | --------------------- |
+| `agentflow`           | 745 passed・22 skipped  | 762 passed・5 skipped |
+| `agentflow-workflows` | 387 passed・245 skipped | 632 passed            |
+
+Windows の 245 skipped は、すべて `auto_refactor` のフォルダのテスト。macOS では流していない。

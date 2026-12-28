@@ -76,6 +76,6 @@ cd <別のリポジトリ> && agentflow-workflows minimal_agent --model <エイ�
 アンブレラのルートで（実 API は呼ばない）:
 
 ```sh
-uv run --directory workflow/agentflow-workflows pytest -n 4 --dist worksteal   # 2 分ほど。ほとんどは auto_refactor
+uv run --directory workflow/agentflow-workflows pytest -n 4 --dist worksteal   # 2 分ほど。ほとんどは auto_refactor（Windows では skip する）
 uv run --directory workflow/agentflow-workflows pytest --ignore src/agentflow_workflows/auto_refactor   # ほかのワークフローだけ
 ```

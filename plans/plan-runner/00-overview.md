@@ -6,7 +6,7 @@ steps: # 上から実行順
   02-approval: done
   03-plan-runner: done
   04-dogfood-refactor: done
-  05-dogfood-feature: todo
+  05-dogfood-feature: in-progress
   99-wrap-up: todo
 ---
 

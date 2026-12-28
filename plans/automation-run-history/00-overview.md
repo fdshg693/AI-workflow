@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-run-history: done
   02-on-change: done
-  99-wrap-up: todo
+  99-wrap-up: paused
 ---
 
 # 定期実行の履歴と失敗の通知 実装プラン - 概要

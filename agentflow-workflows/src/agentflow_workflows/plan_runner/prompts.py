@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from .plan_file import STATES, Plan, read_text
+from .plan_file import SHAPE, STATES, Plan, read_text
 from .record import Record
 from .stage import Stage
 
@@ -97,7 +97,17 @@ _REVISE = """\
 プランを直してください。実装はしません。
 
 - 下の指摘と、利用者が直すように言った内容を反映する。採らない指摘は、理由を decisions に書く
-- 終わったら status を ready、steps を全て todo にし、プランの検査があれば通して、プランだけをコミットする
+- steps の済んだ・始めたステップの状態は変えず、足したステップだけを todo にする
+- status は、全てのステップが todo なら ready、そうでなければ進み具合に合う値（implementing- で始まるもの）にする
+- プランの検査があれば通して、プランだけをコミットする
+"""
+_MISSING_STEPS = """\
+## プランに足りないもの
+
+frontmatter に steps が無く、このままでは進められません。本文のステップから書き足してください。
+本文やコミットから済んだと分かるステップは done にし、締めのステップは、無ければ足して todo にします。
+
+{shape}
 """
 _REPLAN = """\
 残りのステップを組み替えてください。実装はしません。目的・利用者・対象外は変えません。
@@ -190,6 +200,8 @@ def prompt(
         parts.append(f"## 決まった題材\n\n{record.topic}")
     if plan is not None:
         parts.append(f"## プラン\n\n{plan.path}\n\n{plan.format_steps()}")
+        if stage.component == "write" and not plan.steps:
+            parts.append(_MISSING_STEPS.format(shape=SHAPE))
     if stage.kind in ("revise", "fix_findings") and record.findings:
         lines = [f"- [{f['severity']}] {f['text']}" for f in record.findings]
         parts.append("## レビューの指摘\n\n" + "\n".join(lines))

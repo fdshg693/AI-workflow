@@ -17,6 +17,15 @@ PLANS_DIR = "plans"
 RULES_FILE = "AGENTS.md"
 STATES = ("todo", "in-progress", "paused", "done")
 UNITS_SECTION = "作業単位"
+SHAPE = f"""\
+概要（単一ファイルならそのファイル）の先頭に要る形:
+---
+type: Plan
+steps:
+  01-first: todo
+  99-wrap-up: todo
+---
+steps は、ステップの名前と状態（{" / ".join(STATES)}）を実行順に並べる。最後は締め（報告と後片付け）のステップで、実装されない。"""
 _NOT_PLANS = {"agents.md", "claude.md", "readme.md"}
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---", re.DOTALL)
@@ -143,12 +152,14 @@ def load(path: Path) -> Plan:
     except (OSError, UnicodeDecodeError) as exc:
         raise PlanError(f"プランを読めません: {exc}") from exc
     if head.get("type") != "Plan":
-        raise PlanError(f"プランではありません（frontmatter の type が Plan でない）: {path}")
+        raise PlanError(
+            f"プランではありません（frontmatter の type が Plan でない）: {path}\n{SHAPE}"
+        )
     steps, status = head.get("steps"), head.get("status")
     steps = steps if isinstance(steps, dict) else {}
     unknown = [f"{name}: {state}" for name, state in steps.items() if state not in STATES]
     if unknown:
-        raise PlanError(f"steps の値が不正です（{', '.join(unknown)}）: {path}")
+        raise PlanError(f"steps の値が不正です（{', '.join(unknown)}）: {path}\n{SHAPE}")
     digest = hashlib.sha256()
     for file, text in texts.items():
         digest.update(f"{file.name}\0{text}\0".encode())

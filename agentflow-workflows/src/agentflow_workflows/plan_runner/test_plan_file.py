@@ -81,10 +81,10 @@ def test_digest_follows_the_steps_but_not_line_endings_or_progress(tmp_path):
 def test_unreadable_plans(tmp_path):
     path = tmp_path / "a.md"
     path.write_text("---\ntype: Plan Step\n---\n", encoding="utf-8")
-    with pytest.raises(PlanError, match="type"):
+    with pytest.raises(PlanError, match="type が Plan でない.*\n[^$]*99-wrap-up: todo"):
         load(path)
     path.write_text("---\ntype: Plan\nsteps:\n  a: finished\n---\n", encoding="utf-8")
-    with pytest.raises(PlanError, match="a: finished"):
+    with pytest.raises(PlanError, match="a: finished[^$]*todo / in-progress / paused / done"):
         load(path)
 
 

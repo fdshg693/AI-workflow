@@ -237,6 +237,41 @@ def test_adopting_a_handwritten_plan_always_needs_approval(
         assert "手書き" in capsys.readouterr().out  # 報告が無いので、概要を載せる
 
 
+NO_STEPS = "---\ntype: Plan\nstatus: {}\n---\n\n手書き\n"
+
+
+def _handwritten(workdir, text):
+    (workdir / "plans").mkdir()
+    (workdir / PLAN).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("status", ["ready", "planning-breakdown"])
+def test_missing_steps_are_told_to_the_user_and_the_writer(launch, workdir, status, capsys):
+    _handwritten(workdir, NO_STEPS.format(status))
+    _, requests = launch([step(report())], request="", plan=PLAN, max_iterations=1)
+    assert "プランに足りないもの" in requests[0].prompt
+    out = capsys.readouterr().out
+    assert "steps がありません" in out and "99-wrap-up: todo" in out
+
+
+def test_progress_written_by_the_reviser_still_needs_approval(launch, workdir):
+    _handwritten(workdir, NO_STEPS.format("implementing-in-progress"))
+    text = plan_text("implementing-started", "in-progress")
+    written = [step(report(), plan=text)]
+    assert launch(written, request="", plan=PLAN)[0] == 3  # 承認待ちの時間切れ
+    _, requests = launch([implemented()], [APPROVE], request="", plan=PLAN, max_iterations=1)
+    assert "ステップ「implement」" in requests[0].prompt
+
+
+def test_reviser_that_never_adds_steps_is_stagnation(launch, workdir, capsys):
+    """本文を変えてコミットしても、steps が無いままなら前進とみなさない。"""
+    _handwritten(workdir, NO_STEPS.format("ready"))
+    idle = [step(report(), plan=NO_STEPS.format("ready") + str(n)) for n in range(2)]
+    code, requests = launch(idle, request="", plan=PLAN, max_iterations=9, max_stagnant=2)
+    assert (code, len(requests)) == (1, 2)
+    assert "stop_reason=stagnant" in capsys.readouterr().out
+
+
 def test_rules_near_the_plan_and_the_contract_are_told(launch, workdir):
     (workdir / "docs" / "plans").mkdir(parents=True)
     (workdir / "docs" / "AGENTS.md").write_text("ルール", encoding="utf-8")

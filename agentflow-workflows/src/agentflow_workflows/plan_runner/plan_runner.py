@@ -144,6 +144,18 @@ class _Runner:
         self.record.spent_usd = total
         self.record.save()
 
+    def announce_missing_steps(self) -> None:
+        """steps の無いプランなら、足りない形を起動した側に知らせる（書き足すのは次の役）。"""
+        try:
+            plan = self.plan()
+        except PlanError:
+            return  # 続く prepare が理由を出して止める
+        if plan is not None and not plan.steps:
+            print(
+                f"このプランには steps がありません。次の役が書き足し、承認を求めます。\n{plan_file.SHAPE}",
+                flush=True,
+            )
+
     # --- 反復の準備 ---
     def prepare(self, iteration: int) -> IterationCall | ApprovalRequest | Literal[0, 1]:
         if iteration != self.iteration:
@@ -158,7 +170,7 @@ class _Runner:
         try:
             plan = self.plan()
         except PlanError as exc:
-            print(f"\n{exc}。中断します。", flush=True)
+            print(f"\n中断します: {exc}", flush=True)
             return 1
         stage = next_stage(plan, self.record)
         if stage.kind == "done":
@@ -300,6 +312,10 @@ class _Runner:
             return plan is None
         if plan is None:
             return False
+        if kind == "revise" and not plan.steps and result.status == "success":
+            # 本文だけを変えて「前進」とすると、revise を上限まで繰り返す
+            print("プランに steps がまだありません。", flush=True)
+            return False
         if kind in ("draft", "revise", "replan"):
             return self.apply_write(plan, answer, complete=complete) or changed
         if kind == "report":
@@ -315,7 +331,9 @@ class _Runner:
 
     def apply_write(self, plan: Plan, answer: dict[str, Any] | None, *, complete: bool) -> bool:
         record, kind = self.record, self.stage.kind
-        if not complete or (kind == "revise" and not plan.started and plan.status != "ready"):
+        if not complete:
+            return False
+        if kind == "revise" and (not plan.steps or (not plan.started and plan.status != "ready")):
             return False
         if answer is not None:
             record.plan_report = {name: answer[name] for name in ("decisions", "gaps", "risks")}
@@ -472,6 +490,7 @@ async def run(
         max_turns=max_turns,
         log_dir=log_dir,
     )
+    runner.announce_missing_steps()
     try:
         return await run_loop(
             workdir,

@@ -31,7 +31,6 @@
 - **ワークフローを SIGKILL したとき、claude の CLI を残さない** — 質問を待つ間に本体を SIGKILL すると、CLI が孤児で残り、答えの後に作業を続けてファイルを書いた（codex は残らなかった）。質問待ちの分は、MCP サーバーが実行のロックで気づいて終わるように返す。質問していないときに残るかは未確認なので、先に再現させる
 - **`--ask` をほかのコアに広げる** — 使う見込みのあるコアから 1 つずつ、別のプランにする。質問ツールは stdio の MCP サーバーなので、コアに書くのは渡し方の設定だけ。守ることは [`cores/AGENTS.md`](../../agentflow/src/agentflow/cores/AGENTS.md#契約) の契約。特に、待つ間にモデルが動いて上限を使わないかを実 API で確かめる（codex は設定を足すまで 30 秒ごとに動いた）。MCP を渡せないコアでは、いったん終わらせて答えを添えて呼び直す方式が代案
 - **`--ask` の答え方を、使ってみて見直す** — 起動した端末の中で答える入力欄と OS の通知は、別の端末の `asks reply` で足りないと分かったら足す。AskUserQuestion への受け渡し、`asks reply`、1 回の実行で質問が何件も来る場合は、実際の実行では試していない
-- **`--ask` の質問ツールを Windows で確かめる** — 承認 2 回と `asks wait`・`asks answer` は動いた（[findings](findings/20261228T112424Z-plan_runner-b7a9.md)）。エージェントが質問ツールで聞く場合は、まだ試していない
 
 ## 済
 
@@ -51,3 +50,4 @@ haiku（simple 役割）で取った 2026-12-02〜03 の findings 4 件は、結
 - todo_runner と todo_detail_runner の `run()` の引数を dataclass にまとめる — 起動する人が選ぶものを `LoopOptions`、ワークフローが渡す処理を `LoopHooks` にまとめた。選択肢を足すときに直すのは `command.py`・`LoopOptions`・使う処理の 3 か所（[findings](findings/20261218T072903Z-todo_runner-31b5.md)）。コミット「refactor(agentflow): group run_loop arguments into LoopOptions and LoopHooks」
 - `common/loop.py` の `_iterate` を分割する — 状態を持つ内部クラス `_Loop` とメソッドに分けた。終わり方ごとの検査（`test_loop_endings.py`）を先に作り、前後で同じことを確かめた。コミット「refactor(agentflow): split the loop body into a stateful _Loop class」
 - ワークフロー全体のコスト上限 — `--max-total-cost-usd`（claude だけ）と `--max-total-minutes`（全コア）を足した。次の反復を始める前に判定し、`max_cost`・`max_minutes` で止める。コミット「feat(agentflow): stop a loop at a total cost or time limit」
+- `--ask` を Windows で確かめる — 承認（[1 件目](findings/20261228T112424Z-plan_runner-b7a9.md)）に続き、エージェントが質問ツールで聞く場合も動いた（[2 件目](findings/20261228T122553Z-plan_runner-2b65.md)）。直すものは無かった（取り込むコミットなし）

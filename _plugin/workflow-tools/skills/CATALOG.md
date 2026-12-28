@@ -39,6 +39,25 @@ meta:
   version: 1.0.0
 ---
 
+- issue-to-pr-cli
+---
+name: issue-to-pr-cli
+description: GitHub の ISSUE 1 件を Docker の中の Claude に実装させ、PR にする `issue-to-pr` CLI の使い方を説明する。手動の 1 件、ラベルを付けた ISSUE を `automation issue poll` で 1 回だけ処理すること、定期実行に載せることを順に扱う。「この ISSUE を自動で PR にして」「ラベルを付けたら PR が作られるようにしたい」「ISSUE を見張って自動で対応させたい」「自動対応が失敗したので調べて」「試行済みの ISSUE をやり直したい」と頼まれたとき、`issue-to-pr`・`claude-docker`・`automation` の設定のどこが足りないかを確かめたいときに使う。今の会話の中で ISSUE を直接実装すること、ISSUE と関係ない定期実行（automation-cli を使う）、これらの CLI 自体の改善は対象外。
+# 前提条件: `issue-to-pr`・`claude-docker`（ラベルから起動するなら `automation` も）が PATH 上にあり、Docker・gh のログイン・設定・API キーが用意済みであること。このスキルはインストール・設定の作成は一切行わない
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: issue-to-pr, claude-docker, automation
+  requires_env: ANTHROPIC_API_KEY
+  dependencies: docker, gh, git
+  requires_install: uv tool install --editable workflow/issue-to-pr, uv tool install --editable workflow/claude-docker, uv tool install --editable workflow/automation
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
+  version: 1.0.0
+---
+
 - site-review-cli
 ---
 name: site-review-cli

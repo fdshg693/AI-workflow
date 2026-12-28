@@ -10,38 +10,65 @@ issue-to-pr --repository <owner/repo> --issue-number <N> --checkout <対象の c
 
 詳しい設計と責務の分担は [AGENTS.md](AGENTS.md) を参照する。
 
-## セットアップ
+## 別のリポジトリで使う
 
-1. `gh` CLI でログイン済みであること（`gh auth status` で確認）。ログインアカウントは対象リポジトリの collaborator である必要がある。
-2. コマンドを入れる。AI の clone（`workflow/` を含むアンブレラ）のルートで次を実行すると、どのフォルダでも動く。`claude-docker` のコマンドは `issue-to-pr` だけを入れても使えないので、2 つとも入れる。
+対象は、手元に clone した GitHub のリポジトリならどれでもよい。導入から 1 件目の PR まで、上から順に進める。手順 7 だけが課金される。Claude Code から使うためのスキルは `skill-tools skills install issue-to-pr-cli` で入る。
+
+1. **`gh` と Docker を用意する。** `gh auth status` でログインを確かめる。ログインアカウントは、対象リポジトリに書き込める collaborator である必要がある。Docker は Linux コンテナが動く状態で起動しておく。
+2. **コマンドを入れる。** どのフォルダで実行してもよい。`claude-docker` のコマンドは `issue-to-pr` だけを入れても使えないので、2 つとも入れる。
 
    ```bash
-   uv tool install --editable workflow/claude-docker
-   uv tool install --editable workflow/issue-to-pr
+   skill-tools tools install claude-docker
+   skill-tools tools install issue-to-pr
    ```
 
-3. Docker を起動し、`claude-docker build` を実行する（課金なし）。
-4. `issue-to-pr init` で `~/.config/issue-to-pr/config.toml` を見本から作り、モデルと上限を編集する。`claude-docker` の `config.toml` は要らない。
-5. `ANTHROPIC_API_KEY` を、環境変数か `~/.config/issue-to-pr/.env` に書く。`.env` の見本は [.env.example](.env.example)。
-6. 対象リポジトリを手元に clone する。`origin` の fetch・push URL はともに対象の GitHub リポジトリを指す必要がある。ホストの Git にその作業ブランチへ push できる資格情報と、コミット用のユーザー名・メールを設定する。
+   `skill-tools` が無ければ、AI の clone（`workflow/` を含むアンブレラ）のルートで `uv tool install --editable workflow/claude-docker` と `uv tool install --editable workflow/issue-to-pr` を実行しても同じ。コードは clone のものをそのまま使うので、clone は消さない。
 
-入れずに使うなら、アンブレラのルートで `uv sync`、`workflow/` の単体の clone では `uv sync --project issue-to-pr` を実行する。設定は clone の中（`workflow/issue-to-pr/` の `config.toml` と `.env`。どちらも gitignore 済み）に置いてもよい。
+3. **イメージを作る。** `claude-docker build`（課金なし。初回は数分）。clone を更新したらやり直す。
+4. **設定を作る。** `issue-to-pr init` で `~/.config/issue-to-pr/config.toml` を見本から作り、モデルと上限を編集する。1 件の費用の上限は `max_budget_usd`（見本は $5）。`claude-docker` の `config.toml` は要らない。
+5. **API キーを書く。** `ANTHROPIC_API_KEY` を、環境変数か `~/.config/issue-to-pr/.env` に書く。`.env` の見本は [.env.example](.env.example)。
+6. **対象リポジトリを clone する。** `origin` の fetch・push URL はともに対象の GitHub リポジトリを指す必要がある。ホストの Git に、push できる資格情報と、コミット用のユーザー名・メールを設定する。
+7. **1 件処理する。** 小さな ISSUE を 1 つ選び、本文を読んでから起動する。
+
+   ```bash
+   issue-to-pr --repository <owner/repo> --issue-number <N> --checkout <対象の clone>
+   ```
+
+   JSON の `success` が `true` なら、`pr_url` の PR と、ISSUE の結果のコメントを確かめる。初めて使うときは、[テスト用リポジトリ](#github-テスト用リポジトリで確認する)で試す。
+
+手動の実行は、誰が書いた ISSUE かを確かめない。ISSUE の本文はそのまま Claude への指示になるので、公開リポジトリでは特に、起動の前に本文を読む。コンテナの中ではテストを実行できないので、PR はマージの前に人が確かめる。
+
+### ラベルから起動する
+
+手動で PR まで進んだら、ラベルを付けた ISSUE を [automation](../automation/README.md#issue-トリガー) から起動できる。ラベルを付けた人が許可されているかを確かめ、1 つの ISSUE につき 1 回だけ起動する。
+
+1. `skill-tools tools install automation` で入れ、`automation init --issue` で `~/.config/automation/github-issue.yaml` を見本から作る。
+2. `repository` を対象にし、`tool:claude-code` の route の `issue-to-pr` と `--checkout` を絶対パスにする。`issue-to-pr` の場所は `uv tool dir --bin` で分かる（Windows では `issue-to-pr.exe`）。使わない `tool:echo` の route は消す。許可する人を絞るなら `allowed_logins` に書く。
+3. 対象リポジトリにラベルを作る: `gh label create tool:claude-code --repo <owner/repo>`
+4. ISSUE にラベルを付け、`automation issue poll --config <github-issue.yaml>` を 1 回実行する。結果は `automation issue attempts show --config <github-issue.yaml> <N>` で見る。`poll` の終了コードは、起動した処理が失敗しても 0。
+5. 定期実行するなら、`automation issue poll` を `timer.yaml` のジョブにする。書き方と登録は [automation の README](../automation/README.md#別のリポジトリで使う)。macOS と Linux では、`gh`・`docker` の場所を `extra_path` に書く。
+
+確かめるのはラベルを付けた人だけで、本文を書いた人や、ラベルのあとの本文の変更は見ない。
 
 ## 手動で 1 件実行する
 
 標準出力に結果を 1 行の JSON で出す。終了コードは 0（PR を確認）、1（処理に失敗）、2（引数または設定が不正）。
 
-```bash
-issue-to-pr --repository <owner/repo> --issue-number <N> --checkout <対象の clone>
+`--repository` は `owner/repo` の形式だけを受け付ける。`--issue-number` は正の整数だけを受け付ける。どちらも外部入力として検証する。
 
-# 入れずに、アンブレラの clone から（アンブレラのルートで実行する）
+### 入れずに使う
+
+アンブレラのルートで `uv sync`、`workflow/` の単体の clone では `uv sync --project issue-to-pr` を実行する。設定は clone の中（`workflow/issue-to-pr/` の `config.toml` と `.env`。どちらも gitignore 済み）に置いてもよい。
+
+```bash
+# アンブレラのルートで
 uv run --locked issue-to-pr --repository <owner/repo> --issue-number <N>
 
 # workflow/ を単体で clone した場合（workflow/ のルートで実行する）
 uv run --project issue-to-pr issue-to-pr --repository <owner/repo> --issue-number <N>
 ```
 
-`--repository` は `owner/repo` の形式だけを受け付ける。`--issue-number` は正の整数だけを受け付ける。どちらも外部入力として検証する。`python -m issue_to_pr` でも同じように動く。
+`python -m issue_to_pr` でも同じように動く。
 
 ### 対象の clone
 
@@ -50,8 +77,6 @@ uv run --project issue-to-pr issue-to-pr --repository <owner/repo> --issue-numbe
 - 省略すると、起動したフォルダの Git ルート、`workflow/`、その親の順に、`origin` が `--repository` と一致するものを使う。
 - 指定しても `origin` の照合は必ず行う。合わなければ止まり、ほかの候補は探さない。
 - **同じリポジトリには、同じ clone を使い続ける。** 中断した試行の記録（保留 ref）はその clone の中だけにあり、別の clone では push 後の中断から再開できない。
-
-実際に ISSUE を処理する場合は、automation の ISSUE トリガーの route から起動する。route の見本は [github-issue.example.yaml](../automation/config/github-issue.example.yaml) の `tool:claude-code`。`issue-to-pr` と `--checkout` は、どちらも絶対パスで書く。
 
 ## 設定
 

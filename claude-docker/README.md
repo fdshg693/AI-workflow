@@ -4,7 +4,7 @@
 
 ## セットアップ
 
-Docker の Linux コンテナ機能、Git、uv、Anthropic API キーを用意する。AI の clone（`workflow/` を含むアンブレラ）のルートで一度だけ入れると、どのフォルダでも `claude-docker` で動く。
+Docker の Linux コンテナ機能、Git、uv、Anthropic API キーを用意する。AI の clone（`workflow/` を含むアンブレラ）のルートで一度だけ入れると、どのフォルダでも `claude-docker` で動く。`skill-tools tools install claude-docker` でも同じものが入る。
 
 ```bash
 uv tool install --editable workflow/claude-docker

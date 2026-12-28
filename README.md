@@ -2,13 +2,24 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここには、この場所で動かすものと、別の環境に入れて使うものの両方を置く。別の環境で使うもの（現在は `agentflow-workflows`・`automation`・`site-review`）は、`registry/repo-tools.yaml` への登録、clone の外に置ける設定、使い方スキル（[`_plugin/workflow-tools`](_plugin/workflow-tools/README.md)）の 3 つを揃える。揃わないものは、この場所で動かすものとして、その README に書く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
+`tools/` の配布 CLI と違い、ここには、この場所で動かすものと、別の環境に入れて使うものの両方を置く。別の環境で使うもの（現在は `agentflow-workflows`・`automation`・`claude-docker`・`issue-to-pr`・`site-review`）は、`registry/repo-tools.yaml` への登録、clone の外に置ける設定、使い方スキル（[`_plugin/workflow-tools`](_plugin/workflow-tools/README.md)）の 3 つを揃える。揃わないものは、この場所で動かすものとして、その README に書く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
 - [コーディング規約](docs/coding-conventions.md) — モデル・プロバイダは各ワークフローの `config.toml` で一元管理し、Git には `config.example.toml` だけを置く。ほか、上限値・権限・プロンプト・ログ・テストの書き方
 
 ## 中身
+
+別の環境で使えるものと、入口のスキル。入れ方は、どれも `skill-tools tools install <コマンド>` と `skill-tools skills install <スキル>`。
+
+| 目的                          | コマンド                                                                 | スキル                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| AI に TODO を順に片付けさせる | `agentflow-workflows`                                                    | [agentflow-cli](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)     |
+| サイトの地図を作り、評価する  | `site-review`                                                            | [site-review-cli](_plugin/workflow-tools/skills/site-review-cli/SKILL.md) |
+| コマンドを定期実行する        | `automation`                                                             | [automation-cli](_plugin/workflow-tools/skills/automation-cli/SKILL.md)   |
+| ISSUE から PR を作る          | `issue-to-pr`・`claude-docker`（ラベルから起動するなら `automation` も） | [issue-to-pr-cli](_plugin/workflow-tools/skills/issue-to-pr-cli/SKILL.md) |
+
+ほかは、この場所で動かす。
 
 移行前は `tools/` にあった（AI-tools から履歴を移さずにコピー）。ディレクトリの構成と深さは `tools/` の時と同じ。
 
@@ -40,6 +51,8 @@ flowchart LR
   - 他のリポジトリで使う: `skill-tools tools install automation` のあと、`automation init`。手順は [「別のリポジトリで使う」](automation/README.md#別のリポジトリで使う)
   - 使い方スキル: [`automation-cli`](_plugin/workflow-tools/skills/automation-cli/SKILL.md)（`skill-tools skills install automation-cli`）
 - [issue-to-pr](issue-to-pr/README.md) — 認可済みの ISSUE 1 件を PR にする Docker worker。ISSUE の監視は持たず、automation の route から起動される
+  - 他のリポジトリで使う: `skill-tools tools install issue-to-pr` と `skill-tools tools install claude-docker`。手順は [「別のリポジトリで使う」](issue-to-pr/README.md#別のリポジトリで使う)
+  - 使い方スキル: [`issue-to-pr-cli`](_plugin/workflow-tools/skills/issue-to-pr-cli/SKILL.md)（`skill-tools skills install issue-to-pr-cli`）
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 
 定期実行や ISSUE 処理の設定は、各パッケージのフォルダに置く（`config.toml`・`.env`・`config/*.yaml` は gitignore 済み。Git には `*.example.*` だけを置く）。新しいフォルダを足したら、そのフォルダに `AGENTS.md` と `CLAUDE.md` を置き、この一覧に追記する。

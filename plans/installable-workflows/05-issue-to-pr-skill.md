@@ -58,9 +58,9 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] 登録・スキル・README
+- [x] 登録・スキル・README
 - [ ] テスト用リポジトリでの 2 件の試行と修正
-- [ ] `workflow/README.md` の入口の表
+- [x] `workflow/README.md` の入口の表
 
 ## 進め方
 

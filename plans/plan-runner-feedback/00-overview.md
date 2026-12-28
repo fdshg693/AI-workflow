@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-handwritten-plans: done
-  02-max-steps-and-note: todo
+  02-max-steps-and-note: in-progress
   03-skill-and-feedback: todo
   99-wrap-up: todo
 ---

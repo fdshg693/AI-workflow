@@ -211,6 +211,14 @@ class LoopHooks(Generic[PostRun]):
     これで上限の回に最後のタスクを終えても max_iterations にならず、確かめるだけの反復も作らない。
     """
 
+    planned_stop: Callable[[], str | None] | None = None
+    """完了ではないが、予定の区切りまで進んだので正常に止まるなら、その説明を返す。続けるなら None。
+
+    finished が偽の回に、停滞の判定の前に呼ぶ（上限の回に区切りまで終えても max_iterations にならない）。
+    止まると stop_reason=max_steps・終了コード 0。検証の結果は見ないので、失敗している間は続けたいなら
+    None を返す。
+    """
+
     commit_titles: Callable[[Path, Path], Sequence[str]] | None = None
     """その回の state の写し before/ と after/ のディレクトリから、その回に終わったものの名前を返す。
 
@@ -218,7 +226,7 @@ class LoopHooks(Generic[PostRun]):
     """
 
     remaining_message: Callable[[], str | None] | None = None
-    """上限（max_iterations・max_cost・max_minutes）か承認待ち（awaiting_approval）で止まるときに呼ぶ。
+    """上限（max_iterations・max_cost・max_minutes）・承認待ち（awaiting_approval）・予定の区切り（max_steps）で止まるときに呼ぶ。
 
     返した文（残りの量や再開の方法）を、止まった理由の次の行に出す。None なら理由だけにする。
     """
@@ -276,13 +284,13 @@ async def run_loop(
     clock: Callable[[], float] = time.time,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
 ) -> int:
-    """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了、1 = 中断、3 = 承認待ち）。
+    """各回の準備・実行・前進判定を順に行い、終了コードを返す（0 = 完了か予定の区切り、1 = 中断、3 = 承認待ち）。
 
     options（起動する人が選ぶもの）と hooks（ワークフローが渡す処理）の項目ごとの説明は、それぞれの定義にある。
 
     1 回の順序: state の写し（before/）→ prepare（承認が要れば答えを待って呼び直す）→ プロンプトの保存 → run_agent →
     結果の保存・写し（agent/）→ 成功（continue_after_limit なら上限も）なら after_run → 写し（after/）→ 検証（verify のとき）→
-    コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 前進判定。
+    コミット（commit のとき）→ 異常終了なら中断 → 完了判定（finished）→ 予定の区切りの判定（planned_stop）→ 前進判定。
     wait のときは、失敗した run_agent を、写し（agent/）の前に待ってやり直す。
     recorder を渡すと、起動から終了までを実行ディレクトリに記録する（common/run_record.py）。
     渡さなければ記録はせず、写しや保存の手順も飛ばす。
@@ -478,6 +486,11 @@ class _Loop(Generic[PostRun]):
         # コミットの後（その回の差分を残す）、停滞判定の前（全部 done にした回を stagnant にしない）
         if self._hooks.finished is not None and self._hooks.finished():
             return await self._fix_and_finish(iteration, turn)
+        planned = self._hooks.planned_stop() if self._hooks.planned_stop is not None else None
+        if planned is not None:
+            print(f"\n{planned}。予定どおり止まります。", flush=True)
+            self._print_remaining()
+            return _End(0, "max_steps")
         return self._check_progress(turn)
 
     async def _ask_approval(

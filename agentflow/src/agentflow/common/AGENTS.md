@@ -31,20 +31,21 @@
 
 コアは state ファイルの中身を読まない。中身で決まることは、使う側が次の引数で渡す（`LoopHooks` は `run_loop()` に渡す）。
 
-| 決めること                                                 | 渡し方                                                                                             |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 写しを取り、コミットから外す state ファイル                | `RunRecorder(state_files=)`                                                                        |
-| 前の実行の続きか                                           | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                 |
-| 完了したか・前進したか                                     | `LoopHooks(finished=, made_progress=)`                                                             |
-| コミットの件名に載せる、その回に終わったもの               | `LoopHooks(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
-| 上限（回数・費用・時間）か承認待ちで止まったときに添える文 | `LoopHooks(remaining_message=)`                                                                    |
-| 最後の検証の修正反復で何を頼むか                           | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
-| やり直し（`--wait`）の前に片付けるもの                     | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
-| 1 回の上限・タイムアウトに当たっても、前進していれば続ける | `LoopHooks(continue_after_limit=True)`。前進が無ければ `agent_failed` で止まる                     |
-| 起動をまたぐ費用の上限と、次に呼ぶものの額での判定         | `LoopOptions(spent_usd=)` と `LoopHooks(next_cost_cap=, on_spent=)`                                |
-| 書き換えさせないファイル（修正反復も同じ）                 | 返す `IterationCall` の `protected_paths`                                                          |
-| 先に進む前に起動者の承認を取る                             | `prepare` から `ApprovalRequest` を返す（[承認](docs/ask.md#承認)）                                |
-| 質問に答えるコマンドの案内                                 | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |
+| 決めること                                                               | 渡し方                                                                                             |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| 写しを取り、コミットから外す state ファイル                              | `RunRecorder(state_files=)`                                                                        |
+| 前の実行の続きか                                                         | `RunRecorder(resume_note=)`。続きなら表示に添える説明、違えば None                                 |
+| 完了したか・前進したか                                                   | `LoopHooks(finished=, made_progress=)`                                                             |
+| 完了ではないが、予定の区切りで正常に止まるか                             | `LoopHooks(planned_stop=)`。止まるなら説明を返す（`max_steps`・終了コード 0）                      |
+| コミットの件名に載せる、その回に終わったもの                             | `LoopHooks(commit_titles=)`。state の写し `before/`・`after/` のディレクトリを受け取り、名前を返す |
+| 上限（回数・費用・時間）・承認待ち・予定の区切りで止まったときに添える文 | `LoopHooks(remaining_message=)`                                                                    |
+| 最後の検証の修正反復で何を頼むか                                         | `LoopHooks(fix_call=)`。`--fix-final-verify` に対応するなら渡す                                    |
+| やり直し（`--wait`）の前に片付けるもの                                   | `LoopHooks(before_retry=)`。失敗した呼び出しの結果を、やり直した呼び出しのものと取り違えるなら渡す |
+| 1 回の上限・タイムアウトに当たっても、前進していれば続ける               | `LoopHooks(continue_after_limit=True)`。前進が無ければ `agent_failed` で止まる                     |
+| 起動をまたぐ費用の上限と、次に呼ぶものの額での判定                       | `LoopOptions(spent_usd=)` と `LoopHooks(next_cost_cap=, on_spent=)`                                |
+| 書き換えさせないファイル（修正反復も同じ）                               | 返す `IterationCall` の `protected_paths`                                                          |
+| 先に進む前に起動者の承認を取る                                           | `prepare` から `ApprovalRequest` を返す（[承認](docs/ask.md#承認)）                                |
+| 質問に答えるコマンドの案内                                               | `LoopOptions(ask=AskOptions(start_hint=, question_hint=))`                                         |
 
 ## 設定とログの場所
 

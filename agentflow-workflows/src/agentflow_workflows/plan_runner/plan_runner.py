@@ -6,12 +6,14 @@
 使い方:
     agentflow-workflows plan_runner "<依頼>"
     agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で書いたプランも同じ
+    agentflow-workflows plan_runner --plan plans/<name> --max-steps 1   # 1 ステップだけ進めて止まる
 
 `review` 以外の役は、シェルとスキルを使える権限 `full` で動く。本人が自分の作業ツリーで起動するときだけ使う。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -87,6 +89,7 @@ class _Runner:
         cli_model: str | None,
         max_turns: int | None,
         log_dir: Path | None,
+        max_steps: int | None = None,
     ) -> None:
         self.record = record
         self.workdir = workdir
@@ -96,11 +99,14 @@ class _Runner:
         self.cli_model = cli_model
         self.max_turns = max_turns
         self.log_dir = log_dir
+        self.max_steps = max_steps
+        self.completed = 0  # この起動で、実装の役が done にしたステップの数
         self.iteration = 0
         self.stopped = False  # 承認で「やめる」と答えた
         self.no_answer = 0  # 書き込まない役の答えが、続けて得られなかった回数
         self.stage = Stage("draft")
         self.before: tuple[Any, ...] = ()
+        self.steps_before: dict[str, str] = {}
 
     # --- 状態 ---
     def plan(self) -> Plan | None:
@@ -242,6 +248,7 @@ class _Runner:
             print(plan.format_steps(), flush=True)
         self.stage = stage
         self.before = self.signature()
+        self.steps_before = dict(plan.steps) if plan is not None else {}
         read_only = stage.component in READ_ONLY_ROLES
         return IterationCall(
             resolved,
@@ -348,6 +355,11 @@ class _Runner:
     def apply_execute(self, plan: Plan, answer: dict[str, Any] | None, *, complete: bool) -> bool:
         """進んだかは、答えではなく、プランとコミットの変化で見る（呼び出し側）。ここでは行き先だけを決める。"""
         record, step = self.record, self.stage.step
+        if self.stage.kind == "unit":
+            self.completed += sum(
+                plan.steps.get(name) == "done" and state != "done"
+                for name, state in self.steps_before.items()
+            )
         if answer is not None:
             known = record.umbrella_commits
             known += [c for c in answer["umbrella_commits"] if c not in known]
@@ -387,6 +399,13 @@ class _Runner:
         self.announce_done(plan)
         return True
 
+    def planned_stop(self) -> str | None:
+        """--max-steps のステップを終えていれば、その説明。検証が失敗している間は、直すまで止まらない。"""
+        self.read_verify()
+        if self.max_steps is None or self.completed < self.max_steps or self.record.verify_failed:
+            return None
+        return f"{self.completed} ステップを終えました（--max-steps {self.max_steps}）"
+
     def announce_done(self, plan: Plan | None) -> None:
         where = f"プランは残っています: {plan.location}" if plan else "プランは削除しました。"
         print(f"\nプランが完了しました。{where}", flush=True)
@@ -400,7 +419,8 @@ class _Runner:
             return "同じ依頼で起動し直すと、続きから進みます。"
         location = Path(self.record.plan)
         shown = location.parent if location.name == plan_file.OVERVIEW else location
-        command = shown_command(WORKFLOW, "--plan", shown.as_posix(), log_dir=self.log_dir)
+        steps = [] if self.max_steps is None else ["--max-steps", str(self.max_steps)]
+        command = shown_command(WORKFLOW, "--plan", shown.as_posix(), *steps, log_dir=self.log_dir)
         return f"続きから: {command}"
 
 
@@ -444,9 +464,11 @@ async def run(
     log_file: Path | None = None,
     argv: Sequence[str] | None = None,
     log_dir: Path | None = None,
+    max_steps: int | None = None,
 ) -> int:
     """request（依頼）か plan（続けるプラン）のどちらかを渡す。
 
+    max_steps を渡すと、この起動でその数のステップを終えたところで、正常に止まる。
     承認を取るので、最後まで進めるには options.ask が要る。log_dir は、--log-dir を付けて動かしているときだけ渡す
     （再開の案内に載せる）。
     """
@@ -489,6 +511,7 @@ async def run(
         cli_model=cli_model,
         max_turns=max_turns,
         log_dir=log_dir,
+        max_steps=max_steps,
     )
     runner.announce_missing_steps()
     try:
@@ -503,6 +526,7 @@ async def run(
                     f"\n{count} 回連続で前進しませんでした。中断します。\n{runner.remaining()}"
                 ),
                 finished=runner.finished,
+                planned_stop=runner.planned_stop,
                 remaining_message=runner.remaining,
                 continue_after_limit=True,
                 next_cost_cap=runner.next_cost_cap,
@@ -530,6 +554,17 @@ def unsupported_roles(config: Config, cli_model: str | None) -> list[str]:
     return found
 
 
+def _step_count(text: str) -> int:
+    """argparse の type。0 や負数を「無制限」と読ませると、書き間違いで最後まで進むので断る。"""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"1 以上の整数が必要です: {text}")
+    return value
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     paths = preparse_path_args(argv)
@@ -547,6 +582,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         metavar="PATH",
         help="続けるプラン（フォルダか .md。相対パスは --workdir から）。手で書いたプランも渡せる",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=_step_count,
+        default=None,
+        metavar="N",
+        help="この起動で N 個のステップを終えたら、続きのコマンドを出して終了コード 0 で止まる（既定: 最後まで進む）",
     )
     add_model_arg(parser, config, "全部の役で使うモデル")
     add_loop_args(
@@ -591,6 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             log_file=paths.log_file,
             argv=recorded_argv(WORKFLOW, argv),
             log_dir=paths.log_dir if args.log_dir is not None else None,
+            max_steps=args.max_steps,
         )
     )
 

@@ -60,7 +60,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] `agentflow`: 正常に止めるフックと停止理由、テスト、`AGENTS.md`・`run-records.md`
-- [ ] `plan_runner`: `--max-steps`、テスト、文書
+- [x] `plan_runner`: `--max-steps`、テスト、文書
 - [ ] `plan_runner`: `--note`、テスト、文書
 
 ## 進め方

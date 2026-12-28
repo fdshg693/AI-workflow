@@ -402,6 +402,73 @@ def test_keeping_the_plan(launch, workdir):
     assert (workdir / PLAN).exists()
 
 
+# --- --max-steps ---
+
+
+def two_steps(first="todo", second="todo", status="implementing-in-progress"):
+    return (
+        f"---\ntype: Plan\nstatus: {status}\nsteps:\n  first: {first}\n  second: {second}\n"
+        "  wrap-up: todo\n---\n\n本文\n"
+    )
+
+
+def did(first, second="todo", name="code"):
+    return step(executed(), plan=two_steps(first, second), **{name: f"{first} {second}"})
+
+
+def test_max_steps_stops_normally_and_continues(launch, workdir, record, capsys):
+    _handwritten(workdir, two_steps(status="ready"))
+    options = {"request": "", "plan": PLAN, "max_steps": 1}
+    # 上限の回にちょうど終えても、max_iterations にならない
+    code, requests = launch(
+        [did("in-progress"), did("done")], [APPROVE], max_iterations=2, **options
+    )
+    assert (code, len(requests)) == (0, 2)
+    out = capsys.readouterr().out
+    assert "stop_reason=max_steps" in out
+    assert "続きから: agentflow-workflows plan_runner --plan plans/foo.md --max-steps 1" in out
+    assert not record()["finished"]
+
+    # 前の起動で終えた分は数えない。最後の実装ステップでも、レビューの前に止まる
+    code, requests = launch([did("done", "done")], **options)
+    assert code == 0 and "ステップ「second」" in requests[0].prompt
+    assert "stop_reason=max_steps" in capsys.readouterr().out
+    _, requests = launch([step(findings())], max_iterations=1, **options)
+    assert requests[0].access == "read-only"
+
+
+def test_max_steps_does_not_count_steps_filled_in_by_the_reviser(launch, workdir):
+    _handwritten(workdir, NO_STEPS.format("implementing-in-progress"))
+    filled = step(report(), plan=two_steps("done"))
+    code, requests = launch(
+        [filled, did("done", "done")], [APPROVE], request="", plan=PLAN, max_steps=1
+    )
+    assert (code, len(requests)) == (0, 2)
+
+
+def test_max_steps_waits_until_the_verify_failure_is_fixed(launch, workdir, capsys):
+    _handwritten(workdir, two_steps(status="ready"))
+    check = f'"{sys.executable}" -c "import os,sys; sys.exit(not os.path.exists(\'fixed.txt\'))"'
+    if sys.platform == "win32":
+        check = check.replace("\\", "/")
+    code, requests = launch(
+        [did("done"), step(executed(), fixed="直した")],
+        [APPROVE],
+        request="",
+        plan=PLAN,
+        max_steps=1,
+        verify=(check,),
+    )
+    assert (code, len(requests)) == (0, 2)
+    assert "検証が失敗しています" in requests[1].prompt
+    assert "stop_reason=max_steps" in capsys.readouterr().out
+
+
+def test_max_steps_keeps_the_exit_code_of_an_unanswered_approval(launch, workdir):
+    _handwritten(workdir, two_steps(status="ready"))
+    assert launch([], request="", plan=PLAN, max_steps=1) == (3, [])
+
+
 def test_other_peoples_changes_are_told_apart(launch, workdir):
     (workdir / "theirs.txt").write_text("x", encoding="utf-8")
     ready = plan_text("ready")
@@ -443,6 +510,14 @@ def test_needs_either_a_request_or_a_plan(config_file, argv, capsys):
         plan_runner.main([*argv, "--config", str(config_file)])
     assert exc.value.code == 2
     assert "どちらか一方" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "x"])
+def test_max_steps_must_be_positive(config_file, value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        plan_runner.main(["依頼", "--max-steps", value, "--config", str(config_file)])
+    assert exc.value.code == 2
+    assert "1 以上の整数" in capsys.readouterr().err
 
 
 def test_core_without_full_access_is_refused_at_start(config_file, monkeypatch, capsys):

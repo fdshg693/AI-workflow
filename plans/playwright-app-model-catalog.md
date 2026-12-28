@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   catalog: done # 設定の読み込み・見本・テスト・文書（workflow のコミット）
   register: done # アンブレラの registry への登録とポインタの更新（アンブレラのコミット）
-  wrap-up: todo
+  wrap-up: paused
 ---
 
 # playwright-app のモデル指定を config.toml のカタログに移す 実装プラン
@@ -150,11 +150,11 @@ steps: # 上から実行順
 
 ## 報告事項
 
-- [ ] ターン数・試行回数の上限がコードの定数で、API のタイムアウトは SDK の既定（1 回 10 分・再試行 2 回）に任せている（プラン作成時）
-- [ ] `model_pricing.csv` の `gpt-6.1-terra` の単価（入力 1.0・出力 5.0）が、`registry/models.yaml` の評価時点の写し（入力 2.0・出力 7.5）と違う。どちらが今の OpenAI の価格かは未確認（プラン作成時）
+- [x] ターン数・試行回数の上限がコードの定数で、API のタイムアウトは SDK の既定（1 回 10 分・再試行 2 回）に任せている（プラン作成時） → 報告のみ（`NEXT.md` の「暴走とコストの上限が設定できない」に残した）
+- [x] `model_pricing.csv` の `gpt-6.1-terra` の単価（入力 1.0・出力 5.0）が、`registry/models.yaml` の評価時点の写し（入力 2.0・出力 7.5）と違う。どちらが今の OpenAI の価格かは未確認（プラン作成時） → 報告のみ（`playwright-app/NEXT.md` に残した）
 
-- [ ] `SessionManager.create()` は、セッションを登録した後で `load_story()` を呼ぶ。存在しないストーリーや壊れた YAML を渡すと、例外の後もセッションが残り、上限（既定 5）を消費する。最終操作の時刻が記録されないため自動終了の対象にもならず、サーバーを再起動するまで消えない（`POST /sessions` も同じ）。`/sessions/resume` で `tasks_log` を読めないときも残るが、こちらは自動終了（既定 30 分）で消える。このプランでは直さず、`NEXT.md` に残す（プランのレビュー時）
-- [ ] `just setup` の `uv sync` は、共有の `.venv` からほかのメンバーのパッケージを外す。戻すには、アンブレラのルートで `uv sync --all-packages` を実行する（プランのレビュー時）
+- [x] `SessionManager.create()` は、セッションを登録した後で `load_story()` を呼ぶ。存在しないストーリーや壊れた YAML を渡すと、例外の後もセッションが残り、上限（既定 5）を消費する。最終操作の時刻が記録されないため自動終了の対象にもならず、サーバーを再起動するまで消えない（`POST /sessions` も同じ）。`/sessions/resume` で `tasks_log` を読めないときも残るが、こちらは自動終了（既定 30 分）で消える。このプランでは直さず、`NEXT.md` に残す（プランのレビュー時） → 対応しない（対象外の既存の不具合。`NEXT.md` に残した）
+- [x] `just setup` の `uv sync` は、共有の `.venv` からほかのメンバーのパッケージを外す。戻すには、アンブレラのルートで `uv sync --all-packages` を実行する（プランのレビュー時） → ルールに追記: `playwright-app/QUICKSTART.md` のセットアップ
 
 ## 完了記録
 
@@ -176,3 +176,10 @@ steps: # 上から実行順
 ### 実装全体のレビューへの対応（2026-12-28）
 
 - CLI の正常系の配線のテストが無いという指摘を採り、`tests/test_config.py` に通常実行と再開の 2 件を足した。`just unit-test` は 40 件通過。`base_url` を渡さない形と、実 ID の代わりに `model` を渡す形に `main.py` を一時的に崩すと、どちらも 2 件が落ちる
+
+### wrap-up（2026-12-28）
+
+- 完了した範囲: `playwright-app` のモデル指定と接続先を `config.toml` のカタログに移し、規約の「既存コードの移行」を消した。アンブレラの登録とポインタの更新も済んでいる
+- 検証: 上の各節のとおり。最後の時点で `just unit-test` は 40 件通過
+- 計画との差分: レビューの指摘で、CLI の正常系のテスト 2 件を足した。ほかは差分なし
+- していないこと: 実 API での完走確認、CI でのテスト時間の確認、push

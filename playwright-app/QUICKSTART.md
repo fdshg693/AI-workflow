@@ -22,6 +22,8 @@ just env              # .env と config.toml を見本から作成（既にあ�
 just install-browsers # Playwright用ブラウザバイナリをインストール
 ```
 
+`just setup` の `uv sync` は、アンブレラで共有している `.venv` から、ほかのメンバーのパッケージを外す。戻すには、アンブレラのルートで `uv sync --all-packages` を実行する。
+
 `.env` を開き、`OPENAI_API_KEY=` に自分のAPIキーを追記する（`sk-...`）。起動時に `load_dotenv()` がこのディレクトリの `.env`（cwd に依らず固定）を読むので、シェルで `export` する必要はない。
 
 ### モデルと接続先（`config.toml`）

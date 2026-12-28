@@ -43,6 +43,8 @@ def _images(mat: Material, findings: list[dict]) -> dict[str, Path]:
         limit = int(number) if finding["top"] is not None else WALK_PARTS
         shots = mat.shots(finding["page"], view, limit)
         images |= {p.name: p for p in shots if finding["top"] is None or p.name == finding["image"]}
+        for id_ in finding.get("also", []):  # 食い違いの、もう片方の画面
+            images |= {p.name: p for p in mat.shots(id_, view, WALK_PARTS)}
     return images
 
 
@@ -59,6 +61,12 @@ def _old_lines(
             f"- 画面の種類: {'、'.join(str(numbers[label]) for label in item['types'])}",
             f"- 問題: {item['problem']}",
         ]
+        if item["quotes"]:
+            now = " / ".join(
+                f"{q['page']}「{q['text']}」（{'今もある' if q['now'] else '今は無い'}）"
+                for q in item["quotes"]
+            )
+            lines.append(f"- 前に食い違っていた文: {now}")
         if item["ask"]:
             shown = "、".join(f"`{name}`" for name in olds[item["id"]])
             lines.append(f"- **残っているかを確かめる。** 見る画像: {shown}")
@@ -95,6 +103,9 @@ def task(
         if f["quote"]:
             missing = "（この文字は、画面の記録には見つからない）" if f["quoted"] is False else ""
             lines.append(f"- 写した文字: 「{f['quote']}」{missing}")
+        if f.get("quotes"):
+            said = " / ".join(f"{q['page']}「{q['text']}」" for q in f["quotes"])
+            lines.append(f"- 画面の文章にあると、プログラムが確かめた文: {said}")
         if f["kind"] == "事実":
             lines.append("- プログラムが確かめた事実なので、外せない")
         lines.append("")
@@ -141,7 +152,9 @@ def _merge(
     lead = sources[0]
     image = text_of(item, "image")
     page = image.split("-")[0]
-    if image not in images or page not in {f["page"] for f in sources}:
+    if image not in images or page not in {
+        p for f in sources for p in (f["page"], *f.get("also", []))
+    }:
         raise OutputError(f"指摘 {numbers} の根拠に、画像 {image} は使えません")
     severity = text_of(item, "severity")
     if severity not in SEVERITIES:
@@ -157,7 +170,12 @@ def _merge(
         "quote": same["quote"] if same else "",
         "quoted": same["quoted"] if same else None,
         "goals": sorted({goal for f in sources for goal in f["goals"]}),
-        "also": [p for p in dict.fromkeys(f["page"] for f in sources) if p != page],
+        "also": [
+            p
+            for p in dict.fromkeys(p for f in sources for p in (f["page"], *f.get("also", [])))
+            if p != page
+        ],
+        "quotes": [quote for f in sources for quote in f.get("quotes", [])],
         "before": [f["problem"] for f in sources],
         "fact": any(f["kind"] == "事実" for f in sources),
         "same_as": _same_as(item, known),

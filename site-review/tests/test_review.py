@@ -62,7 +62,7 @@ def test_whole_path(review):
     assert (walk["outcome"], walk["moves"], walk["least"]) == ("reached", 2, 2)
     # 壊れたリンク（中くらい）が、軽い指摘より前に来る
     assert [(f["no"], f["kind"]) for f in data["findings"]] == [(1, "事実"), (2, "デザイン")]
-    assert data["cost"] == pytest.approx(0.7) and data["models"] == ["real"]
+    assert data["cost"] == pytest.approx(0.8) and data["models"] == ["real"]
     assert core.steps == []
 
 

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from site_review import check, design, findings, goals, ledger, walk
+from site_review import check, compare, design, findings, goals, ledger, walk
 from site_review.ai import Ai, CallFailed, Stop
 from site_review.ledger import Ledger
 from site_review.material import Material
@@ -94,6 +94,7 @@ class Review:
             "goals_note": "",
             "dropped": [],
             "design": {"pages": {}, "findings": [], "good": [], "failed": [], "left": []},
+            "compare": {"done": False, "note": "そこまで進まなかった", "findings": [], "cut": []},
             "walks": [],
             "check": {"done": False, "note": "そこまで進まなかった", "dropped": []},
             "calls": old.get("calls", []),
@@ -165,6 +166,10 @@ class Review:
         self.log(f"{len(ids)} 画面のデザインを見ます")
         misses, tastes = self.book.judged("miss"), self.book.judged("taste")
         design.look(self.ai, mat, ids, state["design"], self.save, misses, tastes)
+
+        self.log("画面どうしの文章を見比べます")
+        compare.compare(self.ai, mat, state["compare"], misses, tastes)
+        self.save()
 
         for number, record in enumerate(state["walks"], 1):
             self.log(f"歩きます（{number}/{len(chosen)}）: {record['goal']['goal']}")

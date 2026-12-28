@@ -95,6 +95,7 @@ const finding = f => el('article', { className: 'card finding', id: `f${f.no}` }
     f.verdict ? tag(VERDICT[f.verdict.verdict]) : null, f.ledger ? tag([f.ledger, ...(f.with || [])].join('・')) : null,
     f.quoted === false ? tag('場所の文字を記録で確かめられない', true) : null,
     el('dl', {}, el('dt', { textContent: '画面' }), el('dd', {}, page(f.page), f.quote ? ` の「${f.quote}」` : ''),
+      ...(f.quotes || []).flatMap(q => [el('dt', { textContent: '文章' }), el('dd', {}, page(q.page), `: 「${q.text}」`)]),
       el('dt', { textContent: '困る人' }), el('dd', { textContent: f.who }),
       el('dt', { textContent: '直し方' }), el('dd', { textContent: f.fix }),
       ...(f.also?.length ? [el('dt', { textContent: 'ほかにも' }), el('dd', {}, ...f.also.flatMap((id, i) => [i ? '、' : '', page(id)]))] : []),
@@ -142,6 +143,8 @@ section('見ていないもの', '', el('ul', {}, ...[
   U.hidden && `見せない設定（hide）の ${U.hidden} ページ`,
   U.design_left.length && `上限でデザインを見なかった画面: ${names(U.design_left)}`,
   U.design_cut.length && `長いので、下のほうのデザインを見ていない画面: ${names(U.design_cut)}`,
+  U.compare && `画面どうしの文章の見比べ（${U.compare}）`,
+  U.compare_cut.length && `文章が長いので、見比べに一部しか使わなかった画面: ${names(U.compare_cut)}`,
   ...U.design_failed.map(f => `デザインを見られなかった画面: ${names(f.pages)}（${f.reason}）`),
   '動き、読み上げ、キーボードでの操作、表示の速さ', ...U.crawl,
 ].filter(Boolean).map(textContent => el('li', { textContent }))));

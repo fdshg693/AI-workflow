@@ -55,6 +55,8 @@ def _lines(entry: dict) -> list[str]:
         f"- 直し方: {entry['fix']}",
         f"- 画像（{view}）: `{folder}/images/{entry['image']}`{place}",
     ]
+    for quote in entry.get("quotes", []):
+        lines.append(f"- 食い違う文: `{quote['path']}` の「{quote['text']}」")
     if entry["kind"] == FACT:
         lines.append(f"- 地図: `{folder}/map.html`")
     if given := entry["verdict"]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from site_review.compare import KIND
 from site_review.material import Material
 from site_review.walk import arrival, moves
 
@@ -107,7 +108,13 @@ def _broken(mat: Material) -> list[dict]:
 def collect(mat: Material, state: dict) -> list[dict]:
     """重い順に並べる。"""
     design = [f | {"kind": "デザイン", "goals": []} for f in state["design"]["findings"]]
-    every = [*_from_walks(mat, state["walks"]), *_broken(mat), *design]
+    compared = [
+        f
+        | {"kind": KIND, "goals": [], "image": f"{f['page']}-desktop-1.jpg"}
+        | {"top": None, "bottom": None, "quote": "", "quoted": None}
+        for f in state["compare"]["findings"]
+    ]
+    every = [*_from_walks(mat, state["walks"]), *_broken(mat), *compared, *design]
     return sorted(every, key=lambda f: ORDER[f["severity"]])
 
 

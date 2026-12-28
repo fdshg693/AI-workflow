@@ -47,17 +47,17 @@ def taste_lines(tastes: list[str]) -> list[str]:
     return ["", "# このサイトの好み", "", head, "", *[f"- {text}" for text in tastes]]
 
 
-def _squash(text: str) -> str:
+def squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
 def _quoted(mat: Material, id_: str, quote: str) -> bool | None:
     """写した文字が、その画面の記録にあるか。画像の中の文字などは記録に無いので、外さずに印だけ付ける。"""
-    if not (quote := _squash(quote)):
+    if not (quote := squash(quote)):
         return None
     page = mat.page(id_)
     texts = [page["text"], page["title"], *page["states"], *(x["text"] for x in page["links"])]
-    return quote in _squash("\n".join(texts))
+    return quote in squash("\n".join(texts))
 
 
 def place(item: dict) -> tuple[float | None, float | None]:

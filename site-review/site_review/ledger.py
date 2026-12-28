@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from site_review import feedback
 from site_review.changes import same_screen
+from site_review.design import squash
 from site_review.material import Material
 from site_review.store import Run, Site, StoreError, read_json, write_json
 from site_review.summary import summarize
@@ -161,6 +162,9 @@ def _record(data: dict, state: dict, run: Run, types: dict[str, str], shown: lis
             path = paths[finding["page"]]
             entry |= {k: finding[k] for k in ("kind", "problem", "who", "fix", "severity")}
             entry |= {k: finding[k] for k in ("image", "top", "bottom")}
+            entry["quotes"] = [
+                {"path": paths[q["page"]], "text": q["text"]} for q in finding.get("quotes", [])
+            ]
             entry |= {
                 "path": path,
                 "type": types.get(path, path),
@@ -323,9 +327,23 @@ class Ledger:
             pages = [self.ids[p] for p in (entry["path"], *entry["also"]) if p in self.ids]
             result.append(
                 {key: entry[key] for key in ("id", "kind", "severity", "problem", "image")}
-                | {"types": sorted(self._types(entry)), "pages": pages, "ask": entry["id"] in asked}
+                | {
+                    "quotes": self._quotes(entry),
+                    "types": sorted(self._types(entry)),
+                    "pages": pages,
+                    "ask": entry["id"] in asked,
+                }
             )
         return result
+
+    def _quotes(self, entry: dict) -> list[dict]:
+        """前に食い違っていた文と、今もその画面にあるか。今回開いていない画面のものは除く。"""
+        return [
+            {"page": self.ids[q["path"]], "text": q["text"]}
+            | {"now": squash(q["text"]) in squash(self.mat.page(self.ids[q["path"]])["text"])}
+            for q in entry.get("quotes", [])
+            if q["path"] in self.ids
+        ]
 
     # --- 評価の結果を入れる ---
 

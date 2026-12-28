@@ -57,6 +57,8 @@ def report_data(mat: Material, state: dict) -> dict:
             "unopened": len(summary["unopened"]),
             "design_left": design["left"],
             "design_failed": design["failed"],
+            "compare": "" if state["compare"]["done"] else state["compare"]["note"],
+            "compare_cut": state["compare"]["cut"],
             "design_cut": [
                 id_
                 for id_, views in design["pages"].items()

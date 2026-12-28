@@ -32,9 +32,10 @@ PAGES[f"{BASE}/"] = [link("/list", "いちらん"), link("/about", "案内")]  #
 def play(crawl, tmp_path):
     """台本を渡して 1 回評価する。``run`` を渡すと、巡回し直さない。"""
 
-    def start(steps, *, run=None, site=PAGES, pages=4, cost=3, only=None, **options):
+    def start(steps, *, compared=(), run=None, site=PAGES, pages=4, cost=3, only=None, **options):
         run = run or crawl(crawl.fake(site))
         core, loaded = fake_settings(tmp_path, steps, cost)
+        core.compared = list(compared)
         object.__setattr__(loaded, "max_design_pages", pages)
         options = {"sleep": lambda _: None, "log": lambda _: None} | options
         result = Review(crawl.site, run, loaded, only or SiteSettings(), **options)
@@ -500,7 +501,7 @@ def test_resume_does_not_repeat_finished_calls(play):
     assert again.core.steps == [] and len(again.core.requests) == 3
     assert again.home == first.home and again.state["status"] == "done"
     assert again.state["cost_usd"] == pytest.approx(spent + 0.3)
-    assert len(again.state["calls"]) == 8
+    assert len(again.state["calls"]) == 9
     assert [s["page"] for s in again.state["walks"][0]["steps"]] == ["001", "002", "004"]
     assert book(play)["reviews"] == [first.state["id"]]
     with pytest.raises(StoreError, match="終わっています"):

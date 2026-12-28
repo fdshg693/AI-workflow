@@ -18,7 +18,7 @@ from agentflow.common.registry import Registry
 PROJECT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = PROJECT / "config.toml"
 WORKFLOW = "site_review"
-ROLES = ("goals", "design", "walker", "checker")
+ROLES = ("goals", "design", "compare", "walker", "checker")
 LIMITS = ("max_cost_usd", "max_minutes", "max_goals", "max_steps", "max_design_pages")
 
 

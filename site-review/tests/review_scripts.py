@@ -90,8 +90,23 @@ def checked(change=lambda data: data):
     return step
 
 
+class ScriptedCore(FakeCore):
+    """文章を見比べる役は、``compared`` の台本が無ければ「食い違い無し」と答える。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.compared = []
+        self.compare_requests = []
+
+    async def run(self, request):
+        if not request.workdir.name.endswith("-compare"):
+            return await super().run(request)
+        self.compare_requests.append(request)
+        return self.compared.pop(0).result if self.compared else looked().result
+
+
 def fake_settings(tmp_path, steps, cost=3, read_scope=True):
-    core = FakeCore(
+    core = ScriptedCore(
         steps,
         limit_keys={"max_budget_usd": "float"},
         capabilities=CoreCapabilities(

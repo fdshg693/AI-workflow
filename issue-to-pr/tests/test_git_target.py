@@ -88,6 +88,20 @@ def test_pending_ref_survives_a_push_and_recovers(tmp_path, monkeypatch):
     assert target.remote_head() == commit
 
 
+@pytest.mark.parametrize("allow_failure", [False, True])
+def test_timeout_is_a_git_error_without_the_command(monkeypatch, allow_failure) -> None:
+    def time_out(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(git_target.subprocess, "run", time_out)
+
+    with pytest.raises(GitError) as excinfo:
+        git_target.run_git(
+            Path("/secret/clone"), "push", "origin", "x:issue-7", allow_failure=allow_failure
+        )
+    assert str(excinfo.value) == "git push timed out after 35 seconds"
+
+
 def _clone(path: Path, repository: str) -> Path:
     path.mkdir(parents=True)
     _git(path, "init", "-q")

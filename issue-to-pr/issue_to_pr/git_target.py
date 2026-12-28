@@ -19,6 +19,7 @@ from .config import ISSUE_TO_PR_ROOT
 REPO_ROOT = ISSUE_TO_PR_ROOT.parent
 REPOSITORY = re.compile(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+")
 OID = re.compile(r"[0-9a-f]{40,64}")
+GIT_TIMEOUT_SECONDS = 35
 
 
 class GitError(RuntimeError):
@@ -32,24 +33,28 @@ def run_git(
     env: dict | None = None,
     allow_failure: bool = False,
 ) -> bytes:
-    result = subprocess.run(
-        [
-            "git",
-            "-c",
-            f"core.hooksPath={os.devnull}",
-            "-c",
-            "core.protectNTFS=true",
-            "-c",
-            "core.protectHFS=true",
-            "-C",
-            str(root),
-            *args,
-        ],
-        input=data,
-        capture_output=True,
-        env=env,
-        timeout=35,
-    )
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-c",
+                f"core.hooksPath={os.devnull}",
+                "-c",
+                "core.protectNTFS=true",
+                "-c",
+                "core.protectHFS=true",
+                "-C",
+                str(root),
+                *args,
+            ],
+            input=data,
+            capture_output=True,
+            env=env,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # The exception text holds the whole command, including local paths; errors reach the ISSUE.
+        raise GitError(f"git {args[0]} timed out after {GIT_TIMEOUT_SECONDS} seconds") from exc
     if result.returncode:
         if allow_failure:
             return b""

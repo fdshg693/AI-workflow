@@ -61,7 +61,7 @@ type: Plan Step
 ## 作業単位
 
 - [x] PR の本文・テスト・AGENTS.md・`isolated-verify` の記述
-- [ ] `run_git` の時間切れとテスト
+- [x] `run_git` の時間切れとテスト
 - [ ] 作業ブランチの行の条件・テスト・AGENTS.md・スキル
 
 ## 進め方

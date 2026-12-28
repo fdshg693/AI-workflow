@@ -10,7 +10,7 @@ B. 初回実行の上乗せ: 同じ短いプロンプトを、毎回新しいブ
 アンブレラのルートで:
     uv run python -m agentflow.cores.cline.bench_startup
     uv run python -m agentflow.cores.cline.bench_startup --with-mock
-    uv run python -m agentflow.cores.cline.bench_startup --with-api --alias <cline のエイリアス>
+    uv run python -m agentflow.cores.cline.bench_startup --with-api --config <config.toml> --alias <cline のエイリアス>
 
 「初回」は計測の 1 回目（OS のディスクキャッシュが残っていれば warm）。本当の cold は
 `sudo purge` の直後に実行して測る。
@@ -23,6 +23,7 @@ import json
 import statistics
 import threading
 import time
+import tomllib
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -135,17 +136,21 @@ def start_mock() -> tuple[ThreadingHTTPServer, dict[str, Any]]:
     return server, base_message("openai-compatible", "mock", "mock", url)
 
 
-def api_message(alias: str) -> dict[str, Any]:
-    from agentflow.common.config import load_config
+def api_message(config_path: Path, alias: str) -> dict[str, Any]:
+    """config.toml のうち、このエイリアスとそのプロバイダだけを読む（ワークフローの表は見ない）。"""
     from agentflow.common.env import load_dotenv
+    from agentflow.common.validate import Checker
+    from agentflow.cores.cline.core import CORE
 
     load_dotenv()
-    config = load_config()
-    model = config.catalog.get(alias)
-    if model is None or model.core != "cline":
+    load_dotenv(config_path.parent / ".env")
+    data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    model = data["models"].get(alias)
+    if not isinstance(model, dict) or model["core"] != "cline":
         raise SystemExit(f"cline のエイリアスではありません: {alias!r}")
-    provider = config.providers[model.provider][model.core]
-    return base_message(provider.provider_id, model.id, provider.api_key(), provider.base_url)
+    key = f"providers.{model['provider']}"
+    provider = CORE.parse_provider(data["providers"][model["provider"]], Checker(config_path), key)
+    return base_message(provider.provider_id, model["id"], provider.api_key(), provider.base_url)
 
 
 async def run_once(bridge: BridgeClient, base: dict[str, Any]) -> tuple[float, str]:
@@ -203,6 +208,9 @@ async def main() -> None:
         "--with-mock", action="store_true", help="B をローカルのモックで測る（API 不要）"
     )
     parser.add_argument("--with-api", action="store_true", help="B も測る（実 API・課金あり）")
+    parser.add_argument(
+        "--config", type=Path, help="--with-api で読む config.toml（隣の .env も読む）"
+    )
     parser.add_argument("--alias", help="B で使う cline のエイリアス（config.toml）")
     parser.add_argument(
         "--api-count", type=int, default=5, help="--with-api の B の各条件の回数（既定 5）"
@@ -210,8 +218,8 @@ async def main() -> None:
     args = parser.parse_args()
 
     argv = bridge_argv(args.node)
-    if args.with_api and not args.alias:
-        parser.error("--with-api には --alias が必要です")
+    if args.with_api and not (args.alias and args.config):
+        parser.error("--with-api には --config と --alias が必要です")
     await measure_startup(argv, args.count)
     if args.with_mock:
         server, base = start_mock()
@@ -221,7 +229,7 @@ async def main() -> None:
             server.shutdown()
     if args.with_api:
         await measure_first_run(
-            argv, api_message(args.alias), args.api_count, f"実 API: {args.alias}"
+            argv, api_message(args.config, args.alias), args.api_count, f"実 API: {args.alias}"
         )
 
 

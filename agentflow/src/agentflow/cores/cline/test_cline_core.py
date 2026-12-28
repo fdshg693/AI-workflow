@@ -11,7 +11,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from agentflow.common.config import load_config
+from agentflow.common.config import WorkflowSpec, load_config
 from agentflow.common.interface import AgentRequest
 from agentflow.common.registry import Registry
 from agentflow.common.validate import Checker
@@ -47,7 +47,9 @@ FAKE_BRIDGE = textwrap.dedent(
     send({"type": "event", "id": rid, "kind": "session", "sessionId": "ss", "text": ""})
     send({"type": "error", "id": None, "message": "noise"})
     send({"type": "event", "id": "other", "kind": "text", "text": "not mine"})
-    send({"type": "event", "id": rid, "kind": "tool", "text": "read_file"})
+    send({"type": "event", "id": rid, "kind": "tool", "text": "read_file", "input": {"path": "a.py"}})
+    send({"type": "event", "id": rid, "kind": "tool_result", "text": "read_file", "output": {"content": "body"}})
+    send({"type": "event", "id": rid, "kind": "tool_result", "text": ""})
     send({"type": "event", "id": rid, "kind": "notice", "text": "retrying", "noticeKind": "provider_error_retry"})
     send({"type": "event", "id": rid, "kind": "text", "text": "hello"})
     send({"type": "event", "id": rid, "kind": "tool_error", "text": "read_file: denied"})
@@ -162,37 +164,20 @@ def test_alias_without_provider_rejected_at_load(tmp_path):
             [workflows.minimal_agent.components.agent]
             limits.timeout_seconds = 60
             limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_runner]
-            max_iterations = 1
-            max_stagnant = 1
-            [workflows.todo_runner.components.worker]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner]
-            max_iterations = 1
-            max_stagnant = 1
-            [workflows.todo_detail_runner.components.plan]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner.components.execute]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
-            [workflows.todo_detail_runner.components.split]
-            limits.timeout_seconds = 60
-            limits.cline = { max_iterations = 1, max_total_tokens = 1000 }
             """
         ),
         encoding="utf-8",
     )
     registry = Registry(modules={"cline": "agentflow.cores.cline"})
+    specs = {"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     with pytest.raises(ValueError, match=r"models\.pass\.provider: .*provider が必要"):
-        load_config(path, registry=registry)
+        load_config(path, registry=registry, workflows=specs)
     text = path.read_text(encoding="utf-8").replace(
         'note = "Cline"',
         'note = "Cline"\nprovider = "pass"\n[providers.pass]\nprovider_id = "cline-pass"\napi_key_env = "CLINE_API_KEY"',
     )
     path.write_text(text, encoding="utf-8")
-    config = load_config(path, registry=registry)
+    config = load_config(path, registry=registry, workflows=specs)
     resolved = config.resolve_component("minimal_agent", "agent")
     assert resolved.provider == ClineProvider("cline-pass", "CLINE_API_KEY")
 
@@ -229,11 +214,18 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
     assert result.extra["agentId"] == "ag" and result.extra["runId"] == "rn"
     assert [(e.kind, e.text) for e in events if e.kind != "session"][:-1] == [
         ("tool", "read_file"),
+        ("tool_result", "read_file"),
+        ("tool_result", "（不明なツール）"),
         ("text", "[cline] retrying"),
         ("text", "hello"),
         ("tool", "read_file: denied"),
     ]
-    assert events[-1].kind == "result"
+    assert [e.data for e in events if e.kind == "tool"] == [{"input": {"path": "a.py"}}, {}]
+    assert [e.data for e in events if e.kind == "tool_result"] == [
+        {"output": '{"content": "body"}', "is_error": False},
+        {"output": "", "is_error": False},
+    ]
+    assert events[-1].kind == "result" and events[-1].data == {"status": "success"}
 
     run_msg, eof = received()
     assert eof == {"type": "<eof>"}  # 終わったら stdin を閉じる
@@ -259,14 +251,18 @@ def test_success_normalizes_result_and_sends_request(tmp_path, bridge):
 )
 def test_reason_to_status(tmp_path, bridge, scenario, status):
     bridge(scenario)
-    result = run(make_request(tmp_path))
+    events = []
+    result = run(make_request(tmp_path, events))
     assert (result.status, result.terminal_reason) == (status, scenario)
+    assert events[-1].data == {"status": status}
 
 
 def test_bridge_crash_is_failed(tmp_path, bridge):
     bridge("crash")
-    result = run(make_request(tmp_path))
+    events = []
+    result = run(make_request(tmp_path, events))
     assert result.status == "failed"
+    assert events[-1].kind == "result" and events[-1].data == {"status": "failed"}
     assert result.terminal_reason == "bridge_exit"
     assert result.extra["returncode"] == 3
 

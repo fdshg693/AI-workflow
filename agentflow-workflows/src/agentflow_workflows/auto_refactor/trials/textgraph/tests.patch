@@ -1,0 +1,40 @@
+diff --git a/textgraph/tests/test_extract.py b/textgraph/tests/test_extract.py
+index 2fdde85..26c3c88 100644
+--- a/textgraph/tests/test_extract.py
++++ b/textgraph/tests/test_extract.py
+@@ -105,3 +105,35 @@ def test_does_not_double_count_at_path_inside_markdown_url() -> None:
+     assert extract_links("[x](@./README.md)\n") == [
+         ExtractedLink(raw="@./README.md", kind="markdown", line=1)
+     ]
++
++
++def test_links_of_different_kinds_come_back_in_document_order() -> None:
++    text = (
++        "@./first.md\n"
++        "[[second]]\n"
++        "[third]: ./third.md\n"
++        "Intro ![fourth](./fourth.png)\n"
++        "\n"
++        "[fifth](<./fifth file.md>)\n"
++    )
++    assert extract_links(text) == [
++        ExtractedLink(raw="./first.md", kind="at", line=1),
++        ExtractedLink(raw="second", kind="wiki", line=2),
++        ExtractedLink(raw="./third.md", kind="ref", line=3),
++        ExtractedLink(raw="./fourth.png", kind="image", line=4),
++        ExtractedLink(raw="./fifth file.md", kind="markdown", line=6),
++    ]
++
++
++def test_skips_remote_targets_in_every_bracket_syntax() -> None:
++    text = "[ref]: https://example.com/a\n[[https://example.com/b]]\n[ok]: ./local.md\n"
++    assert _raws(text) == ["./local.md"]
++
++
++def test_at_path_inside_another_link_is_not_reported_again() -> None:
++    text = "[ref]: @./ref.md\n\n[[@./wiki.md]]\n\n@./own.md\n"
++    assert [(link.raw, link.kind) for link in extract_links(text)] == [
++        ("@./ref.md", "ref"),
++        ("@./wiki.md", "wiki"),
++        ("./own.md", "at"),
++    ]

@@ -1,0 +1,102 @@
+{
+  "candidate": {
+    "kind": "design",
+    "title": "skills/plugins/web-lookup/skills/web-lookup: aws_fetch の中に、応答の判定と読み取りの状態が混ざっている",
+    "repo": "skills",
+    "package": "skills/plugins/web-lookup/skills/web-lookup",
+    "problem": "aws_fetch の内側の関数 _body が、要求の送信・応答 1 件が使えるかの判定・本文の連結・続きの位置の計算をまとめて行い、途中の状態はキー名だけが頼りの辞書 state に入っている。応答が使えないと分かった場所ごとに _fail を呼んで抜ける。",
+    "harm": "サーバーの新しい失敗の形に対応するには、非同期のループの中のどこで _fail を呼ぶかを読み解く必要がある。判定だけを、接続を用意せずに確かめることもできない。",
+    "after": "応答 1 件を渡すと使えるチャンクを返すか理由付きの例外を投げる関数と、読めた分を持つ型に分かれ、_body は要求を送って続きを追うだけになる。",
+    "anchors": [
+      {
+        "path": "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py",
+        "start": 296,
+        "end": 379,
+        "digest": ""
+      }
+    ],
+    "claim": {
+      "change": "読み取りの応答を失敗とみなす条件か、その文言を変える",
+      "places_before": [
+        "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py:328 空の応答",
+        "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py:330 応答全体のエラー",
+        "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py:334 1 件ごとのエラー",
+        "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py:340 本文が空"
+      ],
+      "places_after": [
+        "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py の、応答 1 件を判定する関数"
+      ]
+    }
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "_body は 1 回の応答の判定に 4 か所の抜け道を持ち、状態を文字列キーの辞書で共有している。応答の判定は通信と無関係な処理で、単独の名前と役割を付けられる。",
+    "files": [
+      "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py"
+    ],
+    "functions": [
+      "skills/plugins/web-lookup/skills/web-lookup/scripts/backends.py::aws_fetch"
+    ],
+    "removed": [],
+    "test_files": [
+      "skills/plugins/web-lookup/skills/web-lookup/tests/test_aws_fetch.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "dataclass _AwsPage を足し、state のキーと同じ 7 項目（content・chunks・end_index・total_length・truncated・redirected_url・failure）を持たせる。",
+      "_AwsPage.add(item) -> int | None に、チャンクの連結と状態の更新を移す。続きがあれば次の開始位置を、無ければ None を返す。",
+      "_aws_page_chunk(result) -> dict に、応答 1 件の判定を移す。使えるチャンクを返し、サーバーが本文を返さなかったときは理由を文にした例外を投げる。",
+      "_body は、要求を送る・_aws_page_chunk に渡す・_AwsPage.add の結果で続けるかを決める、だけにする。_fail と state は消す。",
+      "警告の組み立てと戻り値は aws_fetch に残し、state の代わりに _AwsPage を読む。"
+    ],
+    "behaviors_to_keep": [
+      "サーバーが本文を返さなかったとき、まだ 1 チャンクも読めていなければ RuntimeError を投げ、1 つ以上読めていれば読めた分を返して「Incomplete: ...」の警告を付ける。例外の型名は CLI が標準エラーに出すので、RuntimeError のままにする。",
+      "失敗の文言: 応答全体のエラーは errorMessage そのまま、throttled は _AWS_RATE_LIMIT_MESSAGE、ほかの 1 件ごとのエラーは「error_code: content」（空の側は省き、両方空なら unknown error）、本文が空・応答が空・結果が 0 件なら「the server returned no content for this range ...」。",
+      "例外が呼び出し元まで伝わるか、警告に変わるかの区別は、どの例外についても今と同じにする。レート制限の例外は _aws_session が言い換える。",
+      "最初のチャンクは content をそのまま、2 つ目以降は _aws_chunk_body を通して足す。redirected_url は最初に見つかったものを残し、end_index・total_length・truncated は最後に読めたチャンクの値にする。",
+      "続きを読むのは truncated で、end_index が整数で start_index より大きいときだけ。上限は AWS_MAX_READ_ROUNDS 回で、最初の要求には start_index を付けない。",
+      "警告の文言と順序（リダイレクト、次に中断か上限到達）、戻り値の形は変えない。"
+    ],
+    "out_of_scope": [
+      "aws_search と _aws_unwrap の変更",
+      "題名を取り出す処理の共通化",
+      "ほかのバックエンドの変更"
+    ],
+    "claim": "読み取りの応答が使えるかどうかと、その理由の文は _aws_page_chunk の 1 か所で決まり、_body は失敗の種類を知らなくてよくなる。読み取り中の状態は、項目の決まった _AwsPage になる。",
+    "commit": {
+      "subject": "judge aws read responses outside the read loop",
+      "problem": "aws_fetch judged each response, tracked progress in an untyped dict and drove the connection in one nested coroutine with four failure exits.",
+      "improvement": "One function decides whether a response is usable and why not, a dataclass holds the progress, and the coroutine only requests and continues."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "`except RuntimeError` の範囲が call_tool まで広がり、2 チャンク目以降の通信で RuntimeError（fastmcp の「Session task completed unexpectedly」など）が起きると、例外で終わらずに途中までの本文を成功（終了コード 0）として返す。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "構造: 振る舞いは同じだが、_body を _AwsReadTransport・_AwsPageReader・_AwsPageState の 3 層に包み直しただけで、失敗の判定は _handle_result と _handle_item の 4 か所で _fail を呼ぶ形のまま残り、1 回しか使わないクラスと共有の可変状態が増えて読む場所が増えた。",
+      "plan": {
+        "reason": "_body は通信・応答の処理・状態の更新を 1 つの関数で行い、状態を文字列キーの辞書で共有している。役割ごとのクラスに分ける。",
+        "steps": [
+          "dataclass _AwsPageState を足し、state のキーと同じ 7 項目（content・chunks・end_index・total_length・truncated・redirected_url・failure）を持たせる。",
+          "_AwsReadTransport(client, url) を足し、request(start) に読み取りの要求の組み立てと送信を移す。",
+          "_AwsPageReader(transport, state) を足す。read() が続きを追うループ、_handle_result が応答全体の処理、_handle_item が 1 件の処理、_record が状態の更新、_fail が失敗の記録を受け持つ。",
+          "aws_fetch の _body は、_AwsPageReader を作って read() を呼ぶだけにする。",
+          "警告の組み立てと戻り値は aws_fetch に残し、state の代わりに _AwsPageState を読む。"
+        ],
+        "claim": "通信は _AwsReadTransport、続きを追う手順と応答の処理は _AwsPageReader、読み取り中の状態は _AwsPageState が受け持ち、aws_fetch は組み立てと警告だけになる。",
+        "commit": {
+          "subject": "split aws page reading into transport, reader and state",
+          "problem": "aws_fetch sent requests, handled responses and tracked progress in one nested coroutine with an untyped dict.",
+          "improvement": "A transport sends the requests, a reader follows the page and a state object holds the progress."
+        }
+      }
+    }
+  ]
+}

@@ -24,6 +24,8 @@ from anyio.abc import Process
 from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
+from agentflow.common.process import group_options, kill_group, terminate_group
+from agentflow.common.tool_output import output_text
 from agentflow.common.validate import Checker
 
 INSTALL_URL = "https://antigravity.google/docs/install"
@@ -184,6 +186,9 @@ class RunState:
     counted_steps: set[int] = field(default_factory=set)
     counted_usage_steps: set[int] = field(default_factory=set)
     seen_tools: set[int] = field(default_factory=set)
+    failed_tools: set[int] = field(default_factory=set)
+    returned_tools: set[int] = field(default_factory=set)  # 結果を通知したツール
+    pending_tools: dict[int, str] = field(default_factory=dict)  # 入力を待っているツールの名前
     text_buffers: dict[int, list[str]] = field(default_factory=dict)
     texts: list[str] = field(default_factory=list)
     tool_errors: list[str] = field(default_factory=list)
@@ -265,18 +270,67 @@ def _buffer_text(payload: dict[str, Any], step: _Step, state: RunState) -> None:
         state.text_buffers.setdefault(step.key, []).append(text_delta)
 
 
+def _tool_input(payload: dict[str, Any]) -> dict[str, Any] | None:
+    tool_info = payload.get("tool_info")
+    parameters = tool_info.get("parameters") if isinstance(tool_info, dict) else None
+    return parameters if isinstance(parameters, dict) and parameters else None
+
+
+def _tool_failed(payload: dict[str, Any], step: _Step) -> bool:
+    """`ERROR` のほか、公式ドキュメントの形（`DONE` で `tool_info.error` がある）も失敗とみなす。"""
+    if step.state == "ERROR":
+        return True
+    tool_info = payload.get("tool_info")
+    return step.state == "DONE" and isinstance(tool_info, dict) and bool(tool_info.get("error"))
+
+
 def _notify_tool(
     payload: dict[str, Any], step: _Step, request: AgentRequest, state: RunState
 ) -> None:
-    """ツールの通知は 1 ステップに 1 回。ただし ERROR は、開始を通知した後でも出す。"""
-    name = str(step.tool_name or "tool")
-    if step.state == "ERROR":
+    """呼び出しの通知は 1 ステップに 1 回。その後に、成功なら結果を、失敗なら失敗を、別に 1 回出す。
+
+    入力がまだ無ければ、入力が届くかステップが終わるまで保留する（残りは `_flush_pending_tools`）。
+    `step_index` の無いイベントは別のツールと区別できないので、保留しない。
+    """
+    pending = state.pending_tools.get(step.key)
+    name = str(step.tool_name or pending or "tool")
+    tool_input = _tool_input(payload)
+    failed = _tool_failed(payload, step)
+
+    if step.key not in state.seen_tools:
+        if failed:
+            # 失敗だけが届いたときは、失敗の通知がツール名を兼ねる
+            notify_call = pending is not None or tool_input is not None
+        else:
+            notify_call = tool_input is not None or step.state == "DONE" or step.key == -1
+        if notify_call or failed:
+            state.pending_tools.pop(step.key, None)
+            state.seen_tools.add(step.key)
+        else:
+            state.pending_tools[step.key] = name
+        if notify_call:
+            request.emit("tool", name, input=tool_input)
+
+    if failed and (step.key == -1 or step.key not in state.failed_tools):
+        state.failed_tools.add(step.key)
         entry = f"{name}: {_extract_tool_error(payload)}"
         state.tool_errors.append(entry)
-        state.seen_tools.add(step.key)
         request.emit("tool", entry)
-    elif step.key not in state.seen_tools:
-        state.seen_tools.add(step.key)
+    elif step.state == "DONE" and (
+        step.key == -1 or step.key not in state.returned_tools | state.failed_tools
+    ):
+        state.returned_tools.add(step.key)
+        tool_info = payload.get("tool_info")
+        output = tool_info.get("output") if isinstance(tool_info, dict) else None
+        request.emit("tool_result", name, output=output_text(output), is_error=False)
+
+
+def _flush_pending_tools(request: AgentRequest, state: RunState) -> None:
+    """入力が届かないまま監視が終わったツールを、入力なしで通知する。"""
+    while state.pending_tools:
+        key = next(iter(state.pending_tools))
+        name = state.pending_tools.pop(key)
+        state.seen_tools.add(key)
         request.emit("tool", name)
 
 
@@ -383,24 +437,26 @@ async def _drain_stderr(process: Process, chunks: bytearray) -> None:
 
 
 async def _close_process(process: Process, *, force_terminate: bool, grace: float) -> None:
-    """子プロセスを確実に終了・回収する。キャンセルされても遮蔽スコープで最後まで行う。"""
+    """子プロセスを子孫ごと確実に終了・回収する。キャンセルされても遮蔽スコープで最後まで行う。
+
+    `force_terminate` でなければ、自分で終わるのを `grace` 秒まで待つ。
+    """
     with anyio.CancelScope(shield=True):
         if process.stdin is not None:
             with suppress(Exception):
                 await process.stdin.aclose()
         if force_terminate and process.returncode is None:
-            with suppress(ProcessLookupError, OSError):
-                process.terminate()
+            terminate_group(process)
             with anyio.move_on_after(min(grace, TERMINATE_WAIT_SECONDS)):
                 await process.wait()
         elif process.returncode is None:
             with anyio.move_on_after(grace):
                 await process.wait()
         if process.returncode is None:
-            with suppress(ProcessLookupError, OSError):
-                process.kill()
+            kill_group(process)
             with anyio.move_on_after(grace):
                 await process.wait()
+        kill_group(process)  # 親が終わっても残った孫プロセス
         with suppress(Exception):
             await process.aclose()
 
@@ -563,7 +619,10 @@ class AgyCore(Core[AgyConfig, NoReturn, AgyLimits, AgyOptions]):
             try:
                 with anyio.CancelScope(shield=True):
                     process = await anyio.open_process(
-                        argv, cwd=request.workdir, env={**os.environ, **CHILD_ENV}
+                        argv,
+                        cwd=request.workdir,
+                        env={**os.environ, **CHILD_ENV},
+                        **group_options(),
                     )
             finally:
                 await anyio.lowlevel.checkpoint_if_cancelled()
@@ -605,7 +664,11 @@ class AgyCore(Core[AgyConfig, NoReturn, AgyLimits, AgyOptions]):
 
             async with anyio.create_task_group() as tg:
                 tg.start_soon(_drain_stderr, process, stderr_buf)
-                await _read_stdout()
+                try:
+                    await _read_stdout()
+                finally:
+                    # 正常終了・上限・異常終了・キャンセルのどれでも、最後に呼んだツールを残す
+                    _flush_pending_tools(request, state)
                 await _close_process(process, force_terminate=force_terminate, grace=CLOSE_SECONDS)
                 tg.cancel_scope.cancel()
         except BaseException:

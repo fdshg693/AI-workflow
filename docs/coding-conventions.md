@@ -17,7 +17,7 @@ status: draft
 
 ### 規則
 
-1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow/config.toml`）。例外は `automation` で、次の注記を参照。agentflow は他リポジトリから使う CLI なので、作業先・ユーザー共通の設定を先に探す（解決順は [agentflow の設定とログの場所](../agentflow/AGENTS.md#設定とログの場所)）。
+1. **ワークフローごとに設定ファイルを 1 つ持つ。** 名前は `config.toml`。置き場所は uv / pnpm プロジェクトのディレクトリ直下、プロジェクトが無ければエントリスクリプトのあるディレクトリ直下（例: `issue-to-pr/config.toml`、`agentflow-workflows/config.toml`）。例外は `automation` で、次の注記を参照。`agentflow-workflows` は他リポジトリから使う CLI なので、作業先・ユーザー共通の設定を先に探す（解決順は [agentflow の設定とログの場所](../agentflow/src/agentflow/common/AGENTS.md#設定とログの場所)）。
 2. **Git 管理するのは見本の `config.example.toml` だけ。** 実ファイル `config.toml` は gitignore する（ルートの [`.gitignore`](../.gitignore) で一括指定済み）。見本はそのまま `cp` すれば動く値で埋め、各キーにコメントで意味・選べる値・既定値を書く。
 3. **モデル ID・プロバイダ・エンドポイントはコードに直書きしない。** `MODEL = "gpt-..."` のような定数や、`os.environ.get("X_MODEL", "sonnet")` のフォールバック値も直書きに当たる。値は `config.toml` にだけ書き、コードは設定から受け取る。
 4. **コードやラベル・TODO ファイルからは、カタログのエイリアスで指す。** 実 ID（`claude-opus-5-6` など）への対応は設定ファイルの `[models.<alias>]` に書く。モデルを差し替えるときは設定ファイル 1 か所を直せば済むようにする。
@@ -79,7 +79,7 @@ max_budget_usd = 5.0
 
 - 設定の読み込みはワークフローごとに 1 モジュール（`config.py` / `lib/config.mjs`）にまとめ、型付きのオブジェクト（`dataclass` 等）を返す。ほかのモジュールは環境変数や TOML を直接読まない。
 - Python は標準の `tomllib`、Node は `smol-toml` を使う。
-- 複数のスクリプトが同じカタログを使うなら、ワークフロー内で 1 ファイルを共有する（例: `agentflow/` 配下は [`agentflow/config.toml`](../agentflow/config.example.toml) を共有する）。複数エージェントを扱う `agentflow/` では、各 `[models.<alias>]` の `core` で使うコアを選ぶ。
+- 複数のスクリプトが同じカタログを使うなら、ワークフロー内で 1 ファイルを共有する（例: `agentflow-workflows/` 配下は [`agentflow-workflows/config.toml`](../agentflow-workflows/config.example.toml) を共有する）。複数エージェントを扱う agentflow では、各 `[models.<alias>]` の `core` で使うコアを選ぶ。
 
 ## 2. 設定は起動時に検証して早く落とす
 
@@ -90,7 +90,7 @@ max_budget_usd = 5.0
 
 ## 3. 暴走とコストに上限を付ける
 
-- エージェントを呼ぶ箇所には必ず **ターン数・タイムアウト** の上限を付ける。SDK が対応していれば **予算（USD・トークン）** の上限も付ける。値は `config.toml` の `[limits]` から読む。`agentflow/` ではコンポーネントごとに `limits.timeout_seconds` と `limits.<core>` を設定する。
+- エージェントを呼ぶ箇所には必ず **ターン数・タイムアウト** の上限を付ける。SDK が対応していれば **予算（USD・トークン）** の上限も付ける。値は `config.toml` の `[limits]` から読む。agentflow ではコンポーネントごとに `limits.timeout_seconds` と `limits.<core>` を設定する。
 - SDK に上限がない場合は呼び出し側でイベントや時間を監視し、SDK の中断 API で止める。通知を待つため 1 ターン分などの超過はありうる。
 - USD の上限は実行中にコストを取得できる場合に付け、取得できない場合はトークン上限で代える。
 - ループ・定期実行するものは、1 サイクルで処理する件数の上限を持つ（`max_issues_per_cycle` 等）。
@@ -100,7 +100,8 @@ max_budget_usd = 5.0
 
 - ツール許可は allowlist で明示する。`bypassPermissions` やそれに相当するモードは、使い捨てコンテナや専用 worktree の中でだけ使う。
 - 書き込み可能な範囲（作業ディレクトリ）を明示し、ホームディレクトリやリポジトリ全体を渡さない。
-  - 例外: 使い捨ての dogfood worktree（[agentflow のドッグフーディング](../agentflow/AGENTS.md#ドッグフーディング)）は、そのルートごと作業ディレクトリに渡してよい。メインのチェックアウトとは別で、変更は `dogfood/` ブランチのコミットとして残り、取り込むまで捨てられる。
+  - 例外: 使い捨ての dogfood worktree（[agentflow のドッグフーディング](../agentflow-workflows/dogfood/README.md)）は、そのルートごと作業ディレクトリに渡してよい。メインのチェックアウトとは別で、変更は `dogfood/` ブランチのコミットとして残り、取り込むまで捨てられる。
+  - 例外: agentflow の権限 `full`（シェル・スキル・利用者の設定を渡す。[claude コアの説明](../agentflow/src/agentflow/cores/claude/AGENTS.md#full普段の-claude-code-と同じ道具と設定)）は、作業ツリーの外にも書ける。使ってよいのは、ユーザーが自分で起動し、本人の作業ツリーで動く実行だけ。ISSUE など外部の入力で起動するものや、定期実行では使わない。使うかどうかはワークフローのコードで決め、設定やコマンドラインからは広げられないようにする。
 - アプリが管理するファイル（`todo.json` 等）をエージェントに直接書かせない。結果は決まった形で返させ、アプリが検証してから書く。
 - 外部から来る入力（ISSUE 本文・コメント）でエージェントを起動するときは、実行してよい投稿者を制限する。
 
@@ -121,6 +122,7 @@ max_budget_usd = 5.0
 - ログに API キーやトークンを出さない。設定の表示でも秘密情報は有無だけを出す。
 - 反復するワークフローは起動ごとに実行 ID を振り、1 呼び出し 1 行のログと、起動単位の記録（条件・状態の推移・終わり方）をその ID で結ぶ。
 - ログは `logs/`、状態（SQLite 等）は `data/` に置く。どちらも gitignore 済み。相対パスはワークフローのディレクトリ基準で解決する。
+  - 例外: `automation` の時刻トリガーの履歴は、設定 YAML がどこにあっても無関係なフォルダに書かないよう、状態とログをまとめて YAML と同じフォルダの `timer-history/` に置く（`history_dir` で変更でき、見本は `../data/timer`）。
 
 ## 8. テスト
 

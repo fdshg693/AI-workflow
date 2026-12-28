@@ -1,0 +1,51 @@
+[project]
+name = "agentflow-workflows"
+version = "0.3.47" # 0.2.x までは agentflow パッケージの中にあった
+description = "コーディングエージェントを毎回新しいセッションで動かすワークフロー集（TODO 駆動の反復など。agentflow のコアを使う）"
+requires-python = ">=3.11"
+dependencies = [
+    "agentflow",
+    "anyio>=4.14.2,<5",
+]
+
+[tool.uv.sources]
+agentflow = { workspace = true }
+
+[project.scripts]
+agentflow-workflows = "agentflow_workflows.cli:main"
+
+# agentflow の extra をそのまま渡す。版の範囲は agentflow の pyproject.toml が持つ。
+[project.optional-dependencies]
+claude = ["agentflow[claude]"]
+codex = ["agentflow[codex]"]
+cursor = ["agentflow[cursor]"]
+copilot = ["agentflow[copilot]"]
+# auto_refactor だけが使う。coverage はクローンの venv（uv sync --all-extras）でも使う。
+auto-refactor = ["agentflow[claude]", "coverage>=7.10"]
+
+[dependency-groups]
+# CI は extra を入れずに `uv sync --all-packages` するので、extra auto-refactor と同じものも書く
+# （claude の SDK が無いと、コアの claude のテストも黙って飛ばされる）。
+# grimp・lizard・vulture・ruff は、maintenance/scripts/analysis を auto_refactor のテストの中で動かすのに要る
+# （ルートの analysis グループと同じもの）。
+dev = [
+    "agentflow[claude]",
+    "coverage>=7.10",
+    "pytest>=9.1.1",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.14.0",
+    "grimp>=3.21",
+    "lizard>=1.26.1",
+    "vulture>=2.16",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+# editable インストールだけを対象にする（todo.json.example などのデータファイルは同梱しない）。
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["src"] # logs/ の下に入る、無関係なテストを拾わない

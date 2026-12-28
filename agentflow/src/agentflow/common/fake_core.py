@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
+import anyio.to_thread
 
+from agentflow.common.ask_mcp import server_from_args
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities
 from agentflow.common.validate import Checker
 
@@ -22,6 +24,7 @@ _LIMIT_KINDS = {"int": True, "float": False}
 class FakeStep:
     """1 回の run() でする動作。
 
+    - asks: 質問ツールの引数を順に渡し、答えを待つ（ほかの動作より先。返った文は FakeCore.replies に残る）
     - writes: workdir 相対パス → 書く内容（None なら削除）
     - events: (kind, text) を順に on_event へ流す
     - result: 返す結果（raise_exc があればそちらを優先）
@@ -37,10 +40,14 @@ class FakeStep:
     delay: float = 0.0
     raise_exc: BaseException | None = None
     action: Callable[[AgentRequest], None] | None = None
+    asks: list[dict[str, Any]] = field(default_factory=list)
 
 
 class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]):
-    """limit_keys は `limits.<name>` に許すキーと型（"int" / "float"）。全部必須として検証する。"""
+    """limit_keys は `limits.<name>` に許すキーと型（"int" / "float"）。全部必須として検証する。
+
+    `max_budget_usd` を入れると、1 回の費用の上限を持つコア（claude と同じ）として振る舞う。
+    """
 
     def __init__(
         self,
@@ -55,7 +62,12 @@ class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, An
     ):
         self.name = name
         self.capabilities = capabilities or CoreCapabilities(
-            can_disable_shell=True, protection="post-check", system_prompt="native"
+            can_disable_shell=True,
+            protection="post-check",
+            system_prompt="native",
+            ask=True,
+            full_access=True,
+            answer_schema=True,
         )
         self.steps = list(steps or [])
         self.limit_keys = dict(limit_keys if limit_keys is not None else {"max_turns": "int"})
@@ -63,6 +75,7 @@ class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, An
         self.provider_keys = provider_keys
         self.option_keys = option_keys
         self.requests: list[AgentRequest] = []
+        self.replies: list[str] = []
 
     # --- 設定の検証 ---
     def parse_config(self, raw: dict, checker: Checker, key: str) -> dict[str, Any]:
@@ -81,12 +94,24 @@ class FakeCore(Core[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, An
     def parse_options(self, raw: dict, checker: Checker, key: str) -> dict[str, Any]:
         return dict(checker.table(raw, key, self.option_keys))
 
+    def call_cost_cap(self, limits: dict[str, Any]) -> float | None:
+        return limits.get("max_budget_usd")
+
     # --- 実行 ---
     async def run(self, request: AgentRequest) -> AgentResult:
         self.requests.append(request)
         if not self.steps:
             raise AssertionError("FakeCore: 台本の手順が残っていません")
         step = self.steps.pop(0)
+        if step.asks:
+            assert request.ask is not None, "FakeCore: 質問ツールが渡されていません"
+            # プロセスは起動せず、同じ引数で作ったサーバーに直接聞く（-P -m <モジュール> の後が引数）
+            server = server_from_args(list(request.ask.args[3:]))
+            for arguments in step.asks:
+                text, _ = await anyio.to_thread.run_sync(
+                    server.ask, arguments, abandon_on_cancel=True
+                )
+                self.replies.append(text)
         for rel, content in step.writes.items():
             path = request.workdir / rel
             if content is None:

@@ -1,0 +1,114 @@
+diff --git a/llm/imagegen/imagegen_core/providers/base.py b/llm/imagegen/imagegen_core/providers/base.py
+index 381c444..859b9ba 100644
+--- a/llm/imagegen/imagegen_core/providers/base.py
++++ b/llm/imagegen/imagegen_core/providers/base.py
+@@ -84,6 +84,15 @@ def set_param(body: dict[str, Any], dotted: str, value: Any) -> None:
+     target[last] = value
+ 
+ 
++def _retry_after(response: httpx.Response) -> float | None:
++    """Seconds from ``Retry-After``, capped; None when it is missing or not a number."""
++    header = response.headers.get("Retry-After", "").strip()
++    try:
++        return min(max(float(header), 0.0), MAX_RETRY_AFTER)
++    except ValueError:
++        return None
++
++
+ class HttpClient:
+     def __init__(
+         self,
+@@ -113,15 +122,41 @@ class HttpClient:
+     def close(self) -> None:
+         self._http.close()
+ 
+-    def _delay(self, attempt: int, response: httpx.Response | None) -> float:
+-        if response is not None:
+-            header = response.headers.get("Retry-After", "").strip()
+-            try:
+-                return min(max(float(header), 0.0), MAX_RETRY_AFTER)
+-            except ValueError:
+-                pass
++    @staticmethod
++    def _backoff(attempt: int) -> float:
+         return min(2.0**attempt, MAX_RETRY_AFTER) + random.uniform(0, 0.5)
+ 
++    def _wait_before_retry(self, attempt: int, reason: str, server_wait: float | None) -> None:
++        """Sleep for the time the server asked for, else with exponential backoff."""
++        delay = self._backoff(attempt) if server_wait is None else server_wait
++        if self._on_retry:
++            self._on_retry(
++                f"{reason}。{delay:.1f} 秒後に再試行します（{attempt + 1}/{self._max_retries}）"
++            )
++        self._sleep(delay)
++
++    def _can_retry_status(self, status: int, attempt: int) -> bool:
++        return status in RETRY_STATUSES and attempt < self._max_retries
++
++    def _decode(self, response: httpx.Response) -> dict[str, Any]:
++        try:
++            data = response.json()
++        except ValueError as exc:
++            raise ProviderError(f"{self._service} の応答が JSON ではありません") from exc
++        if not isinstance(data, dict):
++            raise ProviderError(f"{self._service} の応答がオブジェクトではありません")
++        return data
++
++    def _status_error(self, response: httpx.Response) -> ProviderError:
++        text = response.text.strip()
++        message = f"{self._service} が HTTP {response.status_code} を返しました。"
++        if text:
++            message += f"\n応答本文: {text[:2000]}"
++        hint = self._hint(response.status_code)
++        if hint:
++            message += f"\n{hint}"
++        return ProviderError(message, status=response.status_code, body=text)
++
+     def post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+         return self._post(path, json=body)
+ 
+@@ -135,8 +170,8 @@ class HttpClient:
+ 
+     def _post(self, path: str, **kwargs: Any) -> dict[str, Any]:
+         attempt = 0
++        server_wait: float | None = None
+         while True:
+-            response: httpx.Response | None = None
+             try:
+                 response = self._http.post(path, **kwargs)
+             except httpx.TimeoutException as exc:
+@@ -151,29 +186,10 @@ class HttpClient:
+                 reason = f"接続エラー（{type(exc).__name__}）"
+             else:
+                 if response.is_success:
+-                    try:
+-                        data = response.json()
+-                    except ValueError as exc:
+-                        raise ProviderError(
+-                            f"{self._service} の応答が JSON ではありません"
+-                        ) from exc
+-                    if not isinstance(data, dict):
+-                        raise ProviderError(f"{self._service} の応答がオブジェクトではありません")
+-                    return data
+-                if response.status_code not in RETRY_STATUSES or attempt >= self._max_retries:
+-                    text = response.text.strip()
+-                    message = f"{self._service} が HTTP {response.status_code} を返しました。"
+-                    if text:
+-                        message += f"\n応答本文: {text[:2000]}"
+-                    hint = self._hint(response.status_code)
+-                    if hint:
+-                        message += f"\n{hint}"
+-                    raise ProviderError(message, status=response.status_code, body=text)
++                    return self._decode(response)
++                if not self._can_retry_status(response.status_code, attempt):
++                    raise self._status_error(response)
+                 reason = f"HTTP {response.status_code}"
+-            delay = self._delay(attempt, response)
++                server_wait = _retry_after(response)
++            self._wait_before_retry(attempt, reason, server_wait)
+             attempt += 1
+-            if self._on_retry:
+-                self._on_retry(
+-                    f"{reason}。{delay:.1f} 秒後に再試行します（{attempt}/{self._max_retries}）"
+-                )
+-            self._sleep(delay)

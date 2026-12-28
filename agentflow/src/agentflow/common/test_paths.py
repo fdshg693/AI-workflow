@@ -15,7 +15,7 @@ from agentflow.common.git_step import check_commit_ready
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """作業先（Git の外の tmp）・ユーザー共通（XDG）・パッケージのルートを tmp に分ける。"""
+    """作業先（Git の外の tmp）・ユーザー共通（XDG）・使う側のフォルダを tmp に分ける。"""
     project = tmp_path / "project"
     project.mkdir()
     pkg = tmp_path / "pkg"
@@ -25,7 +25,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.delenv(paths.CONFIG_ENV, raising=False)
     monkeypatch.delenv(paths.LOG_DIR_ENV, raising=False)
-    monkeypatch.setattr(paths, "AGENTFLOW_ROOT", pkg)
+    monkeypatch.setattr(paths, "_app_dir", pkg)
 
     class Env:
         root = project.resolve()
@@ -188,3 +188,13 @@ def test_project_root_with_non_ascii_path(tmp_path):
     (repo / "sub").mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     assert paths.project_root(repo / "sub") == repo.resolve()
+
+
+def test_only_the_registered_app_dir_is_searched(env):
+    """使う側が登録しなければ、コア自身のフォルダは探さない。"""
+    paths.use_app_dir(None)
+    assert paths.config_candidates() == [env.state / "config.toml", env.user / "config.toml"]
+    assert paths.env_files() == [env.state / ".env", env.user / ".env"]
+    paths.use_app_dir(env.package)
+    assert paths.config_candidates()[-1] == env.package / "config.toml"
+    assert paths.env_files()[-1] == env.package / ".env"

@@ -1,9 +1,10 @@
-"""agentflow/config.toml の読み込みと検証。
+"""config.toml の読み込みと検証。
 
-共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]）はここで検証する。
+共通部分（カタログ・ワークフロー・コンポーネント・timeout_seconds・[git]・[ask]）はここで検証する。
 コア固有の部分（`[cores.<name>]`・`[providers.<p>]`・`limits.<core>`・`options.<core>`）は、
 登録表から引いたコアの parse_* に渡して検証させる。秘密キーの検出はそれより先に設定全体へかける。
-設定キーの意味は agentflow/config.example.toml のコメントが正。
+`[workflows.<name>]` の形は、呼び出し側が WorkflowSpec で渡す（コアは個々のワークフローを知らない）。
+設定キーの意味は agentflow-workflows/config.example.toml のコメントが正。
 """
 
 from __future__ import annotations
@@ -14,11 +15,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agentflow.common.ask import AskLimits
 from agentflow.common.git_step import DEFAULT_COMMIT_BRANCH_PREFIXES
 from agentflow.common.interface import Core
 from agentflow.common.paths import resolve_config_path
 from agentflow.common.registry import Registry, default_registry
 from agentflow.common.validate import Checker
+
+
+@dataclass(frozen=True)
+class WorkflowSpec:
+    """ワークフローごとの設定の形。settings は `[workflows.<name>]` 直下の正の整数キー。"""
+
+    components: frozenset[str]
+    settings: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -62,26 +72,6 @@ class ModelCatalog:
             role = f" role={m.role}" if m.role else ""
             lines.append(f"- `{m.alias}`{mark}{role} — {m.note}")
         return "\n".join(lines)
-
-
-@dataclass(frozen=True)
-class WorkflowSpec:
-    """ワークフローごとの設定の形。settings は `[workflows.<name>]` 直下の正の整数キー。"""
-
-    components: frozenset[str]
-    settings: frozenset[str] = frozenset()
-
-
-# 3 ワークフローの設定の形。ワークフローを足すときはここと config.example.toml に足す。
-WORKFLOW_SPECS: dict[str, WorkflowSpec] = {
-    "minimal_agent": WorkflowSpec(frozenset({"agent"})),
-    "todo_runner": WorkflowSpec(
-        frozenset({"worker"}), frozenset({"max_iterations", "max_stagnant"})
-    ),
-    "todo_detail_runner": WorkflowSpec(
-        frozenset({"plan", "execute", "split"}), frozenset({"max_iterations", "max_stagnant"})
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -147,9 +137,12 @@ class Config:
     cores: dict[str, Core] = field(repr=False)
     # `--commit` を許すブランチ名の接頭辞（[git] commit_branch_prefixes）
     commit_branch_prefixes: tuple[str, ...] = DEFAULT_COMMIT_BRANCH_PREFIXES
+    ask: AskLimits = (
+        AskLimits()
+    )  # 質問を有効にしたときの上限（[ask]）。有効にするかは起動する人が選ぶ
 
     def workflow(self, name: str) -> WorkflowConfig:
-        """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時は load_config_or_exit が先に検査する。"""
+        """[workflows.<name>] が無ければ ValueError（設定のパス付き）。起動時に先に呼んで検査する。"""
         try:
             return self.workflows[name]
         except KeyError:
@@ -206,10 +199,13 @@ class Config:
 def load_config(
     path: Path | None = None,
     *,
+    workflows: dict[str, WorkflowSpec],
     registry: Registry | None = None,
-    workflows: dict[str, WorkflowSpec] | None = None,
 ) -> Config:
-    """path を省くと common/paths.py の resolve_config_path() で探す。"""
+    """path を省くと common/paths.py の resolve_config_path() で探す。
+
+    workflows は、この設定に書いてよいワークフローの名前と形。ここに無い [workflows.<name>] はエラーにする。
+    """
     path = Path(path).resolve() if path is not None else resolve_config_path()
     if not path.is_file():
         raise FileNotFoundError(
@@ -221,10 +217,9 @@ def load_config(
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: TOML: {exc}") from exc
     registry = registry or default_registry()
-    specs = WORKFLOW_SPECS if workflows is None else workflows
     c = Checker(path)
     c.no_secrets(data)
-    c.table(data, "config", {"models", "cores", "providers", "workflows", "git"})
+    c.table(data, "config", {"models", "cores", "providers", "workflows", "git", "ask"})
 
     # --- コア ---
     cores: dict[str, Core] = {}
@@ -297,9 +292,13 @@ def load_config(
 
     # --- [workflows.<name>] ---
     # 書かれたテーブルだけ検証する。無いワークフローは起動時（Config.workflow）にエラーになる
-    raw_workflows = c.table(data.get("workflows", {}), "workflows", set(specs))
+    raw_workflows = c.table(data.get("workflows", {}), "workflows")
+    for wname in raw_workflows:
+        if wname not in workflows:
+            known = ", ".join(sorted(workflows)) or "なし"
+            c.fail(f"workflows.{wname}", f"未知のワークフローです（書けるもの: {known}）")
     result: dict[str, WorkflowConfig] = {}
-    for wname, spec in specs.items():
+    for wname, spec in workflows.items():
         if wname not in raw_workflows:
             continue
         wkey = f"workflows.{wname}"
@@ -337,7 +336,16 @@ def load_config(
     if "commit_branch_prefixes" in raw_git:  # 空の配列・空文字は拒む（全ブランチで動いてしまう）
         prefixes = c.string_list(raw_git["commit_branch_prefixes"], "git.commit_branch_prefixes")
 
-    return Config(path, catalog, result, core_configs, providers, cores, prefixes)
+    # --- [ask]（省略可） ---
+    raw_ask = c.table(data.get("ask", {}), "ask", {"timeout_minutes", "max_questions"})
+    ask = AskLimits(
+        **{
+            name: c.positive(value, f"ask.{name}", integer=name == "max_questions")
+            for name, value in raw_ask.items()
+        }
+    )
+
+    return Config(path, catalog, result, core_configs, providers, cores, prefixes, ask)
 
 
 def _component(
@@ -393,40 +401,3 @@ def _component(
         for k in sorted(usable | raw_options.keys())
     }
     return ComponentConfig(name, model, timeout, limits, options, frozenset(usable))
-
-
-# --- タスクの model の検証（todo 系が todo.json の読み込み時と RESULT の適用時に使う） ---
-
-
-def normalize_model(
-    value: Any, fallback: str | None, catalog: ModelCatalog
-) -> tuple[str | None, str | None]:
-    """catalog は Config.allowed_catalog(workflow) を渡す。戻り値は (エイリアス, エラー文)。
-    値が空なら fallback を返す（fallback が None なら (None, None) で、「model を持たない」を表す）。
-    """
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return fallback, None
-    if not isinstance(value, str):
-        return None, f"model は文字列である必要があります: {value!r}"
-    alias = value.strip()
-    if not catalog.is_allowed(alias):
-        return (
-            None,
-            f"不明な model: {alias!r}（許可: {catalog.allowed_text()}）。実 ID はカタログの id に書いてください",
-        )
-    return alias, None
-
-
-def resolve_task_model(
-    task: dict | None, fallback: str | None, catalog: ModelCatalog
-) -> tuple[str | None, str | None]:
-    return normalize_model(task.get("model") if task else None, fallback, catalog)
-
-
-def invalid_tasks_model_error(tasks: list, catalog: ModelCatalog) -> str | None:
-    for task in tasks:
-        if isinstance(task, dict):
-            _, err = normalize_model(task.get("model"), catalog.default_id, catalog)
-            if err:
-                return f"id={task.get('id')} {err}"
-    return None

@@ -1,0 +1,107 @@
+{
+  "candidate": {
+    "kind": "design",
+    "title": "mcps/dynamic_prompt: SQLite 側で、クイズの問題を読む SQL が 4 つの関数に散っている",
+    "repo": "mcps",
+    "package": "mcps/dynamic_prompt",
+    "problem": "quiz_questions をセッションで絞って question_index 順に読む SELECT が、列の並びだけを変えて 4 つの関数に書かれている。結果の一覧を作る 2 つの関数は、セッションごとにこの SQL を流しながら、同じ関数の中で 1 問の表示用の辞書も組み立てている。Firestore 側では、問題の読み出しは _questions の 1 か所にある。",
+    "harm": "問題に列を足すと、使う関数ごとに SELECT の列を直すことになり、直し忘れた関数だけが実行時に落ちる。並び順や絞り方の規則も 4 か所で揃える必要がある。",
+    "after": "問題の行を読む関数が 1 つになり、4 つの関数はその行を使って結果を組み立てるだけになる。",
+    "anchors": [
+      {
+        "path": "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py",
+        "start": 60,
+        "end": 135,
+        "digest": ""
+      },
+      {
+        "path": "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py",
+        "start": 138,
+        "end": 165,
+        "digest": ""
+      },
+      {
+        "path": "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py",
+        "start": 232,
+        "end": 292,
+        "digest": ""
+      },
+      {
+        "path": "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py",
+        "start": 295,
+        "end": 339,
+        "digest": ""
+      }
+    ],
+    "claim": {
+      "change": "quiz_questions に列を足して、読み出しに含める",
+      "places_before": [
+        "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::submit_quiz_answers",
+        "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::_questions_payload",
+        "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::get_quiz_results_db",
+        "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::get_unscored_sessions_db"
+      ],
+      "places_after": [
+        "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py の、問題の行を読む関数"
+      ]
+    }
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "4 つの SELECT は、対象のテーブル・絞り方・並び順が同じで、違うのは列の選び方だけ。使う側は列名で読むので、全列を返す 1 つの関数に置き換えられる。",
+    "files": [
+      "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py"
+    ],
+    "functions": [
+      "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::submit_quiz_answers",
+      "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::_questions_payload",
+      "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::get_quiz_results_db",
+      "mcps/dynamic_prompt/server/src/dynamic_prompt/repo/sqlite_repo/quiz.py::get_unscored_sessions_db"
+    ],
+    "removed": [],
+    "test_files": [
+      "mcps/dynamic_prompt/server/tests/test_repo_contract.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "_question_rows(db, session_ids) -> list[sqlite3.Row] を submit_quiz_answers の前に足す。渡したセッションの問題を、session_id・question_index の順で返す。ID は json_each に 1 つの引数で渡し、件数で SQL の変数の上限に当たらないようにする。",
+      "submit_quiz_answers と _questions_payload の SELECT を _question_rows(db, [session_id]) に置き換える。",
+      "get_quiz_results_db と get_unscored_sessions_db は、セッションの行から結果の辞書を先に作り、_question_rows で 1 回に読んだ問題を、session_id で対応する結果へ振り分ける。",
+      "完了済みの 1 問を辞書にする部分を _result_question(q) に、自由回答の採点結果を bool か None にする部分を _free_is_correct(q) に分ける。"
+    ],
+    "behaviors_to_keep": [
+      "セッションの選び方・並び順・件数の上限（limit）は 4 つの関数とも今と同じにする。結果の並びはセッションの SELECT の順で、各セッションの問題は question_index の昇順。",
+      "各セッションの結果には、そのセッションの問題だけが入る。correct_count は is_correct が真の問題の数、total_count は選択式と自由回答を合わせた問題の数。",
+      "完了済みの結果では、選択式の is_correct は未回答でも False、自由回答は未採点なら None。user_answer が None なら user_choice は「(未回答)」で、0 は 1 つ目の選択肢。",
+      "未採点の一覧に入れる問題は自由回答だけで、user_answer_text が NULL の自由回答も空文字にして含める。",
+      "辞書のキーと順序、NULL の model_answer・user_answer_text を空文字にすることは変えない。",
+      "該当するセッションが無ければ空のリストを返す。"
+    ],
+    "out_of_scope": [
+      "セッションを読む SQL の変更",
+      "submit_quiz_answers の採点と書き込みの整理",
+      "Firestore 側と repo/base.py の変更",
+      "_questions_payload の辞書の組み立ての整理"
+    ],
+    "claim": "quiz_questions を読む SELECT は _question_rows の 1 か所だけになり、列を足すときに直す場所も 1 か所になる。結果を作る関数は、問題の列の一覧と並び順を知らなくてよくなる。",
+    "commit": {
+      "subject": "read quiz question rows in one place",
+      "problem": "Four functions repeated the same SELECT on quiz_questions with different column lists, so adding a column meant editing each of them.",
+      "improvement": "A single helper owns the columns, filter and order, and the callers only shape the rows into results."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "集計の初期値の辞書 blank を `**blank` で浅く写すため、全セッションの結果が同じ questions のリストを共有し、完了済みのクイズが 2 件以上あると、どの結果にも全セッションの問題が入る（件数は正しいまま）。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "仕様に無い get_pending_quiz の SELECT も変え、並び順に `id DESC` を足したため、同じ秒に作られた未回答クイズが 2 件あると、返るクイズが古いほうから新しいほうに変わる。"
+    }
+  ]
+}

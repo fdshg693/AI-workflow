@@ -1,0 +1,188 @@
+diff --git a/plugins/web-lookup/skills/web-lookup/scripts/backends.py b/plugins/web-lookup/skills/web-lookup/scripts/backends.py
+index 4f2ad69..2d39e89 100644
+--- a/plugins/web-lookup/skills/web-lookup/scripts/backends.py
++++ b/plugins/web-lookup/skills/web-lookup/scripts/backends.py
+@@ -12,6 +12,7 @@ import asyncio
+ import json
+ import re
+ from collections.abc import Awaitable, Callable
++from dataclasses import dataclass
+ from typing import Any
+ 
+ import requests
+@@ -293,86 +294,112 @@ def _aws_with_header(markdown: str, url: str, header_lines: list[str]) -> str:
+     return f"# {_clean_title(title)}\n\n{block}\n\n{markdown}"
+ 
+ 
++@dataclass
++class _AwsPageState:
++    """Mutable reading state shared by the page reader and the warning builder."""
++
++    content: str = ""
++    chunks: int = 0
++    end_index: int | None = None
++    total_length: int | None = None
++    truncated: bool = False
++    redirected_url: str | None = None
++    failure: str | None = None
++
++
++@dataclass
++class _AwsReadTransport:
++    client: Any
++    url: str
++
++    async def request(self, start: int) -> Any:
++        request: dict[str, Any] = {"url": self.url}
++        if start:
++            request["start_index"] = start
++        return await self.client.call_tool(
++            AWS_READ_TOOL, {"requests": [request]}, raise_on_error=False
++        )
++
++
++@dataclass
++class _AwsPageReader:
++    transport: _AwsReadTransport
++    state: _AwsPageState
++
++    async def read(self) -> None:
++        next_start: int | None = 0
++        for _ in range(AWS_MAX_READ_ROUNDS):
++            next_start = self._handle_result(await self.transport.request(next_start))
++            if next_start is None:
++                return
++
++    def _fail(self, message: str) -> None:
++        if self.state.chunks == 0:
++            raise RuntimeError(message)
++        self.state.failure = message
++
++    def _handle_result(self, result: Any) -> int | None:
++        try:
++            items = (_aws_unwrap(result) or {}).get("result") or []
++        except _AwsEmptyResponse:
++            items = []
++        except RuntimeError as exc:  # top-level errorMessage (off-allowlist URL etc.)
++            return self._fail(str(exc))
++        return self._handle_item(items[0] if items else {"status": "SUCCESS"})
++
++    def _handle_item(self, item: dict[str, Any]) -> int | None:
++        if item.get("status") != "SUCCESS":
++            code = item.get("error_code")
++            if code == "throttled":
++                return self._fail(_AWS_RATE_LIMIT_MESSAGE)
++            message = item.get("content") or ""
++            return self._fail(": ".join(p for p in (code, message) if p) or "unknown error")
++        if not (item.get("content") or "").strip():
++            return self._fail(
++                "the server returned no content for this range "
++                "(a known server-side quirk on some long pages)"
++            )
++        return self._record(item)
++
++    def _record(self, item: dict[str, Any]) -> int | None:
++        state = self.state
++        state.content += item["content"] if state.chunks == 0 else _aws_chunk_body(item)
++        state.chunks += 1
++        state.redirected_url = state.redirected_url or item.get("redirected_url")
++        state.total_length = item.get("total_length")
++        state.end_index = end = item.get("end_index")
++        state.truncated = bool(item.get("truncated"))
++        start = item.get("start_index") or 0
++        return end if state.truncated and isinstance(end, int) and end > start else None
++
++
+ def aws_fetch(url: str) -> tuple[list[tuple[str, str]], list[str]]:
+     """Read one page, following truncation in the same session; return (items, warnings).
+ 
+     Warnings (redirect, stopped mid-page) are also written as `> ` lines at the top of
+     the file. A failure before the first chunk raises; a later one keeps what was read.
+     """
+-    state: dict[str, Any] = {
+-        "content": "",
+-        "chunks": 0,
+-        "end_index": None,
+-        "total_length": None,
+-        "truncated": False,
+-        "redirected_url": None,
+-        "failure": None,
+-    }
+-
+-    def _fail(message: str) -> None:
+-        if state["chunks"] == 0:
+-            raise RuntimeError(message)
+-        state["failure"] = message
++    page = _AwsPageState()
+ 
+     async def _body(client: Any) -> None:
+-        next_start = 0
+-        for _ in range(AWS_MAX_READ_ROUNDS):
+-            request: dict[str, Any] = {"url": url}
+-            if next_start:
+-                request["start_index"] = next_start
+-            result = await client.call_tool(
+-                AWS_READ_TOOL, {"requests": [request]}, raise_on_error=False
+-            )
+-            try:
+-                items = (_aws_unwrap(result) or {}).get("result") or []
+-            except _AwsEmptyResponse:
+-                items = [{"status": "SUCCESS", "content": ""}]
+-            except RuntimeError as exc:  # top-level errorMessage (off-allowlist URL etc.)
+-                return _fail(str(exc))
+-            item = items[0] if items else {"status": "SUCCESS", "content": ""}
+-
+-            if item.get("status") != "SUCCESS":
+-                code = item.get("error_code")
+-                if code == "throttled":
+-                    return _fail(_AWS_RATE_LIMIT_MESSAGE)
+-                message = item.get("content") or ""
+-                return _fail(": ".join(p for p in (code, message) if p) or "unknown error")
+-            if not (item.get("content") or "").strip():
+-                return _fail(
+-                    "the server returned no content for this range "
+-                    "(a known server-side quirk on some long pages)"
+-                )
+-
+-            state["content"] += item["content"] if state["chunks"] == 0 else _aws_chunk_body(item)
+-            state["chunks"] += 1
+-            state["redirected_url"] = state["redirected_url"] or item.get("redirected_url")
+-            state["total_length"] = item.get("total_length")
+-            start = item.get("start_index") or 0
+-            end = item.get("end_index")
+-            state["end_index"] = end
+-            state["truncated"] = bool(item.get("truncated"))
+-            if not (state["truncated"] and isinstance(end, int) and end > start):
+-                return
+-            next_start = end
++        await _AwsPageReader(_AwsReadTransport(client, url), page).read()
+ 
+     _aws_session(_body)
+ 
+     warnings: list[str] = []
+-    if state["redirected_url"]:
++    if page.redirected_url:
+         warnings.append(
+-            f"Warning: redirected to {state['redirected_url']} -- the requested page may not exist."
++            f"Warning: redirected to {page.redirected_url} -- the requested page may not exist."
+         )
+-    if state["failure"]:
++    if page.failure:
++        warnings.append(f"Incomplete: reading stopped at char {page.end_index} ({page.failure}).")
++    elif page.truncated:
+         warnings.append(
+-            f"Incomplete: reading stopped at char {state['end_index']} ({state['failure']})."
+-        )
+-    elif state["truncated"]:
+-        warnings.append(
+-            f"Stopped after {AWS_MAX_READ_ROUNDS} reads at char {state['end_index']} "
+-            f"of {state['total_length']}."
++            f"Stopped after {AWS_MAX_READ_ROUNDS} reads at char {page.end_index} "
++            f"of {page.total_length}."
+         )
+ 
+-    markdown = state["content"]
++    markdown = page.content
+     title_match = _MARKDOWN_TITLE.search(markdown)
+     raw_title = title_match.group(1) if title_match else url.rstrip("/").rsplit("/", 1)[-1]
+     content = _aws_with_header(markdown, url, [f"> {w}" for w in warnings])

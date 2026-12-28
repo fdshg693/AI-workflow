@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...runner import CommandSpec
 
@@ -15,6 +15,8 @@ VALID_DAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 TRIGGER_FIELDS = ("job_name", "started_at")
 """時刻トリガーが ``{trigger: …}`` で公開する値。"""
+ON_CHANGE_FIELDS = (*TRIGGER_FIELDS, "event", "result", "exit_code", "log_file")
+"""``on_change`` のコマンドに公開する値。"""
 
 
 class Schedule(BaseModel):
@@ -73,12 +75,34 @@ class TimerJob(CommandSpec):
         return self
 
 
+class OnChange(CommandSpec):
+    """ジョブが失敗に変わったときと直ったときに起動するコマンド。全ジョブ共通。"""
+
+    # 固まっても次の回を長く妨げないよう、省略時も上限を持つ。
+    timeout_seconds: float = Field(default=60, strict=True, gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _check_on_change(self) -> OnChange:
+        self.check_triggers(ON_CHANGE_FIELDS)
+        return self
+
+
 class TimerConfig(BaseModel):
-    """設定 YAML 全体（ジョブのリスト）。"""
+    """設定 YAML 全体（ジョブのリスト、実行履歴の置き場所・残す回数、状態が変わったときのコマンド）。"""
 
     model_config = ConfigDict(extra="forbid")
 
     jobs: list[TimerJob] = Field(default_factory=list)
+    history_dir: Path = Path("timer-history")
+    keep_runs: int = Field(default=100, ge=1, strict=True)
+    on_change: OnChange | None = None
+
+    @field_validator("history_dir", mode="before")
+    @classmethod
+    def _check_history_dir(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("history_dir は空にできません")
+        return value
 
     @model_validator(mode="after")
     def _check_unique_names(self) -> TimerConfig:
@@ -90,7 +114,10 @@ class TimerConfig(BaseModel):
 
 
 def load_config(path: Path) -> TimerConfig:
+    """設定を読み込む。相対の ``history_dir`` は設定ファイルのディレクトリ基準にする。"""
     if not path.exists():
         raise FileNotFoundError(f"設定ファイルが見つかりません: {path}")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return TimerConfig.model_validate({} if data is None else data)
+    config = TimerConfig.model_validate({} if data is None else data)
+    history_dir = (path.resolve().parent / config.history_dir).resolve()
+    return config.model_copy(update={"history_dir": history_dir})

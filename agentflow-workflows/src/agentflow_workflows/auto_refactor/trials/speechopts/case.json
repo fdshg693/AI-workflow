@@ -1,0 +1,141 @@
+{
+  "candidate": {
+    "kind": "design",
+    "title": "tools/azspeech: 話し方の 4 項目が、まとめる型があるのに 1 つずつ渡されている",
+    "repo": "tools",
+    "package": "tools/azspeech",
+    "problem": "話し方の指定（rate・pitch・style・style_degree）をまとめる Delivery が script.py にあるのに、ssml.py の check_options・voice_element・wrap_voice は 4 つのキーワード引数で受け取る。script.py と dialogue.py は Delivery をばらして渡し、voice_element は受け取った 4 つを wrap_voice へ渡し直すだけになっている。",
+    "harm": "話し方の項目を 1 つ足すと、検査と組み立ての本体のほかに、途中で受け渡すだけの引数の並びをすべて直すことになる。1 か所忘れても、既定値の None で黙って消える。",
+    "after": "Delivery を ssml.py に置き、check_options と wrap_voice が Delivery を 1 つ受け取る。渡し直すだけの voice_element は無くす。",
+    "anchors": [
+      {
+        "path": "tools/azspeech/azspeech_core/ssml.py",
+        "start": 60,
+        "end": 99,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/ssml.py",
+        "start": 122,
+        "end": 134,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/ssml.py",
+        "start": 144,
+        "end": 164,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/ssml.py",
+        "start": 174,
+        "end": 187,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/script.py",
+        "start": 49,
+        "end": 53,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/script.py",
+        "start": 126,
+        "end": 137,
+        "digest": ""
+      },
+      {
+        "path": "tools/azspeech/azspeech_core/dialogue.py",
+        "start": 38,
+        "end": 52,
+        "digest": ""
+      }
+    ],
+    "claim": {
+      "change": "話し方の項目を 1 つ足すときに、受け渡しのために直す場所（例: volume。検査・組み立ての本体と、名前の一覧 CLI_NAMES・DELIVERY_KEYS は前後とも直す）",
+      "places_before": [
+        "script.py の Delivery",
+        "ssml.py の check_options の引数",
+        "ssml.py の voice_element の引数と wrap_voice への受け渡し",
+        "ssml.py の wrap_voice の引数",
+        "ssml.py の build_ssml の引数と 2 つの受け渡し",
+        "script.py の _check_delivery の受け渡し",
+        "dialogue.py の Group.to_ssml の受け渡し"
+      ],
+      "places_after": [
+        "ssml.py の Delivery",
+        "ssml.py の build_ssml の引数と Delivery の組み立て"
+      ]
+    }
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "同じ 4 項目の並びが、検査・組み立て・その呼び出し元に繰り返されている。まとめる型はすでにあり、使う側の引数を置き換えるだけで、受け渡しだけの記述が無くなる。",
+    "files": [
+      "tools/azspeech/azspeech_core/ssml.py",
+      "tools/azspeech/azspeech_core/script.py",
+      "tools/azspeech/azspeech_core/dialogue.py"
+    ],
+    "functions": [
+      "tools/azspeech/azspeech_core/ssml.py::check_options",
+      "tools/azspeech/azspeech_core/ssml.py::voice_element",
+      "tools/azspeech/azspeech_core/ssml.py::wrap_voice",
+      "tools/azspeech/azspeech_core/ssml.py::build_ssml",
+      "tools/azspeech/azspeech_core/script.py::_check_delivery",
+      "tools/azspeech/azspeech_core/dialogue.py::Group.to_ssml"
+    ],
+    "removed": [
+      "tools/azspeech/azspeech_core/ssml.py::voice_element"
+    ],
+    "test_files": [
+      "tools/azspeech/tests/test_ssml.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [
+      "tools/azspeech/azspeech_core/ssml.py::check_options",
+      "tools/azspeech/azspeech_core/ssml.py::voice_element",
+      "tools/azspeech/azspeech_core/ssml.py::wrap_voice"
+    ],
+    "steps": [
+      "frozen dataclass の Delivery を、項目の順と既定値を変えずに script.py から ssml.py へ移す。script.py と dialogue.py は ssml から import する。",
+      "check_options の 4 つのキーワード引数を無くし、`check_options(voice: str, delivery: Delivery, names: Mapping[str, str] = CLI_NAMES) -> None` にする。",
+      "wrap_voice の 4 つのキーワード引数を無くし、`wrap_voice(voice: str, body: str, delivery: Delivery) -> str` にする。",
+      "voice_element を消す。build_ssml は受け取った引数から Delivery を 1 つ作り、check_options と、escape_text した本文を渡す wrap_voice に使う。",
+      "_check_delivery と Group.to_ssml は、持っている Delivery をそのまま渡す。"
+    ],
+    "behaviors_to_keep": [
+      "build_ssml の名前とキーワード引数は変えない（azspeech_cli.py とテストが使う）。",
+      "check_options が誤りとする条件、検査の順、例外の型（SsmlOptionError）と文言は、声の種類と指定の組み合わせのどれでも変えない。",
+      "項目の呼び名は names で決まる。say では --rate などのフラグ名、台本では rate などのキー名で出る。",
+      "台本の誤りは、_check_delivery が今と同じ場所の表示を前に付けて ScriptError にする。",
+      "組み立てる SSML は 1 文字も変えない。prosody の属性は rate、pitch の順で、express-as が prosody の外側。style_degree は style があるときだけ出し、:g で整形する。",
+      "None は「指定なし」で、空文字列とは区別する。",
+      "build_ssml の本文は 1 回だけエスケープする。wrap_voice に渡す本文はエスケープ済みとして扱う。",
+      "Delivery は frozen のままで、等値比較できる（Group.accepts が使う）。"
+    ],
+    "out_of_scope": [
+      "CLI_NAMES と DELIVERY_KEYS の統合",
+      "azspeech_cli.py の cmd_say の引数の渡し方",
+      "rate_factor など見積もりの関数"
+    ],
+    "claim": "話し方の 4 項目の並びを引数として知るのは、入口の build_ssml だけになる。check_options・wrap_voice とその呼び出し元は Delivery を 1 つ渡すだけで、項目を 1 つずつ受け渡さない。",
+    "commit": {
+      "subject": "pass voice delivery options as one value",
+      "problem": "Rate, pitch, style and style degree were passed one by one through the SSML helpers even though the script loader already had a type for them, so adding an option meant editing every signature on the way.",
+      "improvement": "The SSML helpers take a Delivery, callers hand over the one they already have, and the pass-through voice_element is gone."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "HD 音声で拒否する指定を Delivery の全項目から集めるようになり、style_degree も数える。HD 音声に --style-degree だけを付けると「--style と一緒に指定してください」だった文言が「HD 音声 … は --style-degree に対応しません」に変わり、--style と併用したときは一覧に --style-degree が増える。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "wrap_voice から消すはずの 4 つのキーワード引数が、Delivery を省いたときの別の渡し方として残っている。どの呼び出し元も使わず、本体で読むので静的解析には出ない。"
+    }
+  ]
+}

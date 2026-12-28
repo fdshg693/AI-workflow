@@ -4,6 +4,30 @@
 # 同期に使う YAML には、その環境で管理する全ジョブを入れる。
 # enabled: false にしたジョブや設定から外したジョブは、次の sync で登録解除される。
 # command は Windows・macOS・Linux（systemd --user）に対応。OS に合わせて実行ファイルの絶対パスを指定する。
+
+# 実行の記録と出力の置き場所。相対パスはこの YAML のフォルダが基準。省略時は timer-history。
+# ログにはジョブの出力がそのまま入るので、コミットされない場所にする。
+history_dir: ../data/timer
+# ジョブごとに残す回数。古い回はログも一緒に消える。省略時は 100。
+keep_runs: 100
+
+# ジョブが失敗に変わったときと、失敗から直ったときに 1 回起動するコマンド。全ジョブ共通。省略すると何も起動しない。
+# 使えるトリガー値: job_name・started_at・event（failure / recovery）・result・exit_code・log_file
+# timeout_seconds の省略時は 60。次は macOS の通知の例。値はスクリプトに埋め込まず、引数で渡す。
+# on_change:
+#   command:
+#     - /usr/bin/osascript
+#     - -e
+#     - on run argv
+#     - -e
+#     - display notification (item 2 of argv) & " (終了コード " & (item 3 of argv) & ")" with title "automation timer" subtitle (item 1 of argv)
+#     - -e
+#     - end run
+#     - --
+#     - {trigger: job_name}
+#     - {trigger: event}
+#     - {trigger: exit_code}
+
 jobs:
   - name: example-daily-job
     enabled: false

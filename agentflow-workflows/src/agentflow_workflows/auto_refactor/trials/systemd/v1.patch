@@ -1,0 +1,71 @@
+diff --git a/automation/automation/triggers/timer/backends/systemd.py b/automation/automation/triggers/timer/backends/systemd.py
+index d250ac7..bbf2751 100644
+--- a/automation/automation/triggers/timer/backends/systemd.py
++++ b/automation/automation/triggers/timer/backends/systemd.py
+@@ -174,35 +174,42 @@ class SystemdUserTimers:
+ 
+     def registrations(self) -> dict[str, Registered]:
+         """検証できたユニットファイルと、タイマーが有効かどうかを返す。"""
+-        try:
+-            entries = sorted(path.name for path in self.directory.iterdir())
+-        except FileNotFoundError:
+-            entries = []
+-        units: dict[str, set[str]] = {}
+-        for entry in entries:
+-            if not entry.startswith(UNIT_PREFIX):
+-                continue
+-            match = _UNIT_FILE.fullmatch(entry)
+-            if match is None:
+-                raise SystemdError(f"{entry}: 管理ユニットの名前の形式と一致しません")
+-            units.setdefault(entry.rsplit(".", 1)[0], set()).add(match.group(1))
+         installed = {}
+-        for unit, suffixes in units.items():
+-            if "service" not in suffixes:
+-                raise SystemdError(f"{unit}.timer: 対応する .service がありません")
+-            name, service = _read_service(self.directory / f"{unit}.service")
+-            timer = None
+-            if "timer" in suffixes:
+-                try:
+-                    timer = _read_text(self.directory / f"{unit}.timer")
+-                except (OSError, ValueError) as exc:
+-                    raise SystemdError(
+-                        f"{unit}.timer: 管理ユニットを確認できません: {exc}"
+-                    ) from exc
++        for unit, suffixes in self._installed_units().items():
++            name, service, timer = self._read_unit(unit, suffixes)
+             status = "loaded" if timer is not None and self._is_active(unit) else "unloaded"
+             installed[name] = Registered(status, (service, timer))
+         return installed
+ 
++    def _installed_units(self) -> dict[str, set[str]]:
++        """置き場所にある管理ユニットの名前と、それぞれが持つ接尾辞（``service``・``timer``）を返す。"""
++        try:
++            entries = sorted(path.name for path in self.directory.iterdir())
++        except FileNotFoundError:
++            return {}
++        units: dict[str, set[str]] = {}
++        for entry in entries:
++            unit, _, suffix = entry.rpartition(".")
++            if not unit.startswith(UNIT_PREFIX) or suffix not in ("service", "timer"):
++                continue
++            if _UNIT_FILE.fullmatch(entry) is None:
++                raise SystemdError(f"{entry}: 管理ユニットの名前の形式と一致しません")
++            units.setdefault(unit, set()).add(suffix)
++        return units
++
++    def _read_unit(self, unit: str, suffixes: set[str]) -> tuple[str, str, str | None]:
++        """1 ユニットを検証し、ジョブ名と ``.service``・``.timer`` の内容（無ければ None）を返す。"""
++        if "service" not in suffixes:
++            raise SystemdError(f"{unit}.timer: 対応する .service がありません")
++        name, service = _read_service(self.directory / f"{unit}.service")
++        if "timer" not in suffixes:
++            return name, service, None
++        try:
++            timer = _read_text(self.directory / f"{unit}.timer")
++        except (OSError, ValueError) as exc:
++            raise SystemdError(f"{unit}.timer: 管理ユニットを確認できません: {exc}") from exc
++        return name, service, timer
++
+     def check_new(self, name: str) -> None:
+         """ほかの置き場所から読み込まれた同名ユニットがあれば拒否する。"""
+         unit = unit_name(name)

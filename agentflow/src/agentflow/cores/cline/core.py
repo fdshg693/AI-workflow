@@ -17,6 +17,7 @@ import anyio
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import core_home, env_hint
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 from agentflow.cores.cline.bridge_client import BridgeClient, BridgeError, bridge_argv
 
@@ -233,7 +234,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
             extra["tool_errors"] = tool_errors
         if result is None:
             reason = failure or "no_result"
-            request.emit("result", f"failed reason={reason}")
+            request.emit("result", f"failed reason={reason}", status="failed")
             return AgentResult(
                 status="failed",
                 terminal_reason=reason,
@@ -258,7 +259,7 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         summary = f"{status} iterations={result.get('iterations')} tokens={usage.get('total_tokens')} reason={reason}"
         if status != "success" and result.get("error"):
             summary += f" error={result.get('error')}"  # model not found など。画面だけで原因が分かるように
-        request.emit("result", summary)
+        request.emit("result", summary, status=status)
         return AgentResult(
             status=status,
             terminal_reason=reason,
@@ -276,7 +277,12 @@ class ClineCore(Core[ClineConfig, ClineProvider, ClineLimits, None]):
         kind, text = event.get("kind"), str(event.get("text") or "")
         if kind == "text":
             request.emit("text", text)
-        elif kind in ("tool", "tool_error"):
+        elif kind == "tool":
+            request.emit("tool", text, input=event.get("input"))
+        elif kind == "tool_result":  # 成功だけ。失敗は tool_error で届く
+            output = output_text(event.get("output"))
+            request.emit("tool_result", text or UNKNOWN_TOOL, output=output, is_error=False)
+        elif kind == "tool_error":
             request.emit("tool", text)
         elif kind == "notice":  # プロバイダの一時エラーでのリトライなど
             request.emit("text", f"[cline] {text}", notice=event.get("noticeKind"))

@@ -1,0 +1,242 @@
+diff --git a/azspeech/azspeech_core/dialogue.py b/azspeech/azspeech_core/dialogue.py
+index f377ef8..d4dc300 100644
+--- a/azspeech/azspeech_core/dialogue.py
++++ b/azspeech/azspeech_core/dialogue.py
+@@ -13,7 +13,8 @@ from collections.abc import Callable
+ from dataclasses import dataclass, field
+ 
+ from azspeech_core import ssml
+-from azspeech_core.script import Delivery, Line, Script
++from azspeech_core.script import Line, Script
++from azspeech_core.ssml import Delivery
+ 
+ MAX_VOICES = 40
+ MAX_MINUTES = 8.0
+@@ -41,15 +42,7 @@ class Group:
+             if line.pause_ms:
+                 parts.append(ssml.break_element(line.pause_ms))
+             parts.append(ssml.escape_text(line.text))
+-        d = self.delivery
+-        return ssml.wrap_voice(
+-            self.voice,
+-            "".join(parts),
+-            rate=d.rate,
+-            pitch=d.pitch,
+-            style=d.style,
+-            style_degree=d.style_degree,
+-        )
++        return ssml.wrap_voice(self.voice, "".join(parts), self.delivery)
+ 
+ 
+ @dataclass
+diff --git a/azspeech/azspeech_core/script.py b/azspeech/azspeech_core/script.py
+index 18df013..26eec9a 100644
+--- a/azspeech/azspeech_core/script.py
++++ b/azspeech/azspeech_core/script.py
+@@ -31,6 +31,7 @@ from typing import Any
+ import yaml
+ 
+ from azspeech_core import ssml
++from azspeech_core.ssml import Delivery
+ 
+ DELIVERY_KEYS = ("style", "style_degree", "rate", "pitch")
+ CAST_KEYS = frozenset({"voice", *DELIVERY_KEYS})
+@@ -45,14 +46,6 @@ class ScriptError(ValueError):
+     """The script is malformed or asks for something the voices cannot do."""
+ 
+ 
+-@dataclass(frozen=True)
+-class Delivery:
+-    style: str | None = None
+-    style_degree: float | None = None
+-    rate: str | None = None
+-    pitch: str | None = None
+-
+-
+ @dataclass(frozen=True)
+ class CastMember:
+     name: str
+@@ -125,14 +118,7 @@ def _delivery_fields(raw: dict[str, Any], where: str) -> dict[str, Any]:
+ 
+ def _check_delivery(voice: str, delivery: Delivery, where: str) -> None:
+     try:
+-        ssml.check_options(
+-            voice,
+-            rate=delivery.rate,
+-            pitch=delivery.pitch,
+-            style=delivery.style,
+-            style_degree=delivery.style_degree,
+-            names={k: k for k in DELIVERY_KEYS},
+-        )
++        ssml.check_options(voice, delivery, names={k: k for k in DELIVERY_KEYS})
+     except ssml.SsmlOptionError as exc:
+         raise ScriptError(f"{where}: {exc}") from exc
+ 
+diff --git a/azspeech/azspeech_core/ssml.py b/azspeech/azspeech_core/ssml.py
+index b14aaa3..25dbef3 100644
+--- a/azspeech/azspeech_core/ssml.py
++++ b/azspeech/azspeech_core/ssml.py
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ 
+ import re
+ from collections.abc import Mapping
++from dataclasses import dataclass
+ from xml.sax.saxutils import escape
+ 
+ SSML_NS = "http://www.w3.org/2001/10/synthesis"
+@@ -49,6 +50,16 @@ def is_omni_voice(voice: str) -> bool:
+     return ":DragonHDOmni" in voice
+ 
+ 
++@dataclass(frozen=True)
++class Delivery:
++    """How a voice speaks: ``express-as`` (style, style_degree) and ``prosody`` (rate, pitch)."""
++
++    style: str | None = None
++    style_degree: float | None = None
++    rate: str | None = None
++    pitch: str | None = None
++
++
+ CLI_NAMES = {
+     "rate": "--rate",
+     "pitch": "--pitch",
+@@ -57,15 +68,7 @@ CLI_NAMES = {
+ }
+ 
+ 
+-def check_options(
+-    voice: str,
+-    *,
+-    rate: str | None = None,
+-    pitch: str | None = None,
+-    style: str | None = None,
+-    style_degree: float | None = None,
+-    names: Mapping[str, str] = CLI_NAMES,
+-) -> None:
++def check_options(voice: str, delivery: Delivery, names: Mapping[str, str] = CLI_NAMES) -> None:
+     """Fail before synthesis instead of letting Azure silently ignore an option.
+ 
+     ``names`` maps option keys to how the caller spells them in messages
+@@ -74,7 +77,11 @@ def check_options(
+     if is_hd_voice(voice):
+         given = [
+             names[key]
+-            for key, value in (("style", style), ("rate", rate), ("pitch", pitch))
++            for key, value in (
++                ("style", delivery.style),
++                ("rate", delivery.rate),
++                ("pitch", delivery.pitch),
++            )
+             if value is not None
+         ]
+         if given:
+@@ -82,20 +89,22 @@ def check_options(
+                 f"HD 音声 {voice} は {', '.join(given)} に対応しません（express-as・prosody は無視される）。"
+                 "これらを外すか、ja-JP-NanamiNeural などの標準の声を使ってください。"
+             )
+-    if rate is not None and not _RATE_RE.match(rate):
+-        raise SsmlOptionError(f"{names['rate']} {rate!r} は使えません（例: +10%、-20%、1.2、slow）")
+-    if pitch is not None and not _PITCH_RE.match(pitch):
++    if delivery.rate is not None and not _RATE_RE.match(delivery.rate):
+         raise SsmlOptionError(
+-            f"{names['pitch']} {pitch!r} は使えません（例: +5%、-2st、+50Hz、high）"
++            f"{names['rate']} {delivery.rate!r} は使えません（例: +10%、-20%、1.2、slow）"
+         )
+-    if style is not None and not _STYLE_RE.match(style):
+-        raise SsmlOptionError(f"{names['style']} {style!r} は使えません（例: cheerful）")
+-    if style_degree is not None:
+-        if style is None:
++    if delivery.pitch is not None and not _PITCH_RE.match(delivery.pitch):
++        raise SsmlOptionError(
++            f"{names['pitch']} {delivery.pitch!r} は使えません（例: +5%、-2st、+50Hz、high）"
++        )
++    if delivery.style is not None and not _STYLE_RE.match(delivery.style):
++        raise SsmlOptionError(f"{names['style']} {delivery.style!r} は使えません（例: cheerful）")
++    if delivery.style_degree is not None:
++        if delivery.style is None:
+             raise SsmlOptionError(
+                 f"{names['style_degree']} は {names['style']} と一緒に指定してください"
+             )
+-        if not 0.01 <= style_degree <= 2:
++        if not 0.01 <= delivery.style_degree <= 2:
+             raise SsmlOptionError(f"{names['style_degree']} は 0.01〜2 の範囲で指定してください")
+ 
+ 
+@@ -119,21 +128,6 @@ def rate_factor(rate: str | None) -> float:
+     return max(float(key), 0.1)
+ 
+ 
+-def voice_element(
+-    voice: str,
+-    text: str,
+-    *,
+-    rate: str | None = None,
+-    pitch: str | None = None,
+-    style: str | None = None,
+-    style_degree: float | None = None,
+-) -> str:
+-    """One ``<voice>`` element with optional ``express-as`` / ``prosody`` around escaped text."""
+-    return wrap_voice(
+-        voice, escape_text(text), rate=rate, pitch=pitch, style=style, style_degree=style_degree
+-    )
+-
+-
+ MAX_BREAK_MS = 20000
+ 
+ 
+@@ -144,23 +138,35 @@ def break_element(ms: int) -> str:
+ def wrap_voice(
+     voice: str,
+     body: str,
++    delivery: Delivery | None = None,
+     *,
+     rate: str | None = None,
+     pitch: str | None = None,
+     style: str | None = None,
+     style_degree: float | None = None,
+ ) -> str:
+-    """Like ``voice_element`` but ``body`` is already SSML (escaped text and ``<break/>``)."""
++    """One ``<voice>`` element with optional ``express-as`` / ``prosody`` around ``body``.
++
++    ``body`` is already SSML (escaped text and ``<break/>``). The options can also be given
++    one by one instead of as a ``delivery``.
++    """
++    if delivery is None:
++        delivery = Delivery(style=style, style_degree=style_degree, rate=rate, pitch=pitch)
+     prosody_attrs = "".join(
+         f' {name}="{escape_text(value)}"'
+-        for name, value in (("rate", rate), ("pitch", pitch))
++        for name, value in (("rate", delivery.rate), ("pitch", delivery.pitch))
+         if value is not None
+     )
+     if prosody_attrs:
+         body = f"<prosody{prosody_attrs}>{body}</prosody>"
+-    if style is not None:
+-        degree = f' styledegree="{style_degree:g}"' if style_degree is not None else ""
+-        body = f'<mstts:express-as style="{escape_text(style)}"{degree}>{body}</mstts:express-as>'
++    if delivery.style is not None:
++        degree = (
++            f' styledegree="{delivery.style_degree:g}"' if delivery.style_degree is not None else ""
++        )
++        body = (
++            f'<mstts:express-as style="{escape_text(delivery.style)}"{degree}>'
++            f"{body}</mstts:express-as>"
++        )
+     return f'<voice name="{escape_text(voice)}">{body}</voice>'
+ 
+ 
+@@ -180,10 +186,9 @@ def build_ssml(
+     style: str | None = None,
+     style_degree: float | None = None,
+ ) -> str:
+-    check_options(voice, rate=rate, pitch=pitch, style=style, style_degree=style_degree)
+-    element = voice_element(
+-        voice, text, rate=rate, pitch=pitch, style=style, style_degree=style_degree
+-    )
++    delivery = Delivery(style=style, style_degree=style_degree, rate=rate, pitch=pitch)
++    check_options(voice, delivery)
++    element = wrap_voice(voice, escape_text(text), delivery)
+     return speak_document(element, locale_from_voice(voice))
+ 
+ 

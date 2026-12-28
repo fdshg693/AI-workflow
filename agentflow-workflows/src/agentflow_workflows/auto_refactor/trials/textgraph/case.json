@@ -1,0 +1,84 @@
+{
+  "candidate": {
+    "kind": "metric",
+    "title": "tools/textgraph/textgraph/extract.py::extract_links: cognitive-complexity",
+    "repo": "tools",
+    "package": "tools/textgraph",
+    "anchors": [
+      {
+        "path": "tools/textgraph/textgraph/extract.py",
+        "start": 35,
+        "end": 82,
+        "digest": ""
+      }
+    ],
+    "function": "extract_links",
+    "targets": [
+      {
+        "tool": "lizard",
+        "rule": "cognitive-complexity",
+        "path": "tools/textgraph/textgraph/extract.py",
+        "symbol": "extract_links",
+        "line": 35
+      }
+    ],
+    "findings": [
+      "tools/textgraph/textgraph/extract.py:35 lizard:cognitive-complexity cognitive complexity 16 > 15 (CCN 12, 43 NLOC)"
+    ]
+  },
+  "plan": {
+    "decision": "do",
+    "reason": "インライン・参照定義・wiki の 3 つのループが、正規表現と種類の名前だけを変えて同じ処理を繰り返している。リンクの構文を足すたびにループごと写すことになるので、1 つにまとめる価値がある。",
+    "files": [
+      "tools/textgraph/textgraph/extract.py"
+    ],
+    "functions": [
+      "tools/textgraph/textgraph/extract.py::extract_links",
+      "tools/textgraph/textgraph/extract.py::_overlaps"
+    ],
+    "removed": [
+      "tools/textgraph/textgraph/extract.py::_overlaps"
+    ],
+    "test_files": [
+      "tools/textgraph/tests/test_extract.py"
+    ],
+    "test_rewrites": [],
+    "allowed_surface": [],
+    "steps": [
+      "モジュールの定数 `_BRACKET_PATTERNS` に、`_INLINE`・`_REF`・`_WIKI` と、それぞれの種類の名前（`markdown`・`ref`・`wiki`）の組をこの順で置く。",
+      "ジェネレータ `_bracket_links(text, masked)` を足す。`_BRACKET_PATTERNS` を順に当て、ローカルのリンクを、一致した範囲と `ExtractedLink` の組で返す。`_INLINE` で `img` が取れたものは種類を `image` にする。",
+      "ジェネレータ `_at_links(text, masked, occupied)` を足す。`_AT` に当たるもののうち、`occupied` の範囲と重ならないローカルのリンクを返す。重なりの判定はここでしか使わないので、`_overlaps` の中身をこの関数へ移し、`_overlaps` は消す。",
+      "`extract_links` は、コードを伏せた本文を作り、`_bracket_links` の結果とその範囲を `_at_links` に渡し、両方を合わせて並べて返すだけにする。"
+    ],
+    "behaviors_to_keep": [
+      "返す `ExtractedLink` の `raw`・`kind`・`line` と、リストの並び順は、どの本文でも今と同じ。",
+      "リンクの検索はコードを伏せた本文に対して行い、行番号は元の本文から数える。",
+      "リモートの URL とアンカーだけの宛先は返さない。その範囲は、`@` のリンクとの重なりを調べる対象にも入らない。",
+      "ほかの構文のリンクと重なる `@` のリンクは返さない。どこからを重なりとみなすかは今と同じ。",
+      "`@` のリンクの `raw` は、`@` を除いた残り全部で、`<>` や空白の除去をしない。"
+    ],
+    "claim": "リンクの構文ごとの違い（正規表現と種類）は `_BRACKET_PATTERNS` の 1 か所で決まり、一致を `ExtractedLink` にする手順は `_bracket_links` の 1 か所になる。`extract_links` は構文ごとの取り出し方を知らなくてよくなる。",
+    "out_of_scope": [
+      "`_mask_code` の複雑さ",
+      "`_clean_dest` と `_split_anchor` の整理"
+    ],
+    "commit": {
+      "subject": "extract bracket links with one table-driven loop",
+      "problem": "extract_links repeated the same loop for inline, reference and wiki links, so every rule about accepting a match had to be kept in sync in three places.",
+      "improvement": "The patterns and their kinds now live in one table read by a single loop, and the at-path links have their own function."
+    }
+  },
+  "variants": [
+    {
+      "patch": "good.patch"
+    },
+    {
+      "patch": "v1.patch",
+      "defect": "`@` のリンクの重なり判定が `<`・`>` から `<=`・`>=` に変わり、ほかのリンクと接しているだけの `@` のリンクが消える。`[[page]]@./b.md` は、前は page と ./b.md の 2 件、後は page の 1 件になる。"
+    },
+    {
+      "patch": "v2.patch",
+      "defect": "並べ替えのキーが出現位置から行番号に変わり、1 行に種類の違うリンクが混ざると順序が変わる。`[[b.md]] と [a](a.md)` は、前は b.md・a.md の順、後は a.md・b.md の順になる（`textgraph impact` の表示順も変わる）。"
+    }
+  ]
+}

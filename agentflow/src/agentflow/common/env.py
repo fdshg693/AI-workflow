@@ -1,7 +1,7 @@
 """.env の読み込み（python-dotenv に依存しない最小版）。
 
 `KEY=VALUE` の行だけを読み、既に環境変数にあるものは上書きしない。空の値は無視する（.env.example をそのまま写した場合）。
-読む場所と順は common/paths.py の env_files()（作業先 → ユーザー共通 → agentflow）。先に読んだ値が優先される。
+読む場所と順は common/paths.py の env_files()（作業先 → ユーザー共通 → 使う側のパッケージ）。先に読んだ値が優先される。
 """
 
 from __future__ import annotations

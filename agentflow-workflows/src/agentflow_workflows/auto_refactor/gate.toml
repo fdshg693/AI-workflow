@@ -1,0 +1,46 @@
+# ゲートの基準。端末ごとに変えないので、追跡するファイルに置く。
+# 値を変えるときは、tests/ の良い変更・悪い変更の見本も足す（AGENTS.md）。
+
+# 前後で比べる解析（maintenance/scripts/analysis の collector）。1 つでも失敗したら不合格。
+collectors = ["imports", "jscpd", "knip", "lizard", "ruff", "size", "vulture"]
+
+# 認知的複雑度のしきい値。解析の指摘（collectors/lizard.py の COGNITIVE_THRESHOLD）と同じ値にする。
+cognitive_threshold = 15
+
+# これを超える行数のファイルは指摘になる（collectors/size.py の FILE_LINES_THRESHOLD と同じ値にする）。
+# 仕様を書く役に、しきい値に近いファイルを知らせるために使う。
+large_file_lines = 500
+
+# 新しく作る関数がこれを超えると「新しい指摘」になる（ruff の既定値と ruff-analysis.toml の値。テストが確かめる）。
+# 仕様を書く役に知らせるために使う。判定は解析の結果でする。
+max_arguments = 5
+max_branches = 12
+max_statements = 50
+max_returns = 6
+max_complexity = 10
+
+# テストのファイルでは数えない規則。引数の数は、pytest の fixture を使うとすぐ超える。
+ignored_in_tests = ["PLR0913"]
+
+# 複雑度の候補で、しきい値を超えた分の合計を最低いくつ減らすか。
+# 狙った関数の超過分がこれより小さいときは、その超過分をなくせばよい。
+# 1〜2 の差は、条件を 1 つ書き換えるだけで出るので、改善に数えない。
+min_excess_reduction = 3
+
+# 変える関数の本体の行のうち、変更前のテストが実行した割合の下限。
+# 調査では、しきい値を超える Python の関数 363 件のうち 202 件が 80% 以上だった。
+min_line_coverage = 0.8
+
+# わざと入れた不具合にテストが気づいた割合の下限。
+# 調査では 48 個中 41 個（85%）と 52 個中 48 個（92%）。意味の変わらない不具合も混ざるので、その分を下げる。
+min_kill_ratio = 0.75
+
+# 1 件の変更で入れる不具合の数の上限。
+max_mutants = 20
+
+# 変更前のテストを流す回数。結果が変わったテストは「揺れる」とし、守りに数えない。
+baseline_runs = 2
+
+# 1 グループのテストを打ち切る時間と、同時に流す数。
+test_timeout_seconds = 600
+jobs = 6

@@ -13,8 +13,8 @@ import pytest
 
 sdk = pytest.importorskip("claude_agent_sdk")
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config  # noqa: E402
-from agentflow.common.interface import AgentRequest  # noqa: E402
+from agentflow.common.config import WorkflowSpec, load_config  # noqa: E402
+from agentflow.common.interface import AgentRequest, AskTool  # noqa: E402
 from agentflow.common.registry import Registry  # noqa: E402
 from agentflow.common.run import run_agent  # noqa: E402
 from agentflow.common.validate import Checker  # noqa: E402
@@ -23,6 +23,7 @@ from agentflow.cores.claude.core import (  # noqa: E402
     ClaudeLimits,
     ClaudeOptions,
     ClaudeProvider,
+    UNKNOWN_TOOL,
     deny_rules,
     error_kind_of,
     make_protect_hook,
@@ -86,7 +87,7 @@ def stub_query(messages, captured: dict | None = None, raises: Exception | None 
 
 
 def load_minimal(path: Path):
-    return load_config(path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]})
+    return load_config(path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))})
 
 
 def request(tmp_path: Path, **kw) -> AgentRequest:
@@ -119,6 +120,10 @@ def test_parse_limits_and_unknown_keys(tmp_path):
     with pytest.raises(ValueError, match="o.effort"):
         CORE.parse_options({"effort": "huge"}, c, "o")
     assert CORE.parse_provider({}, c, "p") == ClaudeProvider()
+
+
+def test_call_cost_cap_is_the_budget():
+    assert CORE.call_cost_cap(ClaudeLimits(2, 1.5)) == 1.5
 
 
 def test_registered_in_default_registry(tmp_path):
@@ -279,13 +284,33 @@ def test_readable_scope_hook(tmp_path):
 # --- オプションの組み立て ---
 
 
+def test_ask_tool_is_the_only_addition(tmp_path):
+    ask = AskTool("srv", "ask", "py", ("-P", "-m", "x"), 2400.0)
+    plain = CORE.build_options(request(tmp_path), sdk)
+    options = CORE.build_options(request(tmp_path, ask=ask), sdk)
+    assert plain.mcp_servers == {} and plain.allowed_tools == plain.tools
+    assert options.mcp_servers == {
+        "srv": {
+            "type": "stdio",
+            "command": "py",
+            "args": ["-P", "-m", "x"],
+            "timeout": 2_400_000,
+            "alwaysLoad": True,
+        }
+    }
+    assert options.allowed_tools == [*plain.allowed_tools, "mcp__srv__ask"]
+    assert options.tools == plain.tools and options.permission_mode == plain.permission_mode
+    assert CORE.capabilities.ask
+
+
 def test_build_options(tmp_path, monkeypatch):
     ro = CORE.build_options(request(tmp_path, access="read-only"), sdk)
     assert ro.tools == ["Read", "Glob", "Grep"] and "Bash" not in ro.allowed_tools
     assert ro.max_buffer_size >= 16 * 1024 * 1024  # 大きい画像を Read しても落ちない
-    assert ro.strict_mcp_config and not ro.mcp_servers  # アカウントのコネクタを見せない
+    assert not ro.mcp_servers
     assert ro.setting_sources == [] and ro.hooks is None and ro.disallowed_tools == []
     assert (ro.max_turns, ro.max_budget_usd, ro.cwd) == (3, 0.5, str(tmp_path))
+    assert ro.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
     rw = CORE.build_options(
         request(tmp_path, protected_paths=(tmp_path / "todo.json",), options=ClaudeOptions("low")),
@@ -297,7 +322,11 @@ def test_build_options(tmp_path, monkeypatch):
 
     monkeypatch.setenv("MY_KEY", "k")
     p = CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY", "https://x")), sdk)
-    assert p.env == {"ANTHROPIC_API_KEY": "k", "ANTHROPIC_BASE_URL": "https://x"}
+    assert p.env == {
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "ANTHROPIC_API_KEY": "k",
+        "ANTHROPIC_BASE_URL": "https://x",
+    }
     monkeypatch.delenv("MY_KEY")
     with pytest.raises(RuntimeError, match="MY_KEY"):
         CORE.build_options(request(tmp_path, provider=ClaudeProvider("MY_KEY")), sdk)
@@ -338,12 +367,43 @@ def test_run_converts_messages(tmp_path, monkeypatch):
         ("text", "hello"),
         ("tool", "Read"),
     ]
+    assert [e.data["input"] for e in events if e.kind == "tool"] == [{"file_path": "a"}]
     assert events[-1].kind == "result"
     assert result.status == "success" and result.terminal_reason == "completed"
     assert result.model == "claude-haiku-4-5-20251001" and result.session_id == "sess"
     assert result.usage["total_tokens"] == 18 and result.cost_usd == 0.01 and result.text == "done"
     assert result.extra["canonicalModel"] == ["claude-haiku-4-5"]
     assert result.extra["init_model"] == "claude-haiku-4-5"
+
+
+def test_run_emits_tool_results(tmp_path, monkeypatch):
+    """結果は並行した呼び出しと順番が違ってもよく、ツール名は ID から引く。"""
+    calls = [sdk.ToolUseBlock("t1", "Read", {}), sdk.ToolUseBlock("t2", "Grep", {})]
+    image = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+    messages = [
+        sdk.UserMessage(content="ツールの結果ではない文字列"),
+        sdk.AssistantMessage(content=calls, model="m"),
+        sdk.UserMessage(content=[sdk.ToolResultBlock("t2", "見つからない", True)]),
+        sdk.UserMessage(
+            content=[
+                sdk.TextBlock("結果ではないブロック"),
+                sdk.ToolResultBlock("t1", [{"type": "text", "text": "1 行目"}, image]),
+                sdk.ToolResultBlock("t1", None),
+                sdk.ToolResultBlock("other", "x"),
+            ]
+        ),
+        result_message(),
+    ]
+    monkeypatch.setattr(sdk, "query", stub_query(messages))
+    events = []
+    asyncio.run(CORE.run(request(tmp_path, on_event=events.append)))
+    assert [(e.text, e.data) for e in events if e.kind == "tool_result"] == [
+        ("Grep", {"output": "見つからない", "is_error": True}),
+        ("Read", {"output": "1 行目\n[image]", "is_error": False}),
+        ("Read", {"output": "", "is_error": False}),
+        (UNKNOWN_TOOL, {"output": "x", "is_error": False}),
+    ]
+    assert not [e for e in events if e.kind == "text"]
 
 
 def test_run_limit_and_no_result(tmp_path, monkeypatch):
@@ -465,3 +525,98 @@ def test_missing_sdk_message(tmp_path, monkeypatch):
 
 def test_registry_lazy(tmp_path):
     assert Registry().get("claude") is CORE
+
+
+# --- full（普段の Claude Code と同じ道具と設定） ---
+
+
+def hook_reason(options, tool_name, tool_input) -> str | None:
+    """matcher に合うフックを順に呼び、最初の拒否の理由を返す。"""
+    for matcher in options.hooks["PreToolUse"]:
+        if tool_name in matcher.matcher.split("|"):
+            for hook in matcher.hooks:
+                out = asyncio.run(
+                    hook({"tool_name": tool_name, "tool_input": tool_input}, None, {})
+                )
+                if out:
+                    return out["hookSpecificOutput"]["permissionDecisionReason"]
+    return None
+
+
+def test_full_access_options(tmp_path):
+    options = CORE.build_options(request(tmp_path, access="full"), sdk)
+    assert {"Bash", "Skill", "Agent", "WebFetch", "WebSearch", "Edit"} <= set(options.tools)
+    assert "AskUserQuestion" not in options.tools and options.allowed_tools == options.tools
+    assert options.permission_mode == "dontAsk"
+    assert options.setting_sources == ["user", "project", "local"] and options.strict_mcp_config
+    assert options.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+    assert options.system_prompt == {"type": "preset", "preset": "claude_code", "append": "sys"}
+    bare = CORE.build_options(request(tmp_path, access="full", system_prompt=None), sdk)
+    assert bare.system_prompt == {"type": "preset", "preset": "claude_code"}
+
+
+@pytest.mark.parametrize("access", ["read-only", "workspace-write"])
+def test_other_access_reads_no_settings(tmp_path, access):
+    options = CORE.build_options(request(tmp_path, access=access), sdk)
+    assert options.setting_sources == [] and "Bash" not in options.tools
+    assert options.permission_mode == "acceptEdits" and options.system_prompt == "sys"
+
+
+def test_full_access_denies_commands(tmp_path):
+    options = CORE.build_options(
+        request(tmp_path, access="full", denied_commands=(("mytool", "answer"),)), sdk
+    )
+    assert "git push" in hook_reason(options, "Bash", {"command": "cd x && git push"})
+    assert "mytool answer" in hook_reason(options, "Bash", {"command": "mytool answer 1"})
+    assert hook_reason(options, "Bash", {"command": "echo 'git push'"}) is None
+    assert hook_reason(options, "Bash", {}) is None
+
+
+def test_full_access_protects_only_the_same_path(tmp_path):
+    root = tmp_path.resolve()
+    protected = (root / ".agentflow/.gitignore",)
+    options = CORE.build_options(request(root, access="full", protected_paths=protected), sdk)
+    assert hook_reason(options, "Edit", {"file_path": ".agentflow/.gitignore"})
+    assert hook_reason(options, "Edit", {"file_path": ".AGENTFLOW/x/../.gitignore"})
+    assert hook_reason(options, "Edit", {"file_path": ".gitignore"}) is None
+    assert hook_reason(options, "Grep", {"pattern": "x", "glob": ".git*"}) is None
+    assert "Read(./.agentflow/.gitignore)" in options.disallowed_tools
+    narrow = CORE.build_options(request(root, protected_paths=protected), sdk)
+    assert hook_reason(narrow, "Edit", {"file_path": ".gitignore"})
+
+
+# --- 構造化した答え ---
+
+SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+
+
+@pytest.mark.parametrize(
+    ("message", "status", "answer", "error"),
+    [
+        ({"structured_output": {"ok": True}}, "success", {"ok": True}, None),
+        ({}, "success", None, "ありません"),
+        (
+            {"subtype": "error_max_structured_output_retries", "is_error": True},
+            "success",
+            None,
+            "形になりません",
+        ),
+        ({"subtype": "error_max_turns", "is_error": True}, "limit_exceeded", None, "max_turns"),
+        ({"is_error": True, "structured_output": {"ok": True}}, "failed", None, "最後まで"),
+    ],
+)
+def test_structured_answer(tmp_path, monkeypatch, message, status, answer, error):
+    captured: dict = {}
+    monkeypatch.setattr(sdk, "query", stub_query([result_message(**message)], captured))
+    result = asyncio.run(CORE.run(request(tmp_path, answer_schema=SCHEMA)))
+    assert captured["options"].output_format == {"type": "json_schema", "schema": SCHEMA}
+    assert (result.status, result.answer) == (status, answer)
+    assert result.answer_error is None if error is None else error in result.answer_error
+
+
+def test_answer_is_ignored_when_not_requested(tmp_path, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(sdk, "query", stub_query([result_message()], captured))
+    result = asyncio.run(CORE.run(request(tmp_path)))
+    assert captured["options"].output_format is None
+    assert result.answer is None and result.answer_error is None

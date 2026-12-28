@@ -1,0 +1,77 @@
+diff --git a/plugins/cc-knowledge/skills/writing-skill-web/tests/test_download_github_docs.py b/plugins/cc-knowledge/skills/writing-skill-web/tests/test_download_github_docs.py
+index db91cfb..4796a77 100644
+--- a/plugins/cc-knowledge/skills/writing-skill-web/tests/test_download_github_docs.py
++++ b/plugins/cc-knowledge/skills/writing-skill-web/tests/test_download_github_docs.py
+@@ -84,6 +84,72 @@ def test_truncated_tree_falls_back_to_contents_walk(monkeypatch, tmp_path):
+     assert sorted(files) == ["guides/setup.mdx", "index.md", "summary.md"]
+ 
+ 
++def fake_listings(monkeypatch, listings: dict) -> list[str]:
++    """Serve Contents API listings by repo path; return the endpoints requested so far."""
++    requested: list[str] = []
++
++    def fake_run_gh(args, what):
++        requested.append(args[1])
++        path = args[1].partition("?")[0].removeprefix(f"repos/{REPO}/contents/")
++        return json.dumps(listings[path])
++
++    monkeypatch.setattr(dgd, "run_gh", fake_run_gh)
++    return requested
++
++
++def test_contents_walk_keeps_listing_order_and_requests_each_directory_once(monkeypatch):
++    requested = fake_listings(
++        monkeypatch,
++        {
++            "docs": [
++                {"name": "z.md", "type": "file"},
++                {"name": "guides", "type": "dir"},
++                {"name": "a.MDX", "type": "file"},
++                {"name": "logo.png", "type": "file"},
++            ],
++            "docs/guides": [
++                {"name": "deep", "type": "dir"},
++                {"name": "setup.md", "type": "file"},
++            ],
++            "docs/guides/deep": [{"name": "x.md", "type": "file"}],
++        },
++    )
++    assert dgd.list_via_contents(REPO, "main", "/docs/") == [
++        "z.md",
++        "guides/deep/x.md",
++        "guides/setup.md",
++        "a.MDX",
++    ]
++    assert requested == [
++        f"repos/{REPO}/contents/{path}?ref=main"
++        for path in ("docs", "docs/guides", "docs/guides/deep")
++    ]
++
++
++def test_contents_walk_skips_entries_it_cannot_use(monkeypatch):
++    requested = fake_listings(
++        monkeypatch,
++        {
++            "docs": [
++                "not an entry",
++                {"name": "..", "type": "dir"},
++                {"name": "link.md", "type": "symlink"},
++                {"name": "vendored", "type": "submodule"},
++                {"name": "untyped.md"},
++                {"name": "kept.md", "type": "file"},
++            ],
++        },
++    )
++    assert dgd.list_via_contents(REPO, "main", "docs") == ["kept.md"]
++    assert len(requested) == 1
++
++
++def test_contents_walk_rejects_a_file_response(monkeypatch):
++    fake_listings(monkeypatch, {"docs/guides": {"name": "guides", "type": "file"}})
++    with pytest.raises(RuntimeError, match="expected a directory listing for docs/guides"):
++        dgd.list_via_contents(REPO, "main", "docs", "guides")
++
++
+ def test_download_via_toc_fetches_only_linked_pages(monkeypatch, tmp_path):
+     calls: list = []
+     monkeypatch.setattr(dgd, "run_gh", make_fake_gh(calls=calls))

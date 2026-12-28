@@ -1,0 +1,146 @@
+diff --git a/plugins/web-lookup/skills/web-lookup/tests/test_aws_fetch.py b/plugins/web-lookup/skills/web-lookup/tests/test_aws_fetch.py
+new file mode 100644
+index 0000000..d4b33ea
+--- /dev/null
++++ b/plugins/web-lookup/skills/web-lookup/tests/test_aws_fetch.py
+@@ -0,0 +1,140 @@
++"""`aws fetch` の続き読み・失敗時の扱い・警告。偽の fastmcp を差し込み、ネットワークには出ない。"""
++
++from __future__ import annotations
++
++import json
++import sys
++from types import SimpleNamespace
++
++import pytest
++
++import backends
++import web_lookup
++from backends import aws_fetch
++
++URL = "https://docs.aws.amazon.com/s3/latest/userguide/Welcome.html"
++NO_CONTENT = (
++    "the server returned no content for this range (a known server-side quirk on some long pages)"
++)
++
++
++def _response(payload: object) -> SimpleNamespace:
++    text = payload if isinstance(payload, str) else json.dumps(payload)
++    return SimpleNamespace(content=[SimpleNamespace(text=text)])
++
++
++def _item(**item: object) -> SimpleNamespace:
++    return _response({"content": {"result": [{"status": "SUCCESS", **item}]}})
++
++
++@pytest.fixture
++def serve(monkeypatch: pytest.MonkeyPatch):
++    """`serve(*responses)` answers the reads in order; returns the requests that were sent."""
++
++    def install(*responses: SimpleNamespace) -> list[dict]:
++        queue, requests = list(responses), []
++
++        class Client:
++            def __init__(self, endpoint: str, timeout: float) -> None:
++                assert endpoint == backends.AWS_ENDPOINT
++
++            async def __aenter__(self) -> Client:
++                return self
++
++            async def __aexit__(self, *_exc: object) -> None:
++                return None
++
++            async def call_tool(self, name: str, arguments: dict, raise_on_error: bool):
++                assert name == backends.AWS_READ_TOOL and raise_on_error is False
++                requests.extend(arguments["requests"])
++                return queue.pop(0)
++
++        monkeypatch.setitem(sys.modules, "fastmcp", SimpleNamespace(Client=Client))
++        return requests
++
++    return install
++
++
++FIRST = {"content": "# Title\n\nabcde", "start_index": 0, "end_index": 14, "total_length": 20}
++
++
++def test_complete_page_is_read_once(serve) -> None:
++    requests = serve(_item(**FIRST))
++    items, warnings = aws_fetch(URL)
++    assert items == [("Title", f"# Title\n\nURL: {URL}\n\nabcde")]
++    assert warnings == []
++    assert requests == [{"url": URL}]
++
++
++def test_truncated_page_continues_and_drops_the_repeated_toc(serve) -> None:
++    requests = serve(
++        _item(**FIRST, truncated=True),
++        _item(content="TOC\n\nfghijk", start_index=14, end_index=20, total_length=20),
++    )
++    items, warnings = aws_fetch(URL)
++    assert items[0][1].endswith("\n\nabcdefghijk")
++    assert warnings == []
++    assert requests == [{"url": URL}, {"url": URL, "start_index": 14}]
++
++
++@pytest.mark.parametrize("end", [None, 0])
++def test_truncated_page_without_progress_stops_with_a_warning(serve, end: int | None) -> None:
++    requests = serve(_item(content="# T\n\nx", truncated=True, end_index=end, total_length=9))
++    _items, warnings = aws_fetch(URL)
++    assert warnings == [f"Stopped after 100 reads at char {end} of 9."]
++    assert len(requests) == 1
++
++
++def test_reading_stops_at_the_round_limit(serve, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(backends, "AWS_MAX_READ_ROUNDS", 2)
++    serve(
++        _item(**FIRST, truncated=True),
++        _item(content="fgh", start_index=14, end_index=17, total_length=20, truncated=True),
++    )
++    items, warnings = aws_fetch(URL)
++    assert warnings == ["Stopped after 2 reads at char 17 of 20."]
++    assert f"URL: {URL}\n> {warnings[0]}\n\nabcdefgh" in items[0][1]
++
++
++def test_redirect_of_the_first_chunk_is_reported(serve) -> None:
++    serve(
++        _item(**FIRST, truncated=True, redirected_url="https://aws.example/new"),
++        _item(content="fghijk", start_index=14, end_index=20, total_length=20),
++    )
++    _items, warnings = aws_fetch(URL)
++    assert warnings == [
++        "Warning: redirected to https://aws.example/new -- the requested page may not exist."
++    ]
++
++
++FAILURES = [
++    (_response({"errorMessage": "URL not allowed"}), "URL not allowed"),
++    (_response(""), NO_CONTENT),
++    (_response({"content": {"result": []}}), NO_CONTENT),
++    (_item(content="  "), NO_CONTENT),
++    (_item(status="ERROR", error_code="not_found", content="no page"), "not_found: no page"),
++    (_item(status="ERROR"), "unknown error"),
++    (_item(status="ERROR", error_code="throttled"), backends._AWS_RATE_LIMIT_MESSAGE),
++]
++
++
++@pytest.mark.parametrize("response, message", FAILURES)
++def test_failed_first_read_raises(serve, response: SimpleNamespace, message: str) -> None:
++    serve(response)
++    with pytest.raises(RuntimeError) as err:
++        aws_fetch(URL)
++    assert str(err.value) == message
++
++
++@pytest.mark.parametrize("response, message", FAILURES)
++def test_failed_later_read_keeps_the_text(serve, response: SimpleNamespace, message: str) -> None:
++    serve(_item(**FIRST, truncated=True), response)
++    items, warnings = aws_fetch(URL)
++    assert warnings == [f"Incomplete: reading stopped at char 14 ({message})."]
++    assert items[0][1].endswith("\n\nabcde")
++
++
++def test_cli_prints_the_error_type(serve, capsys: pytest.CaptureFixture[str]) -> None:
++    serve(_response({"errorMessage": "URL not allowed"}))
++    assert web_lookup.main(["aws", "fetch", URL]) == 1
++    assert capsys.readouterr().err == "RuntimeError: URL not allowed\n"

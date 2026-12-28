@@ -169,3 +169,58 @@ def test_load_config_rejects_invalid_command(tmp_path: Path, overrides: dict) ->
     path = write(tmp_path / "jobs.yaml", yaml.safe_dump({"jobs": [job]}))
     with pytest.raises(ValidationError):
         load_config(path)
+
+
+def test_load_config_resolves_history_settings_from_config_directory(tmp_path: Path) -> None:
+    default = load_config(write(tmp_path / "jobs.yaml", ""))
+    assert default.history_dir == tmp_path.resolve() / "timer-history"
+    assert default.keep_runs == 100
+
+    text = "history_dir: ../data/timer\nkeep_runs: 5\n"
+    config = load_config(write(tmp_path / "jobs.yaml", text))
+    assert config.history_dir == tmp_path.resolve().parent / "data/timer"
+    assert config.keep_runs == 5
+    assert not config.history_dir.exists()
+
+
+@pytest.mark.parametrize("text", ["keep_runs: 0", "keep_runs: true", "history_dir: ''"])
+def test_load_config_rejects_invalid_history_settings(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ValidationError):
+        load_config(write(tmp_path / "jobs.yaml", text))
+
+
+def test_load_config_parses_on_change_with_default_timeout(tmp_path: Path) -> None:
+    assert load_config(write(tmp_path / "jobs.yaml", "")).on_change is None
+
+    names = ["job_name", "started_at", "event", "result", "exit_code", "log_file"]
+    command = ["notify", *({"trigger": name} for name in names)]
+    path = write(tmp_path / "jobs.yaml", yaml.safe_dump({"on_change": {"command": command}}))
+    on_change = load_config(path).on_change
+    assert [argument.trigger for argument in on_change.command[1:]] == names
+    assert on_change.timeout_seconds == 60
+
+
+@pytest.mark.parametrize(
+    "on_change",
+    [
+        {},
+        {"command": []},
+        {"command": ["notify", {"trigger": "label"}]},
+        {"command": ["notify"], "timeout_seconds": None},
+        {"command": ["notify"], "timeout_seconds": 0},
+        {"command": ["notify"], "event": "failure"},
+    ],
+)
+def test_load_config_rejects_invalid_on_change(tmp_path: Path, on_change: dict) -> None:
+    with pytest.raises(ValidationError):
+        load_config(write(tmp_path / "jobs.yaml", yaml.safe_dump({"on_change": on_change})))
+
+
+def test_job_command_cannot_use_on_change_values(tmp_path: Path) -> None:
+    job = {
+        "name": "job",
+        "command": ["python", {"trigger": "event"}],
+        "schedule": {"type": "interval", "minutes": 5},
+    }
+    with pytest.raises(ValidationError):
+        load_config(write(tmp_path / "jobs.yaml", yaml.safe_dump({"jobs": [job]})))

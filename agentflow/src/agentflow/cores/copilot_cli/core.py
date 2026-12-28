@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import uuid
 from collections import deque
@@ -27,6 +26,8 @@ from anyio.streams.buffered import BufferedByteReceiveStream
 
 from agentflow.common.interface import AgentRequest, AgentResult, Core, CoreCapabilities, Status
 from agentflow.common.paths import core_home, env_hint
+from agentflow.common.process import group_options, kill_group, terminate_group
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
 
 INSTALL_HINT = (
@@ -40,7 +41,7 @@ ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # モデルに見せるツール（CLI 1.0.125 で確認）。知らない名前は黙って無視されるので、モデル系統ごとの名前を並べる
 # （Claude 系: create / edit、GPT 系: apply_patch）。shell・Web・ask_user・サブエージェントは見せない。
 # 検索ツール（grep / rg）は見せない: `read(<path>)` の拒否は引数のパスにしか効かず、
-# ディレクトリ全体の検索で保護ファイル（todo.json・.env など）の中身が返るため
+# ディレクトリ全体の検索で保護ファイル（state ファイル・.env など）の中身が返るため
 READ_TOOLS = ("view", "glob")
 WRITE_TOOLS = ("create", "edit", "apply_patch")
 # 安全側に固定するフラグ。ユーザー設定（指示ファイル・組み込み MCP・自動更新・履歴同期・質問フォーム）を切る
@@ -250,6 +251,8 @@ class _RunState:
     started_session_id: str | None = None
     already_in_use: bool | None = None
     tool_failures: int = 0
+    # 結果には ID しか無いので、呼び出しから名前を引く（並行した呼び出しは、違う順で終わることがある）
+    tool_names: dict[str, str] = field(default_factory=dict)
     non_json_lines: int = 0
     errors: list[str] = field(default_factory=list)
     result: dict[str, Any] | None = None
@@ -303,14 +306,28 @@ class _RunState:
             if self.usage().get("total_tokens", 0) >= limits.max_total_tokens:
                 return "max_total_tokens"
         elif kind == "tool.execution_start":
-            self.request.emit("tool", str(data.get("toolName") or "?"))
-        elif kind == "tool.execution_complete" and data.get("success") is False:
-            self.tool_failures += 1
+            name = str(data.get("toolName") or "?")
+            self.tool_names[str(data.get("toolCallId"))] = name
+            self.request.emit("tool", name, input=data.get("arguments"))
+        elif kind == "tool.execution_complete":
+            self._tool_done(data)
         elif kind in ("session.error", "session.warning") and data.get("message"):
             self.errors.append(f"{kind}: {data['message']}")
         elif kind == "result":
             self.result = event
         return None
+
+    def _tool_done(self, data: dict[str, Any]) -> None:
+        failed = data.get("success") is False
+        result, error = data.get("result"), data.get("error")
+        output = output_text(result.get("content") if isinstance(result, dict) else result)
+        if failed:
+            self.tool_failures += 1
+            # 失敗でも result が付くことがある
+            message = error.get("message") if isinstance(error, dict) else error
+            output = output_text(message) or output
+        name = self.tool_names.get(str(data.get("toolCallId")), UNKNOWN_TOOL)
+        self.request.emit("tool_result", name, output=output, is_error=failed)
 
 
 class _Tail:
@@ -339,34 +356,18 @@ async def _drain(stream: ByteReceiveStream | None, tail: _Tail) -> None:
             tail.add(chunk.decode("utf-8", errors="replace"))
 
 
-def _process_options() -> dict[str, Any]:
-    """シェルや MCP の孫プロセスごと止められるよう、新しいプロセスグループで起動する。"""
-    if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-    return {"start_new_session": True}
-
-
-def _signal_group(process: Process, sig: int) -> None:
-    with suppress(ProcessLookupError, PermissionError, OSError):
-        if os.name == "nt":
-            process.kill() if sig == getattr(signal, "SIGKILL", None) else process.terminate()
-        else:
-            os.killpg(process.pid, sig)
-
-
 async def _stop(process: Process) -> None:
     """SIGTERM（Step 1 で abort して exit 143 になるのを確認）→ 待つ → kill。キャンセルされても最後まで行う。"""
     with anyio.CancelScope(shield=True):
         if process.returncode is None:
-            _signal_group(process, signal.SIGTERM)
+            terminate_group(process)
             with anyio.move_on_after(STOP_SECONDS):
                 await process.wait()
-        kill = getattr(signal, "SIGKILL", signal.SIGTERM)
         if process.returncode is None:
-            _signal_group(process, kill)
+            kill_group(process)
             with anyio.move_on_after(STOP_SECONDS):
                 await process.wait()
-        _signal_group(process, kill)  # 親が終わっても残った孫プロセス
+        kill_group(process)  # 親が終わっても残った孫プロセス
 
 
 async def _launch(argv: list[str], cwd: Path, env: dict[str, str]) -> Process:
@@ -376,7 +377,7 @@ async def _launch(argv: list[str], cwd: Path, env: dict[str, str]) -> Process:
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,  # パイプの stdin はプロンプトに足されるので渡さない
-            **_process_options(),
+            **group_options(),  # シェルや MCP の孫プロセスごと止められるように
         )
     except OSError as exc:
         if exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206:
@@ -558,7 +559,7 @@ class CopilotCliCore(Core[CopilotCliConfig, CopilotCliProvider, CopilotCliLimits
             last_line = next((ln for ln in reversed(stderr.text().splitlines()) if ln.strip()), "")
             if last_line:  # 認証エラーなどが画面だけで分かるように
                 summary += f" stderr={last_line.strip()[:200]}"
-        request.emit("result", summary)
+        request.emit("result", summary, status=status)
         return AgentResult(
             status=status,
             terminal_reason=reason,

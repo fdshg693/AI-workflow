@@ -15,8 +15,8 @@ from types import SimpleNamespace as NS
 import anyio
 import pytest
 
-from agentflow.common.config import WORKFLOW_SPECS, load_config
-from agentflow.common.interface import AgentRequest
+from agentflow.common.config import WorkflowSpec, load_config
+from agentflow.common.interface import AgentRequest, AskTool
 from agentflow.common.registry import Registry
 from agentflow.common.run import run_agent
 from agentflow.common.validate import Checker
@@ -133,7 +133,7 @@ def test_parse_limits_options_and_config(tmp_path):
 def test_registered_in_default_registry(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
-    config = load_config(path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]})
+    config = load_config(path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))})
     resolved = config.resolve_component("minimal_agent", "agent")
     assert resolved.core is CORE and resolved.limits == CodexLimits(10, 1000)
     assert Registry().get("codex") is CORE
@@ -158,14 +158,46 @@ def test_thread_config():
     assert all(rw["features"][k] is False for k in DISABLED_FEATURES)
     assert "shell_tool" not in rw["features"]  # 切ると読み取りの手段が無くなる
     assert "sandbox_workspace_write" not in thread_config("read-only")
+    assert "mcp_servers" not in rw and "code_mode" not in rw["features"]
+
+
+def test_ask_tool_config(tmp_path):
+    """どれが欠けても、呼べない・途中で切れる・待っている間に上限を使い切る、のどれかになる。"""
+    ask = AskTool("srv", "ask", "py", ("-P", "-m", "x"), 2400.0)
+    config = thread_config("workspace-write", ask)
+    assert config["mcp_servers"] == {
+        "srv": {
+            "command": "py",
+            "args": ["-P", "-m", "x"],
+            "tool_timeout_sec": 2400,
+            "default_tools_approval_mode": "approve",
+        }
+    }
+    assert config["features"]["code_mode"] == {"direct_only_tool_namespaces": ["mcp__srv"]}
+    assert all(config["features"][k] is False for k in DISABLED_FEATURES)
+    assert CORE.capabilities.ask
+
+    sdk = NS(Sandbox=NS(read_only="ro", workspace_write="rw"), ApprovalMode=NS(deny_all="deny_all"))
+    kwargs = CORE.thread_kwargs(request(tmp_path, ask=ask), sdk)
+    assert kwargs["config"] == config and kwargs["approval_mode"] == "deny_all"
 
 
 # --- 監視 ---
 
 
 def test_monitor_events_and_success(tmp_path):
-    cmd = NS(type="commandExecution", command="/bin/zsh -lc 'cat a.txt'")
-    patch = NS(type="fileChange", changes=[NS(path=str(tmp_path / "b.txt"))])
+    cmd = NS(
+        type="commandExecution",
+        command="/bin/zsh -lc 'cat a.txt'",
+        status=NS(value="completed"),
+        aggregated_output="body of a",
+        exit_code=0,
+    )
+    patch = NS(
+        type="fileChange",
+        changes=[NS(path=str(tmp_path / "b.txt"), diff="+body")],
+        status=NS(value="completed"),
+    )
     events_seen = []
     handle = FakeHandle(
         [
@@ -185,8 +217,18 @@ def test_monitor_events_and_success(tmp_path):
     assert [(e.kind, e.text) for e in events_seen] == [
         ("text", "考え中"),
         ("tool", "exec"),
+        ("tool_result", "exec"),
         ("tool", "apply_patch"),
+        ("tool_result", "apply_patch"),
         ("text", "answer"),
+    ]
+    assert [e.data["input"] for e in events_seen if e.kind == "tool"] == [
+        "/bin/zsh -lc 'cat a.txt'",
+        [str(tmp_path / "b.txt")],
+    ]
+    assert [e.data for e in events_seen if e.kind == "tool_result"] == [
+        {"output": "body of a", "is_error": False},
+        {"output": "completed", "is_error": False},
     ]
     r = finish(state, tmp_path)
     assert (r.status, r.terminal_reason, r.model, r.session_id) == (
@@ -197,6 +239,80 @@ def test_monitor_events_and_success(tmp_path):
     )
     assert r.usage == {"input_tokens": 290, "output_tokens": 10, "total_tokens": 300}
     assert r.text == "answer" and r.extra["items"] == 4 and r.extra["thread_model"] == "m"
+
+
+COMMAND = {"type": "commandExecution", "command": "x", "status": NS(value="failed")}
+MCP = {"type": "mcpToolCall", "tool": "search", "arguments": {}, "status": NS(value="completed")}
+DYNAMIC = {
+    "type": "dynamicToolCall",
+    "tool": "dyn",
+    "arguments": {},
+    "status": NS(value="completed"),
+}
+
+
+def block(**fields):
+    return NS(model_dump=lambda mode: fields)
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        (
+            NS(**COMMAND, aggregated_output="no such file", exit_code=2),
+            ("exit code 2\nno such file", True),
+        ),
+        (NS(**{**COMMAND, "status": NS(value="declined")}, exit_code=None), ("declined", True)),
+        (
+            NS(**MCP, result=NS(content=[{"type": "text", "text": "hit"}, {"type": "image"}])),
+            ("hit\n[image]", False),
+        ),
+        (NS(**MCP, result=NS(content=[], structured_content={"n": 1})), ('{"n": 1}', False)),
+        (NS(**MCP, result=None, error=NS(message="boom")), ("boom", True)),
+        (
+            NS(
+                **DYNAMIC,
+                content_items=[block(type="inputText", text="a"), block(type="inputImage")],
+            ),
+            ("a\n[inputImage]", False),
+        ),
+        (NS(**DYNAMIC, content_items=None, success=False), ("", True)),
+        (NS(type="fileChange", changes=[], status=NS(value="failed")), ("failed", True)),
+    ],
+)
+def test_tool_result_of_each_item(tmp_path, item, expected):
+    seen = []
+    handle = FakeHandle([item_done(item), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=seen.append)))
+    assert [e.kind for e in seen] == ["tool", "tool_result"]
+    assert seen[1].text == seen[0].text
+    assert (seen[1].data["output"], seen[1].data["is_error"]) == expected
+
+
+def test_subagent_call_has_no_tool_result(tmp_path):
+    seen = []
+    item = NS(type="collabAgentToolCall", tool="spawn", prompt="p", status=NS(value="completed"))
+    handle = FakeHandle([item_done(item), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=seen.append)))
+    assert [(e.kind, e.text) for e in seen] == [("tool", "spawn")]
+
+
+def test_tool_items_pass_their_input(tmp_path):
+    items = [
+        NS(type="mcpToolCall", tool="search", arguments={"q": "x"}),
+        NS(type="dynamicToolCall", tool="open", arguments={"path": "a"}),
+        NS(type="collabAgentToolCall", tool="spawn", prompt="調べて"),
+        NS(type="collabAgentToolCall", tool="wait", prompt=None),
+    ]
+    events = []
+    handle = FakeHandle([*map(item_done, items), completed()])
+    asyncio.run(monitor(handle, CodexLimits(10, 1000), request(tmp_path, on_event=events.append)))
+    assert [(e.text, e.data["input"]) for e in events if e.kind == "tool"] == [
+        ("search", {"q": "x"}),
+        ("open", {"path": "a"}),
+        ("spawn", "調べて"),
+        ("wait", None),
+    ]
 
 
 def test_item_limit_interrupts(tmp_path):
@@ -320,7 +436,7 @@ def test_timeout_interrupts_and_closes(tmp_path, monkeypatch):
         CONFIG.replace("timeout_seconds = 5", "timeout_seconds = 0.05"), encoding="utf-8"
     )
     resolved = load_config(
-        path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]}
+        path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     ).resolve_component("minimal_agent", "agent")
     log = tmp_path / "agent.jsonl"
     r = asyncio.run(
@@ -357,7 +473,7 @@ def test_post_check_restores_protected_file(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
     resolved = load_config(
-        path, workflows={"minimal_agent": WORKFLOW_SPECS["minimal_agent"]}
+        path, workflows={"minimal_agent": WorkflowSpec(frozenset({"agent"}))}
     ).resolve_component("minimal_agent", "agent")
     r = asyncio.run(
         run_agent(

@@ -1,0 +1,122 @@
+diff --git a/llm/imagegen/tests/test_http_client.py b/llm/imagegen/tests/test_http_client.py
+new file mode 100644
+index 0000000..9376da3
+--- /dev/null
++++ b/llm/imagegen/tests/test_http_client.py
+@@ -0,0 +1,116 @@
++"""Retry, waiting and error wording of the shared HTTP client (no network, no sleeping)."""
++
++import httpx
++import pytest
++
++from imagegen_core.providers import base
++from imagegen_core.providers.base import HttpClient, ProviderError
++
++
++@pytest.fixture
++def client(monkeypatch):
++    """``client(*steps)`` -> (HttpClient, waits, notes); a step is a response or an exception."""
++    monkeypatch.setattr(base.random, "uniform", lambda low, high: 0.0)
++
++    def build(*steps, **options):
++        queue, waits, notes = list(steps), [], []
++
++        def handler(request):
++            step = queue.pop(0)
++            if isinstance(step, Exception):
++                raise step
++            return step
++
++        http = HttpClient(
++            base_url="https://api.test",
++            headers={},
++            service="Test API",
++            hint=lambda status: "鍵を確認してください" if status == 401 else "",
++            transport=httpx.MockTransport(handler),
++            sleep=waits.append,
++            on_retry=notes.append,
++            **options,
++        )
++        return http, waits, notes
++
++    return build
++
++
++def ok():
++    return httpx.Response(200, json={"ok": True})
++
++
++def test_success_returns_the_body_without_waiting(client):
++    http, waits, notes = client(ok())
++    assert http.post_json("/x", {}) == {"ok": True}
++    assert waits == [] and notes == []
++
++
++def test_connection_errors_back_off_exponentially(client):
++    http, waits, notes = client(httpx.ConnectError("a"), httpx.ReadError("b"), ok())
++    assert http.post_json("/x", {}) == {"ok": True}
++    assert waits == [1.0, 2.0]
++    assert notes == [
++        "接続エラー（ConnectError）。1.0 秒後に再試行します（1/3）",
++        "接続エラー（ReadError）。2.0 秒後に再試行します（2/3）",
++    ]
++
++
++def test_backoff_is_capped(client):
++    http, waits, _ = client(*[httpx.Response(503) for _ in range(6)], ok(), max_retries=6)
++    http.post_json("/x", {})
++    assert waits == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0]
++
++
++@pytest.mark.parametrize("header, wait", [("7", 7.0), ("120", 30.0), ("soon", 1.0)])
++def test_retry_after_header(client, header, wait):
++    http, waits, notes = client(httpx.Response(429, headers={"Retry-After": header}), ok())
++    assert http.post_json("/x", {}) == {"ok": True}
++    assert waits == [wait]
++    assert notes == [f"HTTP 429。{wait:.1f} 秒後に再試行します（1/3）"]
++
++
++def test_connection_error_after_the_last_retry(client):
++    http, waits, _ = client(httpx.ConnectError("down"), httpx.ConnectError("down"), max_retries=1)
++    with pytest.raises(ProviderError, match="^Test API に接続できません: down$") as err:
++        http.post_json("/x", {})
++    assert err.value.status is None and isinstance(err.value.__cause__, httpx.ConnectError)
++    assert waits == [1.0]
++
++
++def test_status_error_after_the_last_retry(client):
++    http, waits, _ = client(httpx.Response(500), httpx.Response(500, text=" busy "), max_retries=1)
++    with pytest.raises(ProviderError) as err:
++        http.post_json("/x", {})
++    assert str(err.value) == "Test API が HTTP 500 を返しました。\n応答本文: busy"
++    assert err.value.status == 500 and err.value.body == "busy"
++    assert waits == [1.0]
++
++
++def test_status_that_is_not_retried_carries_the_hint(client):
++    http, waits, _ = client(httpx.Response(401))
++    with pytest.raises(ProviderError) as err:
++        http.post_json("/x", {})
++    assert str(err.value) == "Test API が HTTP 401 を返しました。\n鍵を確認してください"
++    assert waits == []
++
++
++def test_timeout_is_not_retried(client):
++    http, waits, _ = client(httpx.ReadTimeout("slow"))
++    with pytest.raises(ProviderError, match="タイムアウトしました（ReadTimeout）"):
++        http.post_json("/x", {})
++    assert waits == []
++
++
++@pytest.mark.parametrize(
++    "response, message",
++    [
++        (httpx.Response(200, text="<html>"), "JSON ではありません"),
++        (httpx.Response(200, json=[1]), "オブジェクトではありません"),
++    ],
++)
++def test_success_with_an_unusable_body(client, response, message):
++    http, waits, _ = client(response)
++    with pytest.raises(ProviderError, match=message):
++        http.post_json("/x", {})
++    assert waits == []

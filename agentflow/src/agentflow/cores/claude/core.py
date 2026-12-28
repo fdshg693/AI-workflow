@@ -3,6 +3,7 @@
 - SDK は run() の中で遅延 import する（extra `claude` が無くても設定の読み込みやテストはできる）
 - 保護ファイルは PreToolUse フックと disallowed_tools の deny ルールで事前に拒否する（pre-deny）
 - 書き込み範囲（writable_paths）と読み取り範囲（readable_paths）も PreToolUse フックで事前に拒否する
+- access="full" だけは、普段の Claude Code と同じ道具と設定を渡す（シェルの禁止コマンドは shell_guard.py）
 - 1 回の run() は常に新しいセッション（query() は resume しない）
 - タイムアウトは共通層（common.run）が強制する
 """
@@ -11,7 +12,6 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
-import json
 import os
 import re
 from dataclasses import dataclass
@@ -25,17 +25,24 @@ from agentflow.common.interface import (
     CoreCapabilities,
     ErrorKind,
 )
+from agentflow.common.tool_output import UNKNOWN_TOOL, output_text
 from agentflow.common.validate import Checker
+from agentflow.cores.claude.shell_guard import denied_command
 
 INSTALL_HINT = (
-    "claude-agent-sdk がありません。アンブレラのルートで "
-    "`uv sync --package agentflow --extra claude` を実行してください"
+    "claude-agent-sdk がありません。agentflow の extra を足して入れ直してください"
+    "（`--extra claude`。uv tool なら `[claude]`）"
 )
 
 # access ごとにモデルへ見せるツール。tools= で列挙し、シェル（Bash）などは見せない。
 TOOLS: dict[str, list[str]] = {
     "read-only": ["Read", "Glob", "Grep"],
     "workspace-write": ["Read", "Write", "Edit", "Glob", "Grep"],
+    # 質問は agentflow の質問ツールに一本化するので、AskUserQuestion は渡さない
+    "full": [
+        *("Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"),
+        *("Bash", "Skill", "Agent", "WebFetch", "WebSearch"),
+    ],
 }
 # フックで引数を検査するツール（ファイルに触れるもの全部）。
 HOOK_MATCHER = "Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep"
@@ -50,10 +57,14 @@ PATTERN_KEYS = ("glob", "pattern")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # ResultMessage.subtype のうち、上限で止まったもの。
 LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
+# 作業は終わったが、答えが求めた形にならなかったとき（answer_schema）。
+ANSWER_SUBTYPE = "error_max_structured_output_retries"
 DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
 # CLI の出力 1 行の上限。SDK の既定は 1MB で、超えると run() ごと落ちる。CLI は Read した画像を
 # base64 で 1 行に 2 回入れるので、既定では約 390KB の画像で超える。
 MAX_BUFFER_SIZE = 32 * 1024 * 1024
+# アカウントに繋いだ claude.ai のコネクタ（Gmail など）を外す。setting_sources=[] では外れない。
+NO_CONNECTORS = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
 
 @dataclass(frozen=True)
@@ -85,15 +96,24 @@ def _resolve(raw: str, workdir: Path) -> Path:
     return (path if path.is_absolute() else workdir / path).resolve()
 
 
-def protected_hit(tool_input: dict, workdir: Path, protected: tuple[Path, ...]) -> Path | None:
-    """ツール引数が保護ファイルを指していれば、そのパスを返す。
+def protected_hit(
+    tool_input: dict, workdir: Path, protected: tuple[Path, ...], *, exact: bool = False
+) -> Path | None:
+    """ツール引数が保護ファイルを指していれば、そのパスを返す。exact なら、同じパスのときだけ該当にする。
 
     - file_path / path / notebook_path: 解決後のパスが一致するか、ファイル名が一致すれば該当
     - Grep / Glob の glob / pattern: 保護ファイルの名前を含むか、ファイル名に glob が一致すれば該当
-      （例: `todo.json`、`**/todo.*`。`*.json` のような広い glob も止める）
+      （例: `state.json` に対する `**/state.*`。`*.json` のような広い glob も止める）
     """
     if not protected:
         return None
+    if exact:
+        paths = {str(p).lower(): p for p in protected}
+        raws = [tool_input.get(key) for key in PATH_KEYS]
+        hits = (
+            paths.get(str(_resolve(r, workdir)).lower()) for r in raws if r and isinstance(r, str)
+        )
+        return next((hit for hit in hits if hit is not None), None)
     names = {p.name.lower(): p for p in protected}
     for key in PATH_KEYS:
         raw = tool_input.get(key)
@@ -118,24 +138,26 @@ def protected_hit(tool_input: dict, workdir: Path, protected: tuple[Path, ...]) 
     return None
 
 
-def make_protect_hook(workdir: Path, protected: tuple[Path, ...]):
+def _deny(reason: str) -> dict:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+def make_protect_hook(workdir: Path, protected: tuple[Path, ...], *, exact: bool = False):
     async def hook(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
         del tool_use_id, context
         tool_input = input_data.get("tool_input") or {}
         if not isinstance(tool_input, dict):
             return {}
-        hit = protected_hit(tool_input, workdir, protected)
+        hit = protected_hit(tool_input, workdir, protected, exact=exact)
         if hit is None:
             return {}
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"{hit.name} はアプリ専用のファイルなので、読み書きも検索もできません。"
-                ),
-            }
-        }
+        return _deny(f"{hit.name} はアプリ専用のファイルなので、読み書きも検索もできません。")
 
     return hook
 
@@ -165,15 +187,22 @@ def make_write_scope_hook(workdir: Path, writable: tuple[Path, ...]):
         )
         if target is None:
             return {}
-        return {
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": (
-                    f"{target} は書き込みを許可した範囲の外なので変更できません（読み取りはできます）。"
-                ),
-            }
-        }
+        return _deny(
+            f"{target} は書き込みを許可した範囲の外なので変更できません（読み取りはできます）。"
+        )
+
+    return hook
+
+
+def make_command_hook(extra: tuple[tuple[str, ...], ...]):
+    """シェルの禁止コマンドを拒否する。extra は、使う側が足した語の並び。"""
+
+    async def hook(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+        del tool_use_id, context
+        tool_input = input_data.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        reason = denied_command(command, extra) if isinstance(command, str) else None
+        return _deny(reason) if reason is not None else {}
 
     return hook
 
@@ -247,11 +276,6 @@ def deny_rules(workdir: Path, protected: tuple[Path, ...]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _summarize(tool_input: Any) -> str:
-    text = json.dumps(tool_input, ensure_ascii=False, default=str)
-    return text if len(text) <= 120 else text[:117] + "..."
-
-
 def normalize_usage(usage: dict | None) -> dict[str, int]:
     """ResultMessage.usage からトークン数（int のもの）だけを取り、total を足す。"""
     out = {
@@ -275,9 +299,22 @@ def normalize_usage(usage: dict | None) -> dict[str, int]:
 def status_of(subtype: str | None, is_error: bool | None) -> str:
     if subtype in LIMIT_SUBTYPES:
         return "limit_exceeded"
-    if subtype == "success" and not is_error:
+    if subtype == ANSWER_SUBTYPE or (subtype == "success" and not is_error):
         return "success"
     return "failed"
+
+
+def answer_of(msg: Any, status: str, wanted: bool) -> tuple[Any, str | None]:
+    """構造化した答えと、得られなかった理由。形は Claude Code が確かめて、合うものだけを返す。"""
+    if not wanted:
+        return None, None
+    if msg.subtype == ANSWER_SUBTYPE:
+        return None, "答えが決めた形になりませんでした（Claude Code の聞き直しの上限）"
+    if status != "success":
+        return None, f"最後まで実行できなかったため、構造化した答えがありません（{msg.subtype}）"
+    if msg.structured_output is None:
+        return None, "構造化した答えがありません"
+    return msg.structured_output, None
 
 
 def error_kind_of(status: str, api_error_status: int | None, rejected: bool) -> ErrorKind | None:
@@ -309,11 +346,14 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         tool_guidance="ファイルの読み書き・検索は Read / Write / Edit / Glob / Grep ツールで行う。",
         write_scope=True,
         read_scope=True,
+        ask=True,
+        full_access=True,
+        answer_schema=True,
     )
 
     # --- 設定の検証 ---
     def parse_config(self, raw: dict, checker: Checker, key: str) -> dict:
-        # 今はキーを持たない（setting_sources は再現性のため常に [] で、設定では変えない）。
+        # 今はキーを持たない。読む設定（setting_sources）は access で決まり、設定では変えない。
         checker.table(raw, key, set())
         return {}
 
@@ -345,13 +385,17 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             checker.fail(f"{key}.effort", f"{' / '.join(EFFORTS)} のいずれかが必要です")
         return ClaudeOptions(effort=effort)
 
+    def call_cost_cap(self, limits: ClaudeLimits) -> float | None:
+        return limits.max_budget_usd
+
     # --- 実行 ---
     def build_options(self, request: AgentRequest, sdk: Any) -> Any:
         limits: ClaudeLimits = request.limits
         options: ClaudeOptions = request.options or ClaudeOptions()
         provider: ClaudeProvider | None = request.provider
         tools = TOOLS[request.access]
-        env: dict[str, str] = {}
+        full = request.access == "full"
+        env = dict(NO_CONNECTORS)
         if provider is not None:
             key = os.environ.get(provider.api_key_env)
             if not key:
@@ -367,7 +411,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             pre_tool_use.append(
                 sdk.HookMatcher(
                     matcher=HOOK_MATCHER,
-                    hooks=[make_protect_hook(request.workdir, request.protected_paths)],
+                    # full では同じ名前の別のファイル（.gitignore など）を直すことも、広く検索することもある
+                    hooks=[make_protect_hook(request.workdir, request.protected_paths, exact=full)],
                 )
             )
             disallowed = deny_rules(request.workdir, request.protected_paths)
@@ -385,19 +430,45 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                     hooks=[make_read_scope_hook(request.workdir, request.readable_paths)],
                 )
             )
+        if full:
+            pre_tool_use.append(
+                sdk.HookMatcher(matcher="Bash", hooks=[make_command_hook(request.denied_commands)])
+            )
+        allowed = list(tools)
+        mcp_servers: dict[str, Any] = {}
+        if (ask := request.ask) is not None:
+            allowed.append(f"mcp__{ask.server}__{ask.tool}")  # 無いと許可が無いとして拒否される
+            mcp_servers[ask.server] = {
+                "type": "stdio",
+                "command": ask.command,
+                "args": list(ask.args),
+                "timeout": int(ask.timeout_seconds * 1000),  # 既定では 30 分で切られる
+                "alwaysLoad": True,  # 後から検索して読み込む扱いにしない
+            }
+        system_prompt: Any = request.system_prompt
+        if full:
+            # 道具の使い方や環境の説明を含む、Claude Code の既定の文に足す
+            system_prompt = {"type": "preset", "preset": "claude_code"}
+            if request.system_prompt:
+                system_prompt["append"] = request.system_prompt
+        output_format = None
+        if request.answer_schema is not None:
+            output_format = {"type": "json_schema", "schema": dict(request.answer_schema)}
         return sdk.ClaudeAgentOptions(
             model=request.model_id,
-            system_prompt=request.system_prompt,
+            system_prompt=system_prompt,
             tools=list(tools),
-            allowed_tools=list(tools),
+            allowed_tools=allowed,
+            mcp_servers=mcp_servers,
             disallowed_tools=disallowed,
-            permission_mode="acceptEdits",
+            # 利用者の設定の MCP サーバーは、許可リストに無く使えないので読み込まない
+            strict_mcp_config=full,
+            permission_mode="dontAsk" if full else "acceptEdits",
             cwd=str(request.workdir),
             max_turns=limits.max_turns,
             max_budget_usd=limits.max_budget_usd,
-            setting_sources=[],
-            # setting_sources では外れない、アカウントのコネクタ（Gmail など）も読み込ませない
-            strict_mcp_config=True,
+            setting_sources=["user", "project", "local"] if full else [],
+            output_format=output_format,
             max_buffer_size=MAX_BUFFER_SIZE,
             hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
@@ -415,6 +486,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         assistant_model: str | None = None
         session_id: str | None = None
         texts: list[str] = []
+        # 結果のブロックには ID しか無いので、呼び出しから名前を引く
+        tool_names: dict[str, str] = {}
         result_msg = None
         rejected: Any = None  # 利用上限に達したという通知（RateLimitInfo）
         try:
@@ -431,7 +504,18 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                             texts.append(block.text)
                             request.emit("text", block.text)
                         elif isinstance(block, sdk.ToolUseBlock):
-                            request.emit("tool", block.name, input=_summarize(block.input))
+                            tool_names[block.id] = block.name
+                            request.emit("tool", block.name, input=block.input)
+                elif isinstance(message, sdk.UserMessage):
+                    # 文字列の content はツールの結果ではない
+                    for block in message.content if isinstance(message.content, list) else ():
+                        if isinstance(block, sdk.ToolResultBlock):
+                            request.emit(
+                                "tool_result",
+                                tool_names.get(block.tool_use_id, UNKNOWN_TOOL),
+                                output=output_text(block.content),
+                                is_error=bool(block.is_error),
+                            )
                 elif isinstance(message, sdk.RateLimitEvent):
                     info = message.rate_limit_info
                     rejected = info if info.status == "rejected" else None
@@ -472,6 +556,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             )
         canonical = list((msg.model_usage or {}).keys())
         status = status_of(msg.subtype, msg.is_error)
+        answer, answer_error = answer_of(msg, status, request.answer_schema is not None)
         request.emit(
             "result",
             f"subtype={msg.subtype} turns={msg.num_turns} cost=${msg.total_cost_usd}",
@@ -489,6 +574,8 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             num_turns=msg.num_turns,
             usage=normalize_usage(msg.usage),
             cost_usd=msg.total_cost_usd,
+            answer=answer,
+            answer_error=answer_error,
             text=msg.result if isinstance(msg.result, str) and msg.result else "\n".join(texts),
             extra={
                 "init_model": init_model,

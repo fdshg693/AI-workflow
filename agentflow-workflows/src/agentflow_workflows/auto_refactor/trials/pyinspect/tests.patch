@@ -1,0 +1,53 @@
+diff --git a/pyinspect/tests/test_importer.py b/pyinspect/tests/test_importer.py
+new file mode 100644
+index 0000000..0bdf3f8
+--- /dev/null
++++ b/pyinspect/tests/test_importer.py
+@@ -0,0 +1,47 @@
++from __future__ import annotations
++
++from pathlib import Path
++
++from pyinspect_core.importer import infer_modules, resolve_module
++
++
++def _package(tree: Path, name: str) -> None:
++    (tree / name).mkdir(parents=True)
++    (tree / name / "__init__.py").write_text("", encoding="utf-8")
++
++
++def _top_level(tree: Path, dist: str, text: str) -> None:
++    info = tree / f"{dist}.dist-info"
++    info.mkdir(parents=True)
++    (info / "top_level.txt").write_text(text, encoding="utf-8")
++
++
++def test_infer_reads_top_level_txt_without_comments_or_repeats(tmp_path: Path) -> None:
++    _top_level(tmp_path, "a-1.0", "# generated\n\n beta \nalpha\nbeta\n")
++    _top_level(tmp_path, "b-1.0", "alpha\ngamma\n")
++    _package(tmp_path, "unlisted")
++    assert infer_modules(tmp_path) == ["beta", "alpha", "gamma"]
++
++
++def test_infer_falls_back_to_sorted_package_directories(tmp_path: Path) -> None:
++    _top_level(tmp_path, "demo-1.0", "\n")
++    for name in ("zeta", "alpha", "demo-1.0.data"):
++        _package(tmp_path, name)
++    (tmp_path / "demo-1.0.dist-info" / "__init__.py").write_text("", encoding="utf-8")
++    (tmp_path / "not_a_package").mkdir()
++    (tmp_path / "module.py").write_text("", encoding="utf-8")
++    assert infer_modules(tmp_path) == ["alpha", "zeta"]
++
++
++def test_infer_finds_a_lone_underscore_package(tmp_path: Path) -> None:
++    _package(tmp_path, "_native")
++    assert infer_modules(tmp_path) == ["_native"]
++
++
++def test_infer_without_a_tree_is_empty(tmp_path: Path) -> None:
++    missing = tmp_path / "missing"
++    assert infer_modules(missing) == []
++    assert resolve_module(missing, None) == (
++        None,
++        "could not infer an import name; pass --module",
++    )

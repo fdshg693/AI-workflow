@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -349,3 +351,18 @@ def test_container_timeout_after_outer_worker_kill():
             worker.kill()
             worker.wait()
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+def test_snapshot_keeps_committed_line_endings(tmp_path):
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "core.autocrlf", "false")
+    (tmp_path / "lf.txt").write_bytes(b"a\nb\n")
+    (tmp_path / "crlf.txt").write_bytes(b"a\r\nb\r\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-qm", "base")
+    git(tmp_path, "config", "core.autocrlf", "true")
+
+    data = subprocess.check_output(runner.archive_command(tmp_path, "HEAD"))
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        assert archive.extractfile("lf.txt").read() == b"a\nb\n"
+        assert archive.extractfile("crlf.txt").read() == b"a\r\nb\r\n"

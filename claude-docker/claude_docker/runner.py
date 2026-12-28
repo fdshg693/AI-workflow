@@ -79,6 +79,13 @@ def docker_command(name: str, timeout: int) -> list[str]:
     ]
 
 
+def archive_command(source: Path, commit: str) -> list[str]:
+    """Archive the blobs as committed. With core.autocrlf=true (the Git for Windows default),
+    git archive writes CRLF, and the returned patch no longer applies to the commit."""
+    config = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+    return ["git", "-C", str(source), *config, "archive", "--format=tar", commit]
+
+
 def _exchange(process: subprocess.Popen, archive, request: dict, key: str, outcome: list) -> None:
     try:
         send(process.stdin, request)
@@ -185,7 +192,7 @@ def run(
             if top:
                 raise DockerRunError("The source must be a Git worktree root")
             subprocess.run(
-                ["git", "-C", str(source), "archive", "--format=tar", commit],
+                archive_command(source, commit),
                 stdout=archive,
                 stderr=stderr,
                 check=True,

@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   catalog: done # 設定の読み込み・見本・テスト・文書（workflow のコミット）
-  register: todo # アンブレラの registry への登録とポインタの更新（アンブレラのコミット）
+  register: done # アンブレラの registry への登録とポインタの更新（アンブレラのコミット）
   wrap-up: todo
 ---
 
@@ -166,3 +166,9 @@ steps: # 上から実行順
 - サーバーは、`config.toml` が無いと警告を出して起動し（`/docs` は 200、`/sessions/resume` は理由付きの 500）、壊れていると起動時に止まる。ダミーのキーと別の `OPENAI_BASE_URL` で、警告とモデルの行がログに出て、キーは出ないことを確かめた
 - `just env` は 2 つのファイルを作り、2 回目は何も変えない。確認で作った `.env`・`config.toml` は消した
 - アンブレラの `uv.lock` の差分は `playwright-app` の `pytest` の分（8 行）だけで、未コミットのまま register に残した
+
+### register（2026-12-28）
+
+- 「触るファイル」どおりにアンブレラの 1 コミットにした。`uv.lock` の差分は `playwright-app` の `pytest` の分だけ。`workflow` のポインタには、決定どおり plan-runner などのコミットも一緒に入る。計画との差分は無い
+- 検証: `local-configs-check`・`device-setup-check`・`versions-check` が通過。`workspace-test workflow/playwright-app` は 38 件通過で 5 秒（pytest 本体は 2.4 秒。目安の 60 秒以内）。CI での時間は、PR を出したときにジョブのサマリーで見る（未確認）
+- 実 API での完走確認は、このプランではしていない（モデル ID・接続先・要求の内容が変わらないため）

@@ -389,4 +389,4 @@ def test_main_always_enables_asking(config_file, tmp_path, monkeypatch):
     assert plan_runner.main(argv) == 0
     options = seen["options"]
     assert options.ask is not None and options.require_verify
-    assert (options.max_total_cost_usd, options.call_cost_cap_usd) == (20.0, 10.0)
+    assert (options.max_total_cost_usd, options.call_cost_cap_usd) == (20.0, 6.0)

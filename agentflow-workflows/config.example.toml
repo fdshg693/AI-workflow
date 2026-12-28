@@ -283,8 +283,9 @@ limits.claude = { max_turns = 15, max_budget_usd = 5.0 }
 #   finish  : 報告と完了記録。承認の後にプランを削除する
 # review 以外は、シェル・スキル・利用者の設定を使う権限 full で動く。対応するコアは今は claude だけ。
 # full の役には effort を書く。省略すると ~/.claude/settings.json の effortLevel が効き、費用が変わる。
-# 上限は未測定の仮の値。1 回が todo_runner の 1 反復より長いので大きめにしてある。execute は上限に当たっても、
-# 前進していれば次の反復で続きから進む。
+# 1 回の上限は、2 ステップの小さい題材 1 件の実測（write $2.07・review $1.42・execute $1.08・finish $0.33、長くて 6 分）の
+# 3 倍前後。propose は未測定。書き込む役は上限に当たっても、前進していれば次の反復で続きから進む。--max-total-cost-usd は次の役の
+# 1 回分の余りを残して止まるので、ここを大きくすると、使い切れない額が増える。
 [workflows.plan_runner]
 max_iterations = 40
 max_stagnant = 2
@@ -297,7 +298,7 @@ options.claude = { effort = "medium" }
 [workflows.plan_runner.components.write]
 model = "opus"
 limits.timeout_seconds = 3600
-limits.claude = { max_turns = 100, max_budget_usd = 10.0 }
+limits.claude = { max_turns = 100, max_budget_usd = 6.0 }
 options.claude = { effort = "high" }
 [workflows.plan_runner.components.review]
 model = "opus"
@@ -307,12 +308,12 @@ options.claude = { effort = "high" }
 [workflows.plan_runner.components.execute]
 model = "sonnet"
 limits.timeout_seconds = 3600
-limits.claude = { max_turns = 150, max_budget_usd = 10.0 }
+limits.claude = { max_turns = 150, max_budget_usd = 5.0 }
 options.claude = { effort = "high" }
 [workflows.plan_runner.components.finish]
 model = "sonnet"
 limits.timeout_seconds = 1800
-limits.claude = { max_turns = 80, max_budget_usd = 5.0 }
+limits.claude = { max_turns = 80, max_budget_usd = 2.0 }
 options.claude = { effort = "medium" }
 
 # ---------------------------------------------------------------------------

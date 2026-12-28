@@ -13,7 +13,7 @@ meta:
   requires_skills: none
   status: experimental
   description: automation CLI でコマンドを定期実行し、登録の変化を確かめ、失敗を調べる
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # automation CLI の使い方
@@ -111,4 +111,4 @@ meta:
 
 ## ISSUE をきっかけに動かす
 
-`automation issue` は、GitHub の ISSUE に決めたラベルが付くと、許可した人が付けたものだけを対象に、設定したコマンドを 1 回起動する。GitHub には書き込まない。監視そのものは `timer` のジョブとして動かす。設定は [README の ISSUE トリガー](https://github.com/fdshg693/AI-workflow/blob/main/automation/README.md#issue-トリガー)。
+`automation issue` は、GitHub の ISSUE に決めたラベルが付くと、許可した人が付けたものだけを対象に、設定したコマンドを 1 回起動する。GitHub には書き込まない。監視そのものは `timer` のジョブとして動かす。何が起動され、何が飛ばされるかは、`automation issue poll --dry-run --config <github-issue.yaml>` で起動も課金もせずに下見できる。設定は [README の ISSUE トリガー](https://github.com/fdshg693/AI-workflow/blob/main/automation/README.md#issue-トリガー)。

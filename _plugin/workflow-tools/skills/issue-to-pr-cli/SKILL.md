@@ -13,7 +13,7 @@ meta:
   requires_skills: none
   status: experimental
   description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
-  version: 1.0.2
+  version: 1.1.0
 ---
 
 # issue-to-pr CLI の使い方
@@ -37,7 +37,7 @@ meta:
 
 ## 起動の前に了承を得る
 
-`issue-to-pr` と `automation issue poll` は、課金され、外から見える変更をする。**起動のたびに**次を見せて、了承を得る。依頼で決まっていることは聞き直さない。`--dry-run` は無い。
+`issue-to-pr` と `automation issue poll` は、課金され、外から見える変更をする。**起動のたびに**次を見せて、了承を得る。依頼で決まっていることは聞き直さない。`issue-to-pr` に `--dry-run` は無い。`automation issue poll --dry-run`（下見。手順 2）は、課金も書き込みも無いので了承なしで実行してよい。下見をしても、`poll` の前の了承は省かない。
 
 - 対象のリポジトリ（公開か非公開か）と、ISSUE の番号・題名
 - 1 件の費用の上限（使う `config.toml` の `max_budget_usd`。見本は $5）と、`poll` なら最大の件数（`max_issues_per_cycle`）
@@ -100,17 +100,31 @@ issue-to-pr --repository <owner/repo> --issue-number <番号> --checkout <手元
   - route の `timeout_seconds` が、`issue-to-pr` の `total_timeout_seconds` より長い
 - 対象リポジトリに、route のラベルがあるか（`gh label list --repo <owner/repo>`）
 
-`poll` は番号を選べない。**そのラベルが付いた open の ISSUE をすべて見て**、試していないものを `max_issues_per_cycle` 件まで起動する。先に一覧を見せて、了承を得る。
+`poll` は番号を選べない。**そのラベルが付いた open の ISSUE を見て**（新しい順に 30 件まで）、試していないものを `max_issues_per_cycle` 件まで起動する。先に題名の一覧と下見を見る。
 
 ```sh
 gh issue list --repo <owner/repo> --label tool:claude-code --state open
+automation issue poll --dry-run --config <github-issue.yaml>
+```
+
+下見は、次の `poll` で「起動する」ISSUE と、「飛ばす」ISSUE（未認可・試行済み・1 周期の上限）を理由つきで出し、最後に件数を出す。何も起動せず、記録もしない。「起動する」の番号に `gh issue list` の題名を添えて見せ（下見に題名は出ない）、了承を得てから起動する。0 件なら起動せず、理由を伝える。
+
+- 下見はその時点のもの。ラベルや ISSUE が変わったり、別の `poll` が動いたりすれば変わる。時間が空いたら下見し直す
+- 「起動する」は ISSUE を選ぶ判定だけで、route のパスは確かめない。上の YAML の中身の確認は省かない。パスが違うと `poll` で起動に失敗し、試行済みになる
+- 認可はラベルごとなので、同じ番号が「未認可」と「起動する」の両方に出ることがある
+- 終了コードが 1 なら、下見は最後まで終わっていない（件数の行が出ない）。エラーを読む。それまでに出た行だけで了承を取らない
+- `No such option: --dry-run` は、`automation` が古い。何も起動していない。**`--dry-run` を外して実行せず**、AI の clone の更新を案内する
+
+```sh
 automation issue poll --config <github-issue.yaml>
+automation issue attempts list --config <github-issue.yaml>
 automation issue attempts show --config <github-issue.yaml> <番号>
 ```
 
 - `poll` は起動した処理が終わるまで戻らない。バックグラウンドで実行する
 - **`poll` の終了コードは、起動した処理が失敗しても 0。** 結果は `attempts show` で見る。そこに出るログのファイルに、`issue-to-pr` の JSON と記録が入っている
-- 何も起動しないときは `poll` の出力を読む。「未認可」ならラベルを付けた人が許可されていない。「試行済み」なら前に 1 回起動している
+- 番号が分からなければ `attempts list` で探す。試行の番号・開始時刻・結果が新しい順に出る。ログのパスは `attempts show` で見る
+- 何も起動しないときは、下見か `poll` の出力を読む。「未認可」ならラベルを付けた人が許可されていない。「試行済み」なら前に 1 回起動している
 - 1 つの ISSUE は、成功しても失敗しても 1 回しか起動しない。やり直すには、原因を直してから `automation issue attempts reset --config <github-issue.yaml> <番号>`。次の `poll` でまた課金されるので、了承を得る
 
 ## 3. 定期実行に載せる

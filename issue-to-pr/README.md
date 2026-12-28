@@ -45,7 +45,7 @@ issue-to-pr --repository <owner/repo> --issue-number <N> --checkout <対象の c
 1. `skill-tools tools install automation` で入れ、`automation init --issue` で `~/.config/automation/github-issue.yaml` を見本から作る。
 2. `repository` を対象にし、`tool:claude-code` の route の `issue-to-pr` と `--checkout` を絶対パスにする。`issue-to-pr` の場所は `uv tool dir --bin` で分かる（Windows では `issue-to-pr.exe`）。使わない `tool:echo` の route は消す。許可する人を絞るなら `allowed_logins` に書く。
 3. 対象リポジトリにラベルを作る: `gh label create tool:claude-code --repo <owner/repo>`
-4. ISSUE にラベルを付け、`automation issue poll --config <github-issue.yaml>` を 1 回実行する。結果は `automation issue attempts show --config <github-issue.yaml> <N>` で見る。`poll` の終了コードは、起動した処理が失敗しても 0。
+4. ISSUE にラベルを付け、`automation issue poll --dry-run --config <github-issue.yaml>` で下見する。起動する ISSUE と飛ばす ISSUE が理由つきで出る（コマンドは起動せず、課金も試行の記録も無い）。下見は route の `issue-to-pr` と `--checkout` のパスを確かめないので、手順 2 の値は自分で見直す。意図どおりなら `automation issue poll --config <github-issue.yaml>` を 1 回実行する。結果は `automation issue attempts show --config <github-issue.yaml> <N>` で見る（番号が分からなければ `attempts list`）。`poll` の終了コードは、起動した処理が失敗しても 0。
 5. 定期実行するなら、`automation init` で `timer.yaml` を作り（既にあればそれを使う）、`automation issue poll` をジョブにする。書き方と登録は [automation の README](../automation/README.md#別のリポジトリで使う)。macOS と Linux では、`gh`・`docker` の場所を `extra_path` に書く。
 
 確かめるのはラベルを付けた人だけで、本文を書いた人や、ラベルのあとの本文の変更は見ない。

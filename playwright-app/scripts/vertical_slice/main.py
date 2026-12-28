@@ -32,7 +32,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--story", required=True, help="path to a story YAML file")
     parser.add_argument("--session", default="vertical-slice", help="playwright-cli session name")
-    parser.add_argument("--model", default=None, help="overrides the AI_MODEL env var / default")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="model alias from config.toml (overrides the AI_MODEL env var and models.default)",
+    )
     parser.add_argument(
         "--out",
         default="tests/generated/search-demo.spec.ts",
@@ -61,19 +65,29 @@ def main() -> None:
     )
 
     story = load_story(args.story)
-    model = args.model or config.get_model()
-    client = OpenAI(api_key=config.get_api_key(), base_url=config.get_base_url())
+    try:
+        model = config.resolve_model(args.model)
+    except config.ConfigError as exc:
+        raise SystemExit(f"error: {exc}") from None
+    client = OpenAI(api_key=model.api_key, base_url=model.base_url)
     cli = CliExecutor(session=args.session)
 
     try:
         if args.resume_tasks_log:
             passed, run_id = resume_vertical_slice(
-                story, cli, client, model, args.out, args.resume_tasks_log, args.resume_before_step
+                story,
+                cli,
+                client,
+                model.id,
+                args.out,
+                args.resume_tasks_log,
+                args.resume_before_step,
             )
         else:
-            passed, run_id = run_vertical_slice(story, cli, client, model, args.out)
+            passed, run_id = run_vertical_slice(story, cli, client, model.id, args.out)
     finally:
         cli.close()
+        client.close()
 
     logging.getLogger("vertical_slice").info("run_id=%s", run_id)
     raise SystemExit(0 if passed else 1)

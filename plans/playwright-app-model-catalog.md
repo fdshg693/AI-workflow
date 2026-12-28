@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  catalog: todo # 設定の読み込み・見本・テスト・文書（workflow のコミット）
+  catalog: done # 設定の読み込み・見本・テスト・文書（workflow のコミット）
   register: todo # アンブレラの registry への登録とポインタの更新（アンブレラのコミット）
   wrap-up: todo
 ---
@@ -157,3 +157,12 @@ steps: # 上から実行順
 - [ ] `just setup` の `uv sync` は、共有の `.venv` からほかのメンバーのパッケージを外す。戻すには、アンブレラのルートで `uv sync --all-packages` を実行する（プランのレビュー時）
 
 ## 完了記録
+
+### catalog（2026-12-28）
+
+- 「触るファイル」どおりに変えた。計画との差分は無い。アンブレラのポインタは、決定どおり register のコミットで進める
+- 検証（課金なし）: `just unit-test` と `uv run pytest -q` が 38 件通過。`UV_PROJECT_ENVIRONMENT` に一時フォルダを指定した `uv sync` 直後も 38 件通過（一時フォルダは削除した）
+- CLI は、`config.toml` が無いときと実 ID の `--model` のとき、ブラウザを開く前に終了コード 1 で止まった。`--help` は設定が無くても動く
+- サーバーは、`config.toml` が無いと警告を出して起動し（`/docs` は 200、`/sessions/resume` は理由付きの 500）、壊れていると起動時に止まる。ダミーのキーと別の `OPENAI_BASE_URL` で、警告とモデルの行がログに出て、キーは出ないことを確かめた
+- `just env` は 2 つのファイルを作り、2 回目は何も変えない。確認で作った `.env`・`config.toml` は消した
+- アンブレラの `uv.lock` の差分は `playwright-app` の `pytest` の分（8 行）だけで、未コミットのまま register に残した

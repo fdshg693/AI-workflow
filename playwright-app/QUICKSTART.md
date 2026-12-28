@@ -18,11 +18,20 @@
 
 ```bash
 just setup            # uv sync + pnpm install（どちらもアンブレラのワークスペース）
-just env              # .env を .env.example から作成（既存なら何もしない）
+just env              # .env と config.toml を見本から作成（既にあるものは変えない）
 just install-browsers # Playwright用ブラウザバイナリをインストール
 ```
 
-`.env` を開き、`OPENAI_API_KEY=` に自分のAPIキーを追記する（`sk-...`）。起動時に `load_dotenv()` がこのディレクトリの `.env`（cwd に依らず固定）を読むので、シェルで `export` する必要はない。必要なら `AI_MODEL=` でモデルを上書きできる（デフォルトは `scripts/vertical_slice/config.py` の `DEFAULT_MODEL`）。
+`.env` を開き、`OPENAI_API_KEY=` に自分のAPIキーを追記する（`sk-...`）。起動時に `load_dotenv()` がこのディレクトリの `.env`（cwd に依らず固定）を読むので、シェルで `export` する必要はない。
+
+### モデルと接続先（`config.toml`）
+
+モデルと接続先はこのディレクトリの `config.toml` で決める（gitignore 済み。見本は [config.example.toml](config.example.toml) で、キーの説明はそのコメント）。秘密情報は書かない。
+
+- モデルは `[models.<alias>]` のエイリアスで指す。優先順は `--model` → 環境変数 `AI_MODEL`（空なら未設定扱い）→ `models.default`。実モデル ID（`gpt-6.1-terra` など）は受け付けない。
+- 接続先はプロバイダの `base_url`。`OPENAI_BASE_URL` は読まないので、プロキシや互換サーバーを使うなら `base_url` に書く（値が違うまま残っていると、無視する旨の警告が出る）。
+- 次のときはエラーになる: `config.toml` が無い、未知のキー・型違い・空文字、`default` や `provider` の指し先が無い、秘密情報らしいキー（`*_key`・`*_token`・`*_secret`）、カタログに無いエイリアス、`api_key_env` の環境変数が無い。CLI はブラウザを開く前に止まる。
+- `config.toml` の変更は、次の CLI の実行と、サーバーの次の要求から効く（再起動は不要。実行中のものには効かない）。`.env` は起動時にしか読まないので、キーを足したり変えたりしたらサーバーを再起動する。
 
 ## 2. （任意）自作テストページをローカル配信する
 
@@ -70,6 +79,8 @@ just resume scripts/stories/search-demo-branch.yaml \
 just server                      # 127.0.0.1:8000 で起動（just server <host> <port> で変更可）
 ```
 
+`config.toml` が壊れていると起動しない。無いときは警告を出して起動し、`/run` と `/sessions/resume` だけが HTTP 500 になる（`/snapshot`・`/command` は API キー無しでも使える）。
+
 別ターミナルから:
 
 ```bash
@@ -99,6 +110,8 @@ curl -X DELETE localhost:8000/sessions/<session_id>
 `ALLOWED_DOMAINS`（例: `ALLOWED_DOMAINS=localhost,*.example.com`）・`MAX_CONCURRENT_SESSIONS`・`IDLE_SESSION_TIMEOUT_SECONDS` の3つの環境変数で、Step8のガードレール（URL許可リスト・同時セッション数上限・アイドルタイムアウト）を調整できる（未設定時は無制限/デフォルト値）。
 
 ## 6. 生成されたテストの再実行
+
+`just unit-test` は別物で、このアプリの Python コードの単体テスト（AI API もブラウザも使わない）。
 
 ```bash
 just test                 # pnpm exec playwright test（生成済みの tests/generated/*.spec.ts 全体）

@@ -1,0 +1,21 @@
+# Models and providers for playwright-app. `just env` copies this to config.toml (gitignored).
+# No secrets here: API keys go in .env.
+# A change applies from the next CLI run / server request; a running one is not affected.
+
+[models]
+# One of the [models.<alias>] below. --model and the AI_MODEL env var override it (aliases too).
+default = "terra"
+
+[models.terra]
+provider = "openai"                # one of the [providers.<name>] below
+id = "gpt-6.1-terra"               # model ID sent to the API (Responses API with tool calling)
+note = "default"                   # optional, for humans
+
+# To add a model, add another [models.<alias>] and add its price to
+# scripts/internal/model_pricing.csv (otherwise the cost summary uses the `default` row).
+
+[providers.openai]
+# OPENAI_BASE_URL is not read: write a proxy or a compatible server here.
+base_url = "https://api.openai.com/v1"
+# Name of the environment variable that holds the API key (not the key itself).
+api_key_env = "OPENAI_API_KEY"

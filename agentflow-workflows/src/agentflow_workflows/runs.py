@@ -239,20 +239,32 @@ def _retries_text(retries: Sequence[dict[str, Any]]) -> str:
     return f"{len(retries)} 回（{names}、費用 {_cost(cost)}）"
 
 
+def _totals(meta: dict[str, Any], iterations: list[IterationRecord]) -> tuple[int, float | None]:
+    """反復の数と費用の合計。meta.json の合計は終わるまで書かれないので、実行中（か中断）なら記録から足す。"""
+    if meta.get("finished_at") is not None:
+        totals = meta.get("totals") or {}
+        return totals.get("iterations", 0), totals.get("cost_usd")
+    done = [it for it in iterations if it.result]
+    calls = [r for it in iterations for r in (*it.retries, it.result) if r]
+    costs = [r.get("cost_usd") for r in calls]
+    return len(done), None if not costs or None in costs else round(sum(costs), 6)
+
+
 def _summary(run_dir: Path) -> dict[str, Any]:
     meta = read_meta(run_dir)
+    iterations = read_iterations(run_dir)
     return {
         "run_id": meta.get("run_id", run_dir.name),
         "workflow": meta.get("workflow"),
         "started_at": meta.get("started_at"),
         "finished_at": meta.get("finished_at"),
-        "iterations": len(read_iterations(run_dir)),
+        "iterations": len(iterations),
         "exit_code": meta.get("exit_code"),
         "stop_reason": meta.get("stop_reason"),
         "waiting": meta.get("waiting"),
         "open_questions": _open_asks(run_dir, meta, "question"),
         "open_approvals": _open_asks(run_dir, meta, "approval"),
-        "cost_usd": (meta.get("totals") or {}).get("cost_usd"),
+        "cost_usd": _totals(meta, iterations)[1],
         "goal": meta.get("goal"),
         "run_dir": str(run_dir),
     }
@@ -303,7 +315,7 @@ def _print_run_header(
     run_id: str, run_dir: Path, meta: dict[str, Any], iterations: list[IterationRecord]
 ) -> None:
     """実行の見出し（実行 ID から上限まで）を出す。"""
-    totals = meta.get("totals") or {}
+    count, cost = _totals(meta, iterations)
     git = meta.get("git") or {}
     print(f"実行 ID: {run_id}")
     print(f"記録: {run_dir}")
@@ -321,7 +333,7 @@ def _print_run_header(
     if waiting := _waiting(meta):
         print(f"待機中: {waiting[0]}のため {waiting[1]} まで待ち、同じ反復をやり直す")
     print(
-        f"合計: 反復 {totals.get('iterations', 0)}  コスト {_cost(totals.get('cost_usd'))}"
+        f"合計: 反復 {count}  コスト {_cost(cost)}"
         f"  トークン {core_views.run_tokens(iterations).text()}"
     )
     if git:

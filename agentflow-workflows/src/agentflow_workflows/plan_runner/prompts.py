@@ -287,6 +287,11 @@ def plan_approval(plan: Plan, record: Record) -> str:
         parts.append(f"- 依頼: {record.request}")
     if record.adopted:
         parts.append("- 途中から引き取ったプラン。承認すると、続きの実装を始める")
+    if not plan.ends_with_wrap_up:
+        parts.append(
+            f"- 注意: 最後のステップ「{plan.last_step}」は、締め（報告と後片付け）として扱うので実装されない。"
+            "実装するものなら、「直す」で締めのステップを足させる"
+        )
     text = "\n".join(parts)
     if report:
         return (

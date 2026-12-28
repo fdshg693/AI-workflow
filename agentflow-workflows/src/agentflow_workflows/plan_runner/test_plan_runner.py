@@ -272,6 +272,14 @@ def test_reviser_that_never_adds_steps_is_stagnation(launch, workdir, capsys):
     assert "stop_reason=stagnant" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("last", ["wrap-up", "form"])
+def test_approval_warns_that_the_last_step_is_not_implemented(launch, workdir, last, capsys):
+    _handwritten(workdir, plan_text("ready").replace("wrap-up", last))
+    assert launch([], request="", plan=PLAN) == (3, [])
+    warned = "最後のステップ「form」は、締め" in capsys.readouterr().out
+    assert warned == (last == "form")
+
+
 def test_rules_near_the_plan_and_the_contract_are_told(launch, workdir):
     (workdir / "docs" / "plans").mkdir(parents=True)
     (workdir / "docs" / "AGENTS.md").write_text("ルール", encoding="utf-8")

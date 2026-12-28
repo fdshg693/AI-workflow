@@ -17,6 +17,8 @@ PLANS_DIR = "plans"
 RULES_FILE = "AGENTS.md"
 STATES = ("todo", "in-progress", "paused", "done")
 UNITS_SECTION = "作業単位"
+FILES_SECTION = "触るファイル"
+WRAP_UP = "wrap-up"
 SHAPE = f"""\
 概要（単一ファイルならそのファイル）の先頭に要る形:
 ---
@@ -78,6 +80,9 @@ class Plan:
 
     units: dict[str, int] = field(default_factory=dict)
     """ステップ → チェックの付いた作業単位の数。"""
+
+    ends_with_wrap_up: bool = True
+    """最後のステップが締めに見えるか。見えなければ、実装されないことを承認のときに知らせる。"""
 
     digest: str = ""
     """本文の要約値。承認した内容から変わったかを見る。"""
@@ -169,8 +174,24 @@ def load(path: Path) -> Plan:
         steps=dict(steps),
         has_thread="thread" in head,
         units={file.stem: checked_units(text) for file, text in texts.items()},
+        ends_with_wrap_up=_ends_with_wrap_up(path, steps, texts),
         digest=digest.hexdigest(),
     )
+
+
+def _ends_with_wrap_up(path: Path, steps: dict[str, str], texts: dict[Path, str]) -> bool:
+    """名前が wrap-up で終わり、そのファイルに実装ステップの節が無いか。
+
+    単一ファイルのプランは名前だけで見る（本体に「触るファイル」が必ずあるため）。
+    """
+    if not steps:
+        return True  # 足りないことは別に知らせる
+    last = list(steps)[-1]
+    if not last.endswith(WRAP_UP):
+        return False
+    text = texts.get(path.parent / f"{last}.md", "") if path.name == OVERVIEW else ""
+    headings = [line[3:].strip() for line in text.split("\n") if line.startswith("## ")]
+    return not any(heading.startswith((FILES_SECTION, UNITS_SECTION)) for heading in headings)
 
 
 def checked_units(text: str) -> int:

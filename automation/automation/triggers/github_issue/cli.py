@@ -1,15 +1,17 @@
-"""``automation issue`` の poll / attempts show・reset。引数の処理と表示だけを持つ。"""
+"""``automation issue`` の poll / attempts list・show・reset。引数の処理と表示だけを持つ。"""
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import typer
 import yaml
 
-from .attempts import AttemptStore
+from .attempts import AttemptStore, read_attempts
 from .config import load_config
 from .github import GitHubError
 from .poll import poll as poll_once
@@ -18,7 +20,7 @@ app = typer.Typer(
     help="GitHub ISSUE のラベルを検知し、認可された ISSUE に設定したコマンドを 1 回だけ起動する",
     no_args_is_help=True,
 )
-attempts_app = typer.Typer(help="ISSUE の試行記録を表示・リセットする", no_args_is_help=True)
+attempts_app = typer.Typer(help="ISSUE の試行記録を一覧・表示・リセットする", no_args_is_help=True)
 app.add_typer(attempts_app, name="attempts")
 
 
@@ -29,6 +31,16 @@ def _fail(exc: Exception) -> typer.Exit:
 
 def _open_store(config: Path) -> AttemptStore:
     return AttemptStore(load_config(config).state_db_path)
+
+
+def _local(time: str) -> str:
+    return f"{datetime.fromisoformat(time).astimezone():%Y-%m-%d %H:%M:%S}"
+
+
+def _outcome(attempt: dict) -> str:
+    if attempt["finished_at"] is None:
+        return "終了の記録なし（実行中か中断）"
+    return f"{'成功' if attempt['success'] else '失敗'} / {attempt['detail']}"
 
 
 @app.command()
@@ -45,6 +57,23 @@ def poll(
         poll_once(loaded, store, base_dir=config.resolve().parent)
     except (OSError, ValueError, yaml.YAMLError, GitHubError) as exc:
         raise _fail(exc) from exc
+
+
+@attempts_app.command("list")
+def list_attempts(
+    config: Path = typer.Option(..., "--config", help="ISSUE トリガーの設定YAMLのパス"),
+) -> None:
+    """試行の記録を新しい順に、この端末のローカル時刻で表示する（フォルダや DB は作らない）。"""
+    try:
+        attempts = read_attempts(load_config(config).state_db_path)
+    except (OSError, ValueError, yaml.YAMLError, sqlite3.Error) as exc:
+        raise _fail(exc) from exc
+    if not attempts:
+        typer.echo("試行記録はありません")
+    for attempt in attempts:
+        typer.echo(
+            f"{_local(attempt['started_at'])} #{attempt['issue_number']}: {_outcome(attempt)}"
+        )
 
 
 @attempts_app.command("show")

@@ -197,11 +197,12 @@ GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコ�
 ```powershell
 $issue = 'workflow/automation/config/github-issue.yaml'
 uv run --locked automation issue poll --config $issue
+uv run --locked automation issue attempts list --config $issue
 uv run --locked automation issue attempts show --config $issue 12
 uv run --locked automation issue attempts reset --config $issue 12
 ```
 
-`poll` は 1 周期だけ処理して終了する。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
+`poll` は 1 周期だけ処理して終了する。`attempts list` は試行の記録を新しい順に、この端末のローカル時刻で表示する（番号・開始時刻・結果。読むだけで、フォルダや DB を作らない）。ログのパスは `attempts show` で見る。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。
 
 周期の起動は timer のジョブに任せる。見本の `github-issue-poll` は `automation issue poll` を 15 分ごとに起動する。登録は [Windows](#windows-で登録する)・[macOS](#macos-で登録する)・[Linux](#linux-で登録する) の手順と同じ。
 

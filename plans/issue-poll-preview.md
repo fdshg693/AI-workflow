@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順。1 つが 1 コミット
-  attempts-list: todo # 読むだけで記録を開く口と、attempts list
+  attempts-list: done # 読むだけで記録を開く口と、attempts list
   poll-dry-run: todo # 判定を本番と共有し、poll --dry-run を足す
   update-skills: todo # issue-to-pr の README と使い方スキルを合わせる
   wrap-up: todo

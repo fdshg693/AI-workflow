@@ -7,6 +7,7 @@ agentflow-workflows todo_runner "<目標>" --ask [--ask-timeout-minutes 10]
 ```
 
 - 使えるのは claude と codex。使いうるモデルにほかのコアのものが 1 つでもあれば、起動せずにモデル名を挙げて止まる（`todo_detail_runner` は `allowed_models` も見る）
+- `plan_runner` では `--ask` を付けなくても、いつも有効。質問のほかに、プラン本文と削除の承認を求める
 - 1 つの質問を待つ時間と、1 回の呼び出しで質問できる数は、`config.toml` の `[ask]`（[見本](../config.example.toml)のコメントが正）。待つ時間は `--ask-timeout-minutes` で上書きできる
 - 時間切れでも実行は止まらない。エージェントが質問に添えた「答えが無いときの進め方」で進む
 - 答える人がいない実行（定期実行など）には付けない。質問のたびに時間切れまで待つ

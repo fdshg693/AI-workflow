@@ -3,7 +3,7 @@
 - agentflow-cli
 ---
 name: agentflow-cli
-description: 任意のリポジトリで `agentflow-workflows` CLI（旧名 `agentflow`）を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
+description: 任意のリポジトリで `agentflow-workflows` CLI（旧名 `agentflow`）を使い、コーディングエージェント（Claude・Codex・Cursor・Copilot・Cline・Antigravity）を別セッションで動かす方法を説明する。「agentflow で TODO を反復実行して」「この目標を別セッションのエージェントに最後まで進めさせたい」「タスクごとにモデルやエージェントを切り替えて自動で進めたい」と頼まれたとき、「プランを作って完了まで進めて」「このプランを最後まで実装して」と agentflow で頼まれたとき、どのワークフロー（minimal_agent・todo_runner・todo_detail_runner・plan_runner）を選ぶか迷うとき、agentflow の実行が途中で止まった理由や過去の実行記録を調べるときに使う。agentflow 自体の改善・ドッグフーディング・ワークフローやコアの追加は対象外。
 # 前提条件: `agentflow-workflows` コマンドが PATH 上にあり、config.toml が用意済みであること（アンブレラのルートで `uv tool install --editable "workflow/agentflow-workflows[claude]"`）。このスキルはインストール・設定の作成は一切行わない
 # API キーの要否は使うコアによって違うので requires_env は none（ログイン認証で動くコアもある）
 # このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
@@ -17,7 +17,7 @@ meta:
   requires_skills: none
   status: experimental
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
-  version: 1.3.9
+  version: 1.4.0
 ---
 
 - automation-cli

@@ -8,4 +8,6 @@
 - **lint**: このリポジトリのルートで `uv run ../plans/lint_plans.py plans` を実行する。
 - **リンク**: プランから正本へは、実際の相対パス（`{plan-name}/` の中からは `../../../plans/guides/...`）で書く。`_umbrella/plans/` は正本を読むためのローカルのリンクで、コミットされないので、リンク先に書かない。
 
+書いたプランを続けて最後まで進めるときは、`agentflow-workflows plan_runner --plan plans/{plan-name}` を使える（[使い分け](../agentflow-workflows/docs/workflows.md)）。
+
 単体で clone したときは正本が無い。[AI リポジトリの plans/](https://github.com/fdshg693/AI/tree/main/plans) を読む。

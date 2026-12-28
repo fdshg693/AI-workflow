@@ -1,6 +1,6 @@
 # agentflow-workflows/ — agentflow を使うワークフロー集
 
-コア [`agentflow`](../agentflow/AGENTS.md) を使う側のパッケージ。4 つのワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner` / `auto_refactor`）と、それを起動するコマンド `agentflow-workflows`、設定の見本、ドッグフーディングを持つ。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）のモデルとコアは `config.toml` で差し替える。`auto_refactor` だけは、自分のフォルダの `config.toml` を使う。
+コア [`agentflow`](../agentflow/AGENTS.md) を使う側のパッケージ。5 つのワークフロー（`minimal_agent` / `todo_runner` / `todo_detail_runner` / `plan_runner` / `auto_refactor`）と、それを起動するコマンド `agentflow-workflows`、設定の見本、ドッグフーディングを持つ。ワークフローの各コンポーネント（例: `todo_detail_runner` の plan / execute / split）のモデルとコアは `config.toml` で差し替える。`auto_refactor` だけは、自分のフォルダの `config.toml` を使う。
 
 依存の向きは `agentflow_workflows → agentflow` だけ。コアはこのパッケージを知らない（逆向きの import は、コアの [`test_layering.py`](../agentflow/src/agentflow/test_layering.py) が止める）。
 

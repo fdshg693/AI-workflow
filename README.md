@@ -12,12 +12,12 @@
 
 別の環境で使えるものと、入口のスキル。入れ方は、どれも `skill-tools tools install <コマンド>` と `skill-tools skills install <スキル>`。
 
-| 目的                          | コマンド                                                                 | スキル                                                                    |
-| ----------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| AI に TODO を順に片付けさせる | `agentflow-workflows`                                                    | [agentflow-cli](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)     |
-| サイトの地図を作り、評価する  | `site-review`                                                            | [site-review-cli](_plugin/workflow-tools/skills/site-review-cli/SKILL.md) |
-| コマンドを定期実行する        | `automation`                                                             | [automation-cli](_plugin/workflow-tools/skills/automation-cli/SKILL.md)   |
-| ISSUE から PR を作る          | `issue-to-pr`・`claude-docker`（ラベルから起動するなら `automation` も） | [issue-to-pr-cli](_plugin/workflow-tools/skills/issue-to-pr-cli/SKILL.md) |
+| 目的                            | コマンド                                                                 | スキル                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| AI に TODO やプランを進めさせる | `agentflow-workflows`                                                    | [agentflow-cli](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)     |
+| サイトの地図を作り、評価する    | `site-review`                                                            | [site-review-cli](_plugin/workflow-tools/skills/site-review-cli/SKILL.md) |
+| コマンドを定期実行する          | `automation`                                                             | [automation-cli](_plugin/workflow-tools/skills/automation-cli/SKILL.md)   |
+| ISSUE から PR を作る            | `issue-to-pr`・`claude-docker`（ラベルから起動するなら `automation` も） | [issue-to-pr-cli](_plugin/workflow-tools/skills/issue-to-pr-cli/SKILL.md) |
 
 ほかは、この場所で動かす。
 
@@ -26,8 +26,9 @@
 ### AI コーディングツールの CLI ラッパー
 
 - [agentflow](agentflow/AGENTS.md)（旧 wrapper） — Claude / Codex / Cursor / Copilot（SDK・CLI）/ Cline / Antigravity CLI（`agy`）を設定で切り替えて呼ぶコア。ライブラリだけで、コマンドは持たない
-- [agentflow-workflows](agentflow-workflows/AGENTS.md) — agentflow を使うワークフロー（1 回の問い合わせ、TODO 駆動の反復ランナー 2 つ、自動リファクタ）と、起動するコマンド。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow-workflows/dogfood/`）付き
+- [agentflow-workflows](agentflow-workflows/AGENTS.md) — agentflow を使うワークフロー（1 回の問い合わせ、TODO 駆動の反復ランナー 2 つ、プランの作成から完了まで、自動リファクタ）と、起動するコマンド。反復ランナーに自分のコードを直させて改善点を集めるドッグフーディング（スキル `agentflow-dogfood`、`agentflow-workflows/dogfood/`）付き
   - 他のリポジトリで使う: `skill-tools tools install agentflow-workflows`（claude コアだけ。ほかのコアは extra を足して入れ直す）のあと、任意のリポジトリで `agentflow-workflows list` / `agentflow-workflows <workflow> ...`。設定は作業先の `.agentflow/config.toml` → `~/.config/agentflow/config.toml` → `agentflow-workflows/config.toml` の順に探し、`.env` は `~/.config/agentflow/.env` に置くのを勧める。手順は [「他のリポジトリで使う」](agentflow-workflows/AGENTS.md#他のリポジトリで使う)
+  - `plan_runner`（プランの作成から完了まで）: `agentflow-workflows plan_runner "<依頼>"`、続きからは `--plan plans/<name>`。スキルとシェルを使うので、自分の作業ツリーで自分が起動するときだけ使う。説明は [使い分け](agentflow-workflows/docs/workflows.md#plan_runner--依頼からプランを作り完了まで進める)
   - `auto_refactor`（自動リファクタ）: アンブレラのコードの指定した場所を使い捨てのクローンでリファクタし、機械判定（ゲート）と独立レビューの両方を通ったものだけを採用する。アンブレラのルートで `just auto-refactor` から動かす（単体の clone では動かない）。コマンドは [README](agentflow-workflows/src/agentflow_workflows/auto_refactor/README.md)、使いどころと設計判断は [auto-refactor](../maintenance/docs/auto-refactor.md)、手順は [running-auto-refactor](../maintenance/plugin/skills/running-auto-refactor/SKILL.md) スキル
   - 使い方スキル: [`agentflow-cli`](_plugin/workflow-tools/skills/agentflow-cli/SKILL.md)（`skill-tools skills install agentflow-cli`）
 

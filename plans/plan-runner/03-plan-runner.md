@@ -22,6 +22,12 @@ agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で
 - `--verify` を指定したら、失敗したまま完了しない（`require_verify`）。失敗は、次の作業より先に `execute` に直させる。
 - 触ったファイルに `plan_runner/answers.py`・`git_state.py`、`docs/asks.md`、`test_config.py`・`todo_detail_runner/test_todo_detail_runner.py`（見本に `effort` を書いたため）を足した。
 
+## 実 API での通し（2026-12-28）
+
+Windows、一時リポジトリ、単一ファイルのプラン（関数とテストを 1 つずつ足す）、全部の役を sonnet で 1 回。依頼から削除まで 7 反復、4 分弱、$0.77 で `all_done`。承認 2 回は `asks answer` で答えた。1 回は最大 12 ターン・$0.16 で、仮の上限には遠い。大きい題材での値は Step 4・5 で測る。
+
+`propose`、組み替え、引き取り、途中からの再開は、台本のテストだけで、実 API ではまだ通していない。
+
 ## 読むべきファイル・実行推奨Grep
 
 **ワークフローの作法を守るため（優先度: 高）**
@@ -122,7 +128,7 @@ agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で
 
 - [x] コア: 上限に当たっても、前進していれば続ける選択肢
 - [x] 段階の判定と記録、ワークフロー本体、役の指示文。`entries.py` への登録と同じコミットにする（未登録のフォルダがあると `test_cli.py` が落ちる）
-- [ ] 文書とスキル
+- [x] 文書とスキル
 
 ## 進め方
 

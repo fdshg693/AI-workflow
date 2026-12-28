@@ -54,6 +54,8 @@ READ_MATCHER = "Read|Glob|Grep|Edit|MultiEdit|NotebookEdit"
 ESCAPING_GLOB = re.compile(r"\.\.|[{,]\s*(?:[/~]|[A-Za-z]:)")
 PATH_KEYS = ("file_path", "path", "notebook_path")
 PATTERN_KEYS = ("glob", "pattern")
+# どのリポジトリにもあり、秘密を含まない名前。名前の一致では止めず、同じパスのときだけ保護する。
+COMMON_NAMES = {".gitignore"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # ResultMessage.subtype のうち、上限で止まったもの。
 LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
@@ -104,6 +106,8 @@ def protected_hit(
     - file_path / path / notebook_path: 解決後のパスが一致するか、ファイル名が一致すれば該当
     - Grep / Glob の glob / pattern: 保護ファイルの名前を含むか、ファイル名に glob が一致すれば該当
       （例: `state.json` に対する `**/state.*`。`*.json` のような広い glob も止める）
+    - 除外の glob（`!` で始まる）と、名前を絞らない glob（`dir/**`）は、glob の無い検索と同じなので止めない
+      （検索の結果からは deny ルールが外す）
     """
     if not protected:
         return None
@@ -114,7 +118,7 @@ def protected_hit(
             paths.get(str(_resolve(r, workdir)).lower()) for r in raws if r and isinstance(r, str)
         )
         return next((hit for hit in hits if hit is not None), None)
-    names = {p.name.lower(): p for p in protected}
+    names = {p.name.lower(): p for p in protected if p.name.lower() not in COMMON_NAMES}
     for key in PATH_KEYS:
         raw = tool_input.get(key)
         if not isinstance(raw, str) or not raw:
@@ -129,11 +133,13 @@ def protected_hit(
         if not isinstance(raw, str) or not raw:
             continue
         pattern = raw.replace("\\", "/").lower()
+        if pattern.startswith("!"):
+            continue
         for name, path in names.items():
             if name in pattern:
                 return path
             tail = pattern.rsplit("/", 1)[-1]
-            if any(c in tail for c in "*?[") and fnmatch.fnmatch(name, tail):
+            if tail.strip("*") and any(c in tail for c in "*?[") and fnmatch.fnmatch(name, tail):
                 return path
     return None
 
@@ -154,6 +160,8 @@ def make_protect_hook(workdir: Path, protected: tuple[Path, ...], *, exact: bool
         tool_input = input_data.get("tool_input") or {}
         if not isinstance(tool_input, dict):
             return {}
+        if input_data.get("tool_name") == "Grep":  # pattern は正規表現で、パスではない
+            tool_input = {k: v for k, v in tool_input.items() if k != "pattern"}
         hit = protected_hit(tool_input, workdir, protected, exact=exact)
         if hit is None:
             return {}

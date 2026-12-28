@@ -83,22 +83,27 @@ jobs:
       minutes: 30
 
   # ISSUE 監視の設定例。1 周期ごとに起動し、1 周期分だけ処理して終了する。
-  # 設定は config/github-issue.yaml（見本は github-issue.example.yaml）を使う。
+  # 先頭は、インストールした automation の絶対パス。場所は uv tool dir --bin で分かる。Windows では automation.exe。
+  # --config は github-issue.yaml の絶対パス。automation init --issue で作ると ~/.config/automation/github-issue.yaml、
+  # clone の中で使うなら config/github-issue.yaml（見本は github-issue.example.yaml）。
+  # macOS と Linux では、gh と、route のコマンドが使う docker・git などのあるフォルダを、上の extra_path に書く。
   # timeout_seconds は、最も長い route の timeout_seconds × max_issues_per_cycle より長くし、
   # gh の呼び出しの分も余裕として足す。短いと route の結果が記録されないまま打ち切られる。
   - name: github-issue-poll
     enabled: false
     command:
-      - 'C:\path with spaces\repo\.venv\Scripts\python.exe'
-      - '-I'
-      - '-m'
-      - 'automation.cli'
+      - 'C:\Users\<user>\.local\bin\automation.exe'
       - 'issue'
       - 'poll'
       - '--config'
-      - 'C:\path with spaces\repo\workflow\automation\config\github-issue.yaml'
-    # macOS・Linux では上の実行ファイルをアンブレラの .venv/bin/python の絶対パス
-    # （例: /home/<user>/repo/.venv/bin/python）に、設定ファイルのパスをその OS のパスに変える。
+      - 'C:\Users\<user>\.config\automation\github-issue.yaml'
+    # macOS・Linux では、上の 2 つのパスをその OS のパスに変える（例: /home/<user>/.local/bin/automation）。
+    # インストールせずに clone の .venv で動かすなら、先頭の 1 行を次の 4 行に差し替える。
+    #   - 'C:\path with spaces\repo\.venv\Scripts\python.exe'
+    #   - '-I'
+    #   - '-m'
+    #   - 'automation.cli'
+    # この python は、macOS・Linux ではアンブレラの .venv/bin/python（例: /home/<user>/repo/.venv/bin/python）。
     timeout_seconds: 3000
     schedule:
       type: interval

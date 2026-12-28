@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: implementing-started
+status: implementing-in-progress
 steps: # 上から実行順
-  01-automation-tests-and-example: in-progress
+  01-automation-tests-and-example: done
   02-issue-to-pr-messages: todo
   03-windows-scheduler-check: todo
   04-main-links: todo # main へのマージを待つ

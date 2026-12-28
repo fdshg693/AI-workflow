@@ -190,6 +190,42 @@ def test_dry_run_shows_each_issue_with_its_reason(tmp_path: Path, monkeypatch, c
     assert caplog.records == []
 
 
+@pytest.mark.parametrize(
+    ("actors", "expected"),
+    [
+        (
+            {"tool:first": "outsider", "tool:second": "operator"},
+            [
+                "[dry-run] 飛ばす: #12 (label=tool:first) 未認可（ラベルを付けた人: outsider）",
+                "[dry-run] 起動する: #12 (label=tool:second)",
+                "[dry-run] 起動する 1 件 / 飛ばす 1 件（ラベルごと）",
+            ],
+        ),
+        (
+            {"tool:first": "outsider", "tool:second": "outsider"},
+            [
+                "[dry-run] 飛ばす: #12 (label=tool:first) 未認可（ラベルを付けた人: outsider）",
+                "[dry-run] 飛ばす: #12 (label=tool:second) 未認可（ラベルを付けた人: outsider）",
+                "[dry-run] 起動する 0 件 / 飛ばす 2 件（ラベルごと）",
+            ],
+        ),
+    ],
+)
+def test_dry_run_counts_skipped_lines_per_label(
+    tmp_path: Path, monkeypatch, actors: dict, expected: list
+) -> None:
+    config = write_config(tmp_path, ("tool:first", "tool:second"))
+    stub_issues(monkeypatch, [12])
+    monkeypatch.setattr(
+        github, "get_last_label_actor", lambda owner, repo, number, label: actors[label]
+    )
+
+    result = dry_run(config)
+
+    assert result.exit_code == 0
+    assert result.output.splitlines() == expected
+
+
 def test_dry_run_without_database_creates_nothing(tmp_path: Path, monkeypatch) -> None:
     config = write_config(tmp_path)
     stub_issues(monkeypatch, [])

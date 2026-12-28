@@ -216,6 +216,7 @@ uv run --locked automation issue attempts reset --config $issue 12
 - 下見の結果は、その時点のもの。`poll` までにラベルや ISSUE が変わったり、別の `poll` が動いたりすれば変わる。
 - 「起動する」は ISSUE を選ぶ判定だけを表す。route の実行ファイルや `--checkout` のパスは確かめない。見本の `/path/to/issue-to-pr` が残っていても「起動する」と出て、`poll` では起動に失敗し、試行済みになる。
 - 認可はラベルごとなので、1 つの ISSUE が、あるラベルでは「未認可」、別のラベルでは「起動する」と出ることがある。
+- `poll` も下見も、1 つのラベルにつき新しい 30 件までしか見ない。それより古い ISSUE は、飛ばす側にも出ない。
 - 下見は、上限に達した後の ISSUE も `gh` で判定する。ラベルの付いた ISSUE が多いと時間がかかる。そこで `gh` が失敗すると、`poll` は成功するのに下見だけが終了コード 1 で終わることがある。途中で失敗した下見は、それまでの行を残し、最後の集計の行を出さない。
 
 `attempts list` は試行の記録を新しい順に、この端末のローカル時刻で表示する（番号・開始時刻・結果。読むだけで、フォルダや DB を作らない）。ログのパスは `attempts show` で見る。`attempts reset` は試行済みの ISSUE を次の周期で再試行できるようにする。単体 clone では `uv run --project automation automation issue …` を使い、`$issue` の先頭の `workflow/` を外す。

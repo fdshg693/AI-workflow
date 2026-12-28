@@ -11,6 +11,7 @@ from functools import partial
 import pytest
 
 from agentflow_workflows.minimal_agent import minimal_agent
+from agentflow_workflows.plan_runner import plan_runner
 from agentflow_workflows.todo_detail_runner import todo_detail_runner
 from agentflow_workflows.todo_runner import todo_runner
 from agentflow.common.ask import AskOptions
@@ -19,15 +20,26 @@ from agentflow.common.interface import AgentResult
 from agentflow.common.loop import RETRY_NOTE
 from agentflow.common.test_git_step import git, make_repo
 
+
+def _plan_runner(*, workdir, **options):
+    """コミットのあるリポジトリでだけ動くので、無ければ作る。"""
+    if not (workdir / ".git").exists():
+        make_repo(workdir)
+    return plan_runner.run("goal", workdir, **options)
+
+
+# todo.json で進める反復ワークフロー
 _LOOPS = [
     pytest.param("todo_runner", partial(todo_runner.run, "goal"), id="todo_runner"),
     pytest.param(
         "todo_detail_runner", partial(todo_detail_runner.run, "goal"), id="todo_detail_runner"
     ),
 ]
+# 状態の持ち方によらない、反復ワークフロー全部の約束
+_ALL_LOOPS = [*_LOOPS, pytest.param("plan_runner", _plan_runner, id="plan_runner")]
 _WORKFLOWS = [
     pytest.param("minimal_agent", minimal_agent.run, id="minimal_agent"),
-    *_LOOPS,
+    *_ALL_LOOPS,
 ]
 
 
@@ -64,7 +76,7 @@ def test_cli_model(workflow, run, run_workflow):
     assert request.model_id == "fake-override"
 
 
-@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize("workflow, run", _ALL_LOOPS)
 def test_max_turns(workflow, run, run_workflow):
     failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
 
@@ -74,7 +86,7 @@ def test_max_turns(workflow, run, run_workflow):
     assert request.limits["max_turns"] == 42
 
 
-@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize("workflow, run", _ALL_LOOPS)
 @pytest.mark.parametrize(
     "options, expected_calls",
     [
@@ -134,7 +146,7 @@ def test_wait_retries_with_the_handoff(workflow, run, run_workflow, workdir):
     assert requests[1].prompt.endswith(RETRY_NOTE)
 
 
-@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize("workflow, run", _ALL_LOOPS)
 def test_run_record(workflow, run, run_workflow, log_file):
     failed = FakeStep(result=AgentResult(status="failed", terminal_reason="error"))
 
@@ -182,7 +194,7 @@ _VERIFY_FAIL = shlex.join([sys.executable, "-c", "import sys; print('verify-boom
 _VERIFY_PASS = shlex.join([sys.executable, "-c", "print('verify-ok')"])
 
 
-@pytest.mark.parametrize("workflow, run", _LOOPS)
+@pytest.mark.parametrize("workflow, run", _ALL_LOOPS)
 @pytest.mark.parametrize(
     "command, injected",
     [pytest.param(_VERIFY_FAIL, True, id="fail"), pytest.param(_VERIFY_PASS, False, id="pass")],

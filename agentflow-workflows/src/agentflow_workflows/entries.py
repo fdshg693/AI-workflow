@@ -46,6 +46,13 @@ TODO_DETAIL_RUNNER = WorkflowEntry(
     description="detail・タスクごとの model 付きの todo.json 駆動ループ",
     spec=WorkflowSpec(frozenset({"plan", "execute", "split"}), _LOOP_SETTINGS),
 )
+PLAN_RUNNER = WorkflowEntry(
+    target="agentflow_workflows.plan_runner.plan_runner:main",
+    description="依頼からプランを作り、承認を取って、実装の完了まで進める（スキルとシェルを使う）",
+    spec=WorkflowSpec(
+        frozenset({"propose", "write", "review", "execute", "finish"}), _LOOP_SETTINGS
+    ),
+)
 AUTO_REFACTOR = WorkflowEntry(
     target="agentflow_workflows.auto_refactor.cli:main",
     description="アンブレラのコードの自動リファクタ（ほかのリポジトリでは使わない）",
@@ -56,6 +63,7 @@ AUTO_REFACTOR = WorkflowEntry(
 WORKFLOWS: dict[str, WorkflowEntry] = {
     "auto_refactor": AUTO_REFACTOR,
     "minimal_agent": MINIMAL_AGENT,
+    "plan_runner": PLAN_RUNNER,
     "todo_detail_runner": TODO_DETAIL_RUNNER,
     "todo_runner": TODO_RUNNER,
 }

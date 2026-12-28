@@ -44,7 +44,9 @@ def _example_registry() -> Registry:
         modules={},
         cores={
             "claude": FakeCore(
-                name="claude", limit_keys={"max_turns": "int", "max_budget_usd": "float"}
+                name="claude",
+                limit_keys={"max_turns": "int", "max_budget_usd": "float"},
+                option_keys=frozenset({"effort"}),
             )
         },
     )

@@ -13,6 +13,15 @@ agentflow-workflows plan_runner "<依頼>"                 # 新しく始める
 agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で書いたプランも同じ
 ```
 
+## 計画との差分
+
+- 題材が決まっているかは `write` が判断する。決まっていなければ `undecided` と答え、アプリが `propose` に回す。候補を選ぶ質問は `propose` が質問ツールで出すので、時間切れなら一番勧めるもので進む（その後にプランの承認がある）。
+- 進められるステップが無くなったときの「まとめて聞く」は、承認の仕組みで出す（承認 = もう一度試す、直す = 進め方の指示）。答えが無いまま進めないため。
+- 費用は、次に呼ぶ役の 1 回の上限で判定すると決めた。コアには、上限に当たっても続ける選択肢のほかに、前の起動の額の引き継ぎ（`spent_usd`・`on_spent`）と、次の役の額（`next_cost_cap`）を足した。
+- 上限に当たって前進が無い回は、停滞に数えず、その場で `agent_failed` で止める。同じ上限に当たり続けて費用だけがかかるのを防ぐ。
+- `--verify` を指定したら、失敗したまま完了しない（`require_verify`）。失敗は、次の作業より先に `execute` に直させる。
+- 触ったファイルに `plan_runner/answers.py`・`git_state.py`、`docs/asks.md`、`test_config.py`・`todo_detail_runner/test_todo_detail_runner.py`（見本に `effort` を書いたため）を足した。
+
 ## 読むべきファイル・実行推奨Grep
 
 **ワークフローの作法を守るため（優先度: 高）**
@@ -112,7 +121,7 @@ agentflow-workflows plan_runner --plan plans/<name>      # 続きから。手で
 ## 作業単位
 
 - [x] コア: 上限に当たっても、前進していれば続ける選択肢
-- [ ] 段階の判定と記録、ワークフロー本体、役の指示文。`entries.py` への登録と同じコミットにする（未登録のフォルダがあると `test_cli.py` が落ちる）
+- [x] 段階の判定と記録、ワークフロー本体、役の指示文。`entries.py` への登録と同じコミットにする（未登録のフォルダがあると `test_cli.py` が落ちる）
 - [ ] 文書とスキル
 
 ## 進め方

@@ -72,7 +72,8 @@ def test_unknown_workflow_shows_known_names(capsys, argv):
     code, _, err = run_cli(capsys, *argv)
     assert code == 2
     assert (
-        "'nope'（使えるもの: auto_refactor, minimal_agent, todo_detail_runner, todo_runner）" in err
+        "'nope'（使えるもの: auto_refactor, minimal_agent, plan_runner, todo_detail_runner, todo_runner）"
+        in err
     )
 
 

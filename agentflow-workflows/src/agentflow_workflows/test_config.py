@@ -53,6 +53,8 @@ def test_additional_core_example_resolves_in_all_workflows(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     config = load_config(path, workflows=workflow_specs())
     for workflow, settings in config.workflows.items():
+        if workflow == "plan_runner":  # 権限 full の要る役があり、今は claude だけで動く
+            continue
         for component in settings.components:
             resolved = config.resolve_component(workflow, component, cli_model=alias)
             assert resolved.core.name == core

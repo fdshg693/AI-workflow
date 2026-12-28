@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; frame-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>サイトの評価</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f6f4,#181b1a);--card:light-dark(#fff,#232726);--ink:light-dark(#1d2523,#e7ebe9);--sub:light-dark(#5b6764,#a2adaa);--line:light-dark(#d6dbd8,#3a413f);--accent:light-dark(#0b6b5b,#5cc9b3);--warn:light-dark(#9a4b00,#f0ab62);--soft:light-dark(#e3efec,#24403a)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1180px;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.7 system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif;overflow-wrap:anywhere}
+h1{font-size:24px;margin:0}h2{font-size:20px;margin:40px 0 8px}h3{font-size:17px;line-height:1.5;margin:0 0 6px}
+p{margin:4px 0}.sub{color:var(--sub);font-size:14px}ul,ol{margin:4px 0;padding-left:22px}
+.lead{font-size:17px;margin:16px 0}
+.notice{border-left:4px solid var(--warn);background:var(--card);padding:8px 12px;margin:8px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px 18px;margin:12px 0}
+.finding{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;align-items:start;scroll-margin-top:12px}
+.no{font-variant-numeric:tabular-nums;margin-right:8px}
+.tag{display:inline-block;font-size:13px;border-radius:4px;padding:0 7px;margin:0 6px 4px 0;background:var(--soft)}
+.tag.warn{background:none;border:1px solid var(--warn);color:var(--warn)}
+dl{margin:0;display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:2px 8px}dt{color:var(--sub);font-size:14px;line-height:1.95}dd{margin:0}
+.crop{display:block;position:relative;overflow:hidden;border:1px solid var(--line);max-height:420px}
+.crop img{display:block;width:100%}.crop.narrow{width:240px}
+.crop i{position:absolute;left:0;right:0;border:3px solid #d9480f;pointer-events:none}
+.counts{display:flex;flex-wrap:wrap;gap:4px 32px}.counts b{font-size:26px;margin-right:6px;font-variant-numeric:tabular-nums}#diff h2{margin-top:0}
+details>summary{cursor:pointer;margin:6px 0}
+a{color:var(--accent)}a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+iframe{width:100%;height:720px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+@media(max-width:860px){.finding{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p class="sub" id="sub"></p><div id="notices"></div><div id="diff"></div><div class="lead" id="lead"></div></header>
+<main id="main"></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(k => k !== null && k !== '' && k !== undefined)); return e; };
+const p = (text, className = '') => el('p', { textContent: text, className });
+const tag = (text, warn) => el('span', { className: warn ? 'tag warn' : 'tag', textContent: text });
+const page = id => el('a', { href: D.urls[id], target: '_blank', rel: 'noopener noreferrer', textContent: D.names[id] || id });
+const section = (title, note, ...body) => $('main').append(el('section', {}, el('h2', { textContent: title }), note ? p(note, 'sub') : null, ...body));
+const ref = no => el('a', { href: `#f${no}`, textContent: `${no}` });
+const SEVERITY = { high: '重い', medium: '中くらい', low: '軽い' };
+const OUTCOME = { reached: '達成した', wrong_end: '違う画面で達成したと思った', gave_up: '諦めた', too_long: '着けなかった', failed: '確かめられなかった', hidden: '確かめられなかった（見せない設定の画面に当たった）', '': '途中で止まった' };
+
+$('title').textContent = document.title = `${new URL(D.site).host} の評価`;
+$('sub').textContent = `評価 ${D.id}（巡回 ${D.run}）${D.round.of > 1 ? `、続けて回した ${D.round.no} 回目` : ''}。感想は、番号と一言で返せます。例: 3 は当たり、5 は外れ、K7 は好みの問題（K は、評価をまたいで変わらない番号）`;
+const warn = text => $('notices').append(p(text, 'notice'));
+if (D.status !== 'done') warn(`途中で止まったので、そこまでの結果です。${D.reason}`);
+if (D.goals_note) warn(`訪問者の目的を決められなかったので、移動は確かめていません。${D.goals_note}`);
+if (D.findings.length && !D.check.done) warn(`指摘は、確かめる前のものです。${D.check.note}`);
+const CHANGE = { new: '新しい', again: '続いている', back: '直ったあと、また出た' };
+const VERDICT = { hit: '前の判断: 当たり', miss: '前の判断: 外れ', taste: '前の判断: 好みの問題' };
+const HOW = { there: '画像で確かめて、残っていた', unsure: '画像を見たが、決められなかった', unasked: '今回は確かめていない', absent: '今回の巡回に、この画面が無い' };
+const old = e => el('li', {}, el('span', { className: 'no', textContent: e.id }), e.page ? page(e.page) : e.name, `: ${e.problem} `,
+  el('a', { href: `../${e.review}/report.html#f${e.no}`, target: '_blank', textContent: '前のレポートで見る' }),
+  e.how === 'gone' ? p(`直ったと判断した理由: ${e.reason}`, 'sub') : p(`${SEVERITY[e.severity]}。${HOW[e.how]}${e.reason ? `: ${e.reason}` : ''}${e.verdict ? `。${VERDICT[e.verdict.verdict]}` : ''}`, 'sub'));
+const fold = (title, items, open) => items.length ? el('details', { open }, el('summary', { textContent: `${title}（${items.length} 件）` }), el('ul', {}, ...items)) : null;
+function diff(d) {
+  const by = change => D.findings.filter(f => f.change === change), short = f => el('li', {}, ref(f.no), `. ${f.problem}`);
+  const going = d.going, raised = going - d.left.length, checked = d.left.filter(e => e.how === 'there').length;
+  const count = (n, text) => el('div', {}, el('b', { textContent: n }), text);
+  $('diff').append(el('section', { className: 'card' }, el('h2', { textContent: '前の評価との差' }),
+    el('div', { className: 'counts' }, count(by('new').length, '新しい'), count(going, '続いている'), count(d.fixed.length, '直った'), by('back').length ? count(by('back').length, 'また出た') : null),
+    d.left.length ? p(`続いている ${going} 件のうち、今回も挙がったのは ${raised} 件、画像で残っていると確かめたのは ${checked} 件、確かめていないのは ${d.left.length - checked} 件。`, 'sub') : null,
+    fold('新しい指摘', by('new').map(short)), fold('直ったあと、また出た指摘', by('back').map(short), true), fold('直った指摘', d.fixed.map(old), true), fold('続いている指摘のうち、今回は挙がらなかったもの', d.left.map(old))));
+}
+if (D.diff && !D.diff.first) diff(D.diff);
+else if (!D.diff) warn('指摘を確かめ終わっていないので、前の評価との差は出していません。site-review run --resume で続けられます。');
+D.headline.forEach(line => $('lead').append(p(line)));
+
+// The picture of the place: the marked range with some room around it, or the top of the page.
+function crop(f) {
+  const img = el('img', { src: `images/${f.image}`, alt: `${D.names[f.page]}の画面` });
+  const box = el('a', { className: /-mobile-/.test(f.image) ? 'crop narrow' : 'crop', href: img.src, target: '_blank', title: '画像の全体を開く' }, img);
+  if (f.top === null) return box;
+  const mark = el('i'); box.append(mark);
+  const place = () => {
+    if (!img.naturalWidth) return;
+    const height = box.clientWidth * img.naturalHeight / img.naturalWidth, a = f.top / 100 * height, b = f.bottom / 100 * height;
+    const shown = Math.min(height, 420, Math.max(b - a + 100, 200)), from = Math.max(0, Math.min(a - 50, height - shown));
+    box.style.height = `${shown}px`; img.style.marginTop = `${-from}px`;
+    mark.style.top = `${a - from}px`; mark.style.height = `${b - a}px`;
+  };
+  img.addEventListener('load', place); addEventListener('resize', place);
+  return box;
+}
+const finding = f => el('article', { className: 'card finding', id: `f${f.no}` },
+  el('div', {},
+    el('h3', {}, el('span', { className: 'no', textContent: `${f.no}.` }), f.problem),
+    tag(f.kind), tag(SEVERITY[f.severity], f.severity === 'high'),
+    D.diff && !D.diff.first ? tag(CHANGE[f.change] + (f.times > 1 ? `（${f.times} 回目）` : '')) : null,
+    f.verdict ? tag(VERDICT[f.verdict.verdict]) : null, f.ledger ? tag([f.ledger, ...(f.with || [])].join('・')) : null,
+    f.quoted === false ? tag('場所の文字を記録で確かめられない', true) : null,
+    el('dl', {}, el('dt', { textContent: '画面' }), el('dd', {}, page(f.page), f.quote ? ` の「${f.quote}」` : ''),
+      ...(f.quotes || []).flatMap(q => [el('dt', { textContent: '文章' }), el('dd', {}, page(q.page), `: 「${q.text}」`)]),
+      el('dt', { textContent: '困る人' }), el('dd', { textContent: f.who }),
+      el('dt', { textContent: '直し方' }), el('dd', { textContent: f.fix }),
+      ...(f.also?.length ? [el('dt', { textContent: 'ほかにも' }), el('dd', {}, ...f.also.flatMap((id, i) => [i ? '、' : '', page(id)]))] : []),
+      ...(f.goals.length ? [el('dt', { textContent: '動線' }), el('dd', {}, ...f.goals.flatMap((g, i) => [i ? '、' : '', el('a', { href: `#g${g}`, textContent: `目的 ${g}` })]))] : []))),
+  crop(f));
+
+const first = D.findings.slice(0, D.top), others = D.findings.slice(D.top);
+section('とくに見てほしい指摘', '', ...(first.length ? first.map(finding) : [p('ありません。')]));
+
+const step = s => {
+  const act = s.action === 'link' ? `「${s.text || '文字の無いリンク'}」を押した` : { back: '前の画面に戻った', done: '達成したと判断した', give_up: '諦めた' }[s.action];
+  const no = { hidden: '見せない設定の画面なので、元の画面に戻した', unopened: '巡回で開いていない画面なので、元の画面に戻した', broken: '壊れたリンクだった', outside: '別のサイトかファイルだった' }[s.kind];
+  return el('li', {}, page(s.page), ` で、${act}${no ? `（${no}）` : ''}。`, el('span', { className: 'sub', textContent: s.reason }),
+    s.confusion ? el('div', {}, tag('迷い', true), s.confusion.what) : null);
+};
+const walk = (w, i) => {
+  const result = w.outcome === 'reached' ? (w.moves > w.least ? `達成した（遠回り ${w.moves - w.least} 回）` : '最短で達成した') : OUTCOME[w.outcome];
+  const card = el('article', { className: 'card', id: `g${i + 1}` },
+    el('h3', { textContent: `目的 ${i + 1}: ${w.goal.goal}` }), tag(result, !['reached', ''].includes(w.outcome)),
+    w.passed ? tag('目的の画面に着いたのに、気づかず離れた', true) : null,
+    p(`${w.goal.visitor}。想定した最短の道（${w.least} 回）: ${w.path.join(' → ')}`, 'sub'));
+  if (w.note) card.append(p(w.note, 'sub'));
+  if (w.numbers.length) card.append(el('p', {}, '指摘: ', ...w.numbers.flatMap((n, j) => [j ? '、' : '', ref(n)])));
+  if (w.steps.length) card.append(el('details', { open: w.outcome !== 'reached' || w.moves > w.least }, el('summary', { textContent: `実際の道（${w.arrived ? '目的の画面に着くまで' : '画面の移動'} ${w.moves} 回）` }), el('ol', {}, ...w.steps.map(step))));
+  else if (!w.outcome) card.append(p('まだ歩いていません。', 'sub'));
+  return card;
+};
+section('目的ごとの動線', '地図を知らない AI に、目的と今の画面だけを渡して歩かせた結果です。1 つの目的につき 1 回なので、偶然の迷いも含みます。',
+  ...D.walks.map(walk),
+  D.dropped.length ? el('details', {}, el('summary', { textContent: `外した目的（${D.dropped.length} 件）` }), el('ul', {}, ...D.dropped.map(g => el('li', { textContent: `${g.goal}: ${g.dropped}` })))) : null,
+  !D.walks.length ? p('歩いた目的はありません。') : null);
+
+const byPage = Object.groupBy ? Object.groupBy(others, f => f.page) : others.reduce((all, f) => { (all[f.page] ??= []).push(f); return all; }, {});
+section('画面ごとの、そのほかの指摘', '', ...(others.length ? Object.entries(byPage).flatMap(([id, list]) => [el('h3', { textContent: D.names[id] }), ...list.map(finding)]) : [p('ありません。')]));
+if (D.check.dropped.length) section('外した指摘', '確かめて、画面や測った事実と食い違ったものです。', el('ul', {}, ...D.check.dropped.map(f => el('li', {}, page(f.page), `: ${f.problem}`, p(`理由: ${f.reason}`, 'sub')))));
+if (D.diff?.muted.length) section('前に「外れ」と判断されたので、出さなかった指摘', '', el('ul', {}, ...D.diff.muted.map(f => el('li', {}, `${f.ledger} `, page(f.page), `: ${f.problem}`))));
+if (D.good.length) section('残したい良いところ', '', el('ul', {}, ...D.good.map(g => el('li', {}, page(g.page), `: ${g.text}`))));
+section('地図', '', el('p', {}, el('a', { href: 'map.html', target: '_blank', textContent: '地図だけを開く' })), el('iframe', { src: 'map.html', title: 'サイトの地図', loading: 'lazy' }));
+
+const U = D.unseen, names = ids => ids.map(id => D.names[id]).join('、');
+section('見ていないもの', '', el('ul', {}, ...[
+  `ボタンやフォームの先の画面（${U.buttons} ページに操作がある）。歩く AI も押せない`,
+  U.unopened && `見つけたが開いていない ${U.unopened} ページ${U.limited ? '。巡回の上限に達した' : '（似た画面の残り）'}`,
+  U.skipped && `状態を変えるおそれや robots.txt のため、たどらなかった ${U.skipped} 件`,
+  U.hidden && `見せない設定（hide）の ${U.hidden} ページ`,
+  U.design_left.length && `上限でデザインを見なかった画面: ${names(U.design_left)}`,
+  U.design_cut.length && `長いので、下のほうのデザインを見ていない画面: ${names(U.design_cut)}`,
+  U.compare && `画面どうしの文章の見比べ（${U.compare}）`,
+  U.compare_cut.length && `文章が長いので、見比べに一部しか使わなかった画面: ${names(U.compare_cut)}`,
+  ...U.design_failed.map(f => `デザインを見られなかった画面: ${names(f.pages)}（${f.reason}）`),
+  '動き、読み上げ、キーボードでの操作、表示の速さ', ...U.crawl,
+].filter(Boolean).map(textContent => el('li', { textContent }))));
+section('費用と時間', '', p(`$${D.cost.toFixed(2)}${D.estimated ? '（費用が分からない呼び出しは、上限の額で数えた）' : ''}。AI の呼び出し ${D.calls} 回、評価 ${D.minutes} 分、巡回 ${D.crawl_minutes} 分。${D.models.length ? `モデル: ${D.models.join('、')}` : ''}`));
+</script>
+</body>
+</html>

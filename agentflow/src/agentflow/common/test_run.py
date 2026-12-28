@@ -162,6 +162,23 @@ def test_writable_paths_need_a_supporting_core(tmp_path):
     assert core.requests == []
 
 
+def test_readable_paths_are_passed_only_to_a_supporting_core(tmp_path):
+    caps = CoreCapabilities(
+        can_disable_shell=True, protection="pre-deny", system_prompt="native", read_scope=True
+    )
+    core, resolved, workdir, log = setup(tmp_path, [FakeStep(), FakeStep()], capabilities=caps)
+    go(resolved, workdir, log, readable_paths=(".", workdir))
+    assert core.requests[0].readable_paths == (workdir.resolve(),)
+    go(resolved, workdir, log)
+    assert core.requests[1].readable_paths is None
+
+    (tmp_path / "other").mkdir()
+    core, resolved, workdir, log = setup(tmp_path / "other", [FakeStep()])
+    with pytest.raises(ValueError, match="readable_paths"):
+        go(resolved, workdir, log, readable_paths=(workdir,))
+    assert core.requests == []
+
+
 NARROW = CoreCapabilities(can_disable_shell=True, protection="pre-deny", system_prompt="native")
 
 
@@ -177,11 +194,12 @@ def test_unsupported_core_is_rejected(tmp_path, kw, message):
     assert core.requests == [] and not log.exists()
 
 
-def test_full_access_cannot_limit_writes(tmp_path):
-    caps = dataclasses.replace(NARROW, full_access=True, write_scope=True)
+@pytest.mark.parametrize("scope", ["writable_paths", "readable_paths"])
+def test_full_access_cannot_limit_paths(tmp_path, scope):
+    caps = dataclasses.replace(NARROW, full_access=True, write_scope=True, read_scope=True)
     core, resolved, workdir, log = setup(tmp_path, [FakeStep()], capabilities=caps)
-    with pytest.raises(ValueError, match="writable_paths"):
-        go(resolved, workdir, log, access="full", writable_paths=(workdir,))
+    with pytest.raises(ValueError, match=scope):
+        go(resolved, workdir, log, access="full", **{scope: (workdir,)})
     assert core.requests == []
 
 

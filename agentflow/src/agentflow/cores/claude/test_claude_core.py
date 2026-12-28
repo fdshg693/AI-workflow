@@ -27,8 +27,10 @@ from agentflow.cores.claude.core import (  # noqa: E402
     deny_rules,
     error_kind_of,
     make_protect_hook,
+    make_read_scope_hook,
     make_write_scope_hook,
     normalize_usage,
+    outside_readable,
     outside_writable,
     protected_hit,
     status_of,
@@ -237,6 +239,48 @@ def test_write_scope_combines_with_protection(tmp_path):
     assert len(options.hooks["PreToolUse"]) == 2
 
 
+# --- 読み取り範囲 ---
+
+
+def test_outside_readable(tmp_path):
+    root = tmp_path.resolve()
+    step = root / "step"
+    step.mkdir()
+    (root / "secret.json").write_text("{}")
+
+    def denied(tool, workdir=step, **tool_input):
+        return outside_readable(tool, tool_input, workdir, (step,)) is not None
+
+    assert not denied("Read", file_path="task.md")
+    assert not denied("Read", file_path=str(step / "sub/a.jpg"))
+    assert denied("Read", file_path="../secret.json")
+    assert denied("Read", file_path=str(root / "secret.json"))
+    assert denied("Read", file_path="~/.ssh/id_rsa")
+    assert denied("Read", file_path=str(root / "step2/a.md"))  # 名前の前方一致では通さない
+    # パスを省いた検索は、作業ディレクトリ全体を見る
+    assert not denied("Grep", pattern="a..b") and not denied("Glob", pattern="**/*.jpg")
+    assert denied("Grep", workdir=root, pattern="x") and denied("Glob", workdir=root, pattern="*")
+    assert denied("Grep", pattern="x", path="..")
+    assert denied("Glob", pattern="../*") and denied("Glob", pattern="*/../../*")
+    assert denied("Glob", pattern=f"{root.as_posix()}/*.json")
+    assert denied("Glob", pattern="{/etc,x}/*") and denied("Grep", pattern="x", glob="../*.json")
+    assert not denied("Glob", workdir=root, path="step", pattern="*.md")
+    assert not denied("Glob", workdir=root, path="step", pattern="sub/*.md")
+
+
+def test_readable_scope_hook(tmp_path):
+    root = tmp_path.resolve()
+    options = CORE.build_options(request(root, access="read-only", readable_paths=(root,)), sdk)
+    (matcher,) = options.hooks["PreToolUse"]
+    assert {"Read", "Glob", "Grep"} <= set(matcher.matcher.split("|"))
+
+    hook = make_read_scope_hook(root, (root / "in",))
+    out = asyncio.run(hook({"tool_name": "Read", "tool_input": {"file_path": "a"}}, None, {}))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    inside = {"tool_name": "Read", "tool_input": {"file_path": "in/a"}}
+    assert asyncio.run(hook(inside, None, {})) == {}
+
+
 # --- オプションの組み立て ---
 
 
@@ -262,6 +306,8 @@ def test_ask_tool_is_the_only_addition(tmp_path):
 def test_build_options(tmp_path, monkeypatch):
     ro = CORE.build_options(request(tmp_path, access="read-only"), sdk)
     assert ro.tools == ["Read", "Glob", "Grep"] and "Bash" not in ro.allowed_tools
+    assert ro.max_buffer_size >= 16 * 1024 * 1024  # 大きい画像を Read しても落ちない
+    assert not ro.mcp_servers
     assert ro.setting_sources == [] and ro.hooks is None and ro.disallowed_tools == []
     assert (ro.max_turns, ro.max_budget_usd, ro.cwd) == (3, 0.5, str(tmp_path))
     assert ro.env == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}

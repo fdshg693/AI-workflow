@@ -20,7 +20,7 @@
 - パーサには `add_show_arg(parser)` で `--show` を登録し、選ばれた表示関数 `SHOW_PRINTERS[args.show]` を `run()` の `on_event` に渡す（todo 系は `run_todo_loop()` が行う）。切り替えるのは画面だけで、記録は変えない
 - 反復するワークフローは `common.loop.run_loop()` を使い、各回の準備と結果の処理だけをワークフロー側で `LoopHooks` に定義する。`run()` は反復の選択肢を `options: LoopOptions`（省略不可）で受け取り、そのまま渡す。`LoopOptions` は `run_todo_loop()` が `resolve_loop_options()` で 1 回だけ作る（設定の上限と許すブランチを通すため、ランナーでは作らない）
 - プロンプトにツール名（Read / Bash など）を書かない。「作業ディレクトリ内のファイルの読み書きだけ、シェルは使わない」と中立に書き、`resolved.core.capabilities.tool_guidance` を足す。`--ask` の質問ツールの案内はコアの `run_loop()` が足すので、ワークフローのプロンプトには書かない（触れるときも「質問ツール」とだけ呼ぶ）
-- アプリ専用のファイルは `protected_paths`（読み書きとも拒否）で渡し、戻り値の `violations` で違反を判定する。書き込みだけを一部に限るなら `writable_paths` を渡す（対応するコアは claude だけ）
+- アプリ専用のファイルは `protected_paths`（読み書きとも拒否）で渡し、戻り値の `violations` で違反を判定する。書き込みだけを一部に限るなら `writable_paths`、見せるものを絞るなら `readable_paths` を渡す（どちらも対応するコアは claude だけ）
 - テストは `load_config(path, registry=Registry(modules={}, cores={...: FakeCore(...)}), workflows={...})` で作った設定で、実 API を呼ばずに行う
 - 複数のワークフローで共有する振る舞い（1 回の呼び出し・反復・記録・コミット・検証）はコアの [`common/`](../../../agentflow/src/agentflow/common/AGENTS.md) に、`todo.json` / `NEXT.md` の処理は [`todo/`](todo/AGENTS.md) に実装し、`test_contract.py` にケースを足して全ワークフローで検証する。プロンプト・TODO の更新方針・detail・split・`RESULT.json` などの固有処理だけをここに置く
 

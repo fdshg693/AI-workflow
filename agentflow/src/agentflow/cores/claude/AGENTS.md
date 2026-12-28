@@ -15,6 +15,8 @@ Claude Agent SDK を包み、`CORE` を公開する。コア共通の約束・�
 - アカウントに繋いだ claude.ai のコネクタ（Gmail・Calendar・Docs）は、子プロセスの `env` に `ENABLE_CLAUDEAI_MCP_SERVERS=false` を渡して常に外す（利用者の環境変数より優先。設定では変えない）。`setting_sources = []` では外れず、無人のエージェントに見せる必要が無いうえ、ツールの定義だけで 1 回の費用が倍になる
 - `protected_paths` は 2 段で事前に拒否する。PreToolUse フック（`file_path` / `path` / `notebook_path` と、Grep・Glob の `glob` / `pattern`）と、`disallowed_tools` の `Read(./todo.json)` / `Edit(./todo.json)`。後者はディレクトリ全体への Grep からも保護ファイルを外す。さらに共通層の事後検査が重なる
 - `writable_paths`（`run_agent()` の引数。既定は制限なし）を渡すと、その外への Write / Edit を PreToolUse フックで拒否する。読み取りは制限しない。リンクと `..` は解決してから比べ、名前だけの一致では判定しない。対応するコアは今は claude だけ（`capabilities.write_scope`）で、ほかのコアに渡すと `ValueError`
+- `readable_paths` を渡すと、その外の Read / Glob / Grep（と編集）を PreToolUse フックで拒否する。パスを省いた検索は作業ディレクトリの読み取りとみなし、`..` を含む glob は拒否する。対応するコアは今は claude だけ（`capabilities.read_scope`）で、ほかのコアに渡すと `ValueError`。拒否するのはツールの呼び出しだけなので、信用できない文字列はプロンプトに入れず、範囲の中のファイルとして渡す（`@パス` の展開は対象外で、未確認）
+- `max_buffer_size` を 32MB にしている。SDK の既定（1MB）では、約 390KB を超える画像を Read しただけで `CLIJSONDecodeError` になる。CLI が画像を base64 で 1 行に 2 回入れるため（2026-12-26 に実測）
 - 質問ツール（`request.ask`）を渡すと、`mcp_servers` にサーバーを足し、`allowed_tools` にそのツールだけを足す（無いと許可が無いとして拒否される）。`timeout` を質問の期限より長くする（既定は 30 分）。35 分待った後も入力はキャッシュから読まれ、費用は増えなかった（実 API、2026-12-28）。`--ask` の通し（`claude-sonnet-5-6`、同日）: `todo_runner` は質問 1 件に答えて 3 反復で完了、`todo_detail_runner` は plan の質問 1 件が時間切れになり、`fallback` で進んで 4 反復で完了。どちらも後の反復で聞き直さなかった
 - `answer_schema` は `output_format` に渡す。Claude Code が形を確かめ、合わなければ同じセッションで聞き直す。それでも合わない（`error_max_structured_output_retries`）ときは、作業は終わっているので `status` は `success` のまま、`answer_error` に理由を入れる。`access` によらず使える（`read-only` と `full` を実 API で確認、2026-12-28）
 - `ResultMessage.subtype` が `error_max_turns` / `error_max_budget_usd` なら `limit_exceeded`、`success` かつ `is_error = false` だけ `success`、ほかは `failed`
@@ -38,7 +40,7 @@ Claude Agent SDK を包み、`CORE` を公開する。コア共通の約束・�
 - 守れないこと
   - 禁止コマンドのフックは、うっかりを防ぐもので、安全の境界ではない。スクリプトに包めば通る
   - `protected_paths` は、ファイルのツールからは事前に拒否するが、シェルからは事前に止められず、共通層の事後検査で元に戻すだけ。ほかの権限と違い、名前だけが同じ別のファイル（ルートの `.gitignore` など）や、広い glob の検索は止めない
-  - 書き込みの範囲は限れない（`writable_paths` を一緒に渡すと `ValueError`）
+  - 読み書きの範囲は限れない（`writable_paths` か `readable_paths` を一緒に渡すと `ValueError`）
 - 通知のフック（`Stop` など）も、呼び出しのたびに動く。agentflow の側では消さない。`disableAllHooks` では、必要なプロジェクトのフックまで消えるため。フックの側で、環境変数 `CLAUDE_CODE_ENTRYPOINT`（SDK からの起動では `sdk-` で始まる）を見て分ける
 
 実 API で確かめたこと（2026-12-28、`claude-haiku-5-5`、SDK 0.2.201、4 回で約 $0.04）: 利用者とプロジェクトのスキルと `CLAUDE.md` が見える。プロジェクトの PreToolUse フックが書き込みを拒否する。作業先の外のファイルを編集できる。質問ツールの答えを受け取って続ける。サブエージェントが動き、その `git push` も拒否される。`WebSearch` と、サブエージェント経由の `WebFetch` が使える。`--no-verify` は拒否され、普通のコミットは通る。どれも `answer_schema` と一緒に動いた。

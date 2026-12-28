@@ -200,6 +200,7 @@ async def run_agent(
     access: Access,
     protected_paths: tuple[Path, ...] = (),
     writable_paths: tuple[Path, ...] | None = None,
+    readable_paths: tuple[Path, ...] | None = None,
     on_event: Callable[[AgentEvent], None] | None = print_event,
     log_file: Path | None = None,
     run_context: RunContext | None = None,
@@ -213,13 +214,16 @@ async def run_agent(
     - 保護ファイルが変わっていたら元に戻し、AgentResult.violations にパスを入れる（status はコアの値のまま）
     - writable_paths を渡すと、書き込みをその範囲（ファイルかディレクトリ）に限る。相対パスは workdir から。
       事前に拒否できないコア（capabilities.write_scope が False）では、黙って無制限にせず ValueError にする
+    - readable_paths を渡すと、読み取りと検索をその範囲に限る。書き方と、対応しないコア
+      （capabilities.read_scope が False）の扱いは writable_paths と同じ
     - コアの例外はログに failed と残して再送出する。外側のキャンセル・Ctrl+C は cancelled と残して再送出する
     - 結果の text が空でなければ、最後の応答として final イベントを 1 回流す（上限で止まった回も。例外の回は流さない）
     - run_context（反復ワークフローの run_id と回数）を渡すと、ログの行に入れる
     - ask を渡すと、エージェントが起動者に質問できる（docs/ask.md）。答えを待つ間はタイムアウトに数えない。
       質問ツールを渡せないコア（capabilities.ask が False）では ValueError にする
     - access="full" は、シェルと利用者の設定を渡す。対応しないコア（capabilities.full_access が False）では、黙って
-      狭い権限で動かさず ValueError にする。シェルからの書き込みは範囲に限れないので、writable_paths とは併用できない。
+      狭い権限で動かさず ValueError にする。シェルからの読み書きは範囲に限れないので、writable_paths・readable_paths とは
+      併用できない。
       protected_paths も、シェルからの読み書きは事前に止まらず、事後に元へ戻すだけになる
     - denied_commands は、access="full" で追加して拒否するコマンド（語の並び。AgentRequest を参照）
     - answer_schema（JSON Schema）を渡すと、最後の答えをその形で AgentResult.answer に入れる。得られなければ
@@ -235,11 +239,19 @@ async def run_agent(
             raise ValueError(
                 'access="full" ではシェルから書き込めるので、writable_paths で範囲を限れません'
             )
+        if readable_paths is not None:
+            raise ValueError(
+                'access="full" ではシェルから読めるので、readable_paths で範囲を限れません'
+            )
     if answer_schema is not None and not core.capabilities.answer_schema:
         raise ValueError(f"コア {core.name} は構造化した答え（answer_schema）に対応していません")
     if writable_paths is not None and not core.capabilities.write_scope:
         raise ValueError(
             f"コア {core.name} は書き込み範囲の制限（writable_paths）に対応していません"
+        )
+    if readable_paths is not None and not core.capabilities.read_scope:
+        raise ValueError(
+            f"コア {core.name} は読み取り範囲の制限（readable_paths）に対応していません"
         )
     if ask is not None and not core.capabilities.ask:
         raise ValueError(f"コア {core.name} は起動者への質問（ask）に対応していません")
@@ -251,6 +263,8 @@ async def run_agent(
     protected += tuple(p for p in state_protected_paths(workdir) if p not in protected)
     if writable_paths is not None:
         writable_paths = tuple(dict.fromkeys((workdir / p).resolve() for p in writable_paths))
+    if readable_paths is not None:
+        readable_paths = tuple(dict.fromkeys((workdir / p).resolve() for p in readable_paths))
     if system_prompt and core.capabilities.system_prompt == "prepend":
         prompt, system_prompt = prepend_system_prompt(system_prompt, prompt), None
     session_id: str | None = None
@@ -290,6 +304,7 @@ async def run_agent(
         provider=resolved.provider,
         protected_paths=protected,
         writable_paths=writable_paths,
+        readable_paths=readable_paths,
         timeout_seconds=resolved.timeout_seconds,
         on_event=handle_event,
         log_dir=log_file.parent,

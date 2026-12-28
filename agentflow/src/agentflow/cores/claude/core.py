@@ -2,7 +2,7 @@
 
 - SDK は run() の中で遅延 import する（extra `claude` が無くても設定の読み込みやテストはできる）
 - 保護ファイルは PreToolUse フックと disallowed_tools の deny ルールで事前に拒否する（pre-deny）
-- 書き込み範囲（writable_paths）も PreToolUse フックで事前に拒否する
+- 書き込み範囲（writable_paths）と読み取り範囲（readable_paths）も PreToolUse フックで事前に拒否する
 - access="full" だけは、普段の Claude Code と同じ道具と設定を渡す（シェルの禁止コマンドは shell_guard.py）
 - 1 回の run() は常に新しいセッション（query() は resume しない）
 - タイムアウトは共通層（common.run）が強制する
@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,10 @@ TOOLS: dict[str, list[str]] = {
 HOOK_MATCHER = "Read|Write|Edit|MultiEdit|NotebookEdit|Glob|Grep"
 # フックで書き込み範囲を検査するツール（ファイルを変えるもの全部）。
 WRITE_MATCHER = "Write|Edit|MultiEdit|NotebookEdit"
+# フックで読み取り範囲を検査するツール。編集は今の中身と突き合わせるので、読み取りにも当たる。
+READ_MATCHER = "Read|Glob|Grep|Edit|MultiEdit|NotebookEdit"
+# glob のうち、起点のフォルダの外へ出うる書き方（`..`、`{` の中の絶対パス）。
+ESCAPING_GLOB = re.compile(r"\.\.|[{,]\s*(?:[/~]|[A-Za-z]:)")
 PATH_KEYS = ("file_path", "path", "notebook_path")
 PATTERN_KEYS = ("glob", "pattern")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -55,6 +60,9 @@ LIMIT_SUBTYPES = frozenset({"error_max_turns", "error_max_budget_usd"})
 # 作業は終わったが、答えが求めた形にならなかったとき（answer_schema）。
 ANSWER_SUBTYPE = "error_max_structured_output_retries"
 DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
+# CLI の出力 1 行の上限。SDK の既定は 1MB で、超えると run() ごと落ちる。CLI は Read した画像を
+# base64 で 1 行に 2 回入れるので、既定では約 390KB の画像で超える。
+MAX_BUFFER_SIZE = 32 * 1024 * 1024
 # アカウントに繋いだ claude.ai のコネクタ（Gmail など）を外す。setting_sources=[] では外れない。
 NO_CONNECTORS = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
@@ -199,6 +207,58 @@ def make_command_hook(extra: tuple[tuple[str, ...], ...]):
     return hook
 
 
+def outside_readable(
+    tool_name: str, tool_input: dict, workdir: Path, readable: tuple[Path, ...]
+) -> str | None:
+    """読み取り先が許可した範囲の外なら、その指定を返す（リンクと `..` は解決してから比べる）。
+
+    パスの無い検索は作業ディレクトリ全体を見るので、作業ディレクトリへの読み取りとして扱う。
+    glob は、`*` などより前の部分が範囲の中にあるかで判定する。
+    """
+    raws = [raw for k in PATH_KEYS if isinstance(raw := tool_input.get(k), str) and raw]
+    targets = [(raw, _resolve(raw, workdir)) for raw in raws] or [("（作業ディレクトリ）", workdir)]
+    base = targets[0][1]
+    # Grep の pattern は正規表現で、パスではない
+    glob = tool_input.get({"Glob": "pattern", "Grep": "glob"}.get(tool_name, ""))
+    if isinstance(glob, str) and glob:
+        pattern = glob.replace("\\", "/")
+        if ESCAPING_GLOB.search(pattern):
+            return glob
+        fixed = re.split(r"[*?\[{]", pattern, maxsplit=1)[0]
+        fixed = fixed if fixed == pattern else fixed[: fixed.rfind("/") + 1]
+        if fixed:
+            targets.append((glob, _resolve(fixed, base)))
+    for raw, resolved in targets:
+        if not any(resolved == root or root in resolved.parents for root in readable):
+            return raw
+    return None
+
+
+def make_read_scope_hook(workdir: Path, readable: tuple[Path, ...]):
+    async def hook(input_data: dict, tool_use_id: str | None, context: Any) -> dict:
+        del tool_use_id, context
+        tool_input = input_data.get("tool_input")
+        target = outside_readable(
+            str(input_data.get("tool_name") or ""),
+            tool_input if isinstance(tool_input, dict) else {},
+            workdir,
+            readable,
+        )
+        if target is None:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"{target} は読み取りを許可した範囲の外なので、読むことも検索もできません。"
+                ),
+            }
+        }
+
+    return hook
+
+
 def deny_rules(workdir: Path, protected: tuple[Path, ...]) -> list[str]:
     """disallowed_tools に入れるパスの deny ルール（cwd 内は `./` 相対、外は `//` 絶対）。"""
     rules: list[str] = []
@@ -285,6 +345,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
         system_prompt="native",
         tool_guidance="ファイルの読み書き・検索は Read / Write / Edit / Glob / Grep ツールで行う。",
         write_scope=True,
+        read_scope=True,
         ask=True,
         full_access=True,
         answer_schema=True,
@@ -362,6 +423,13 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
                     hooks=[make_write_scope_hook(request.workdir, request.writable_paths)],
                 )
             )
+        if request.readable_paths is not None:
+            pre_tool_use.append(
+                sdk.HookMatcher(
+                    matcher=READ_MATCHER,
+                    hooks=[make_read_scope_hook(request.workdir, request.readable_paths)],
+                )
+            )
         if full:
             pre_tool_use.append(
                 sdk.HookMatcher(matcher="Bash", hooks=[make_command_hook(request.denied_commands)])
@@ -401,6 +469,7 @@ class ClaudeCore(Core[dict, ClaudeProvider, ClaudeLimits, ClaudeOptions]):
             max_budget_usd=limits.max_budget_usd,
             setting_sources=["user", "project", "local"] if full else [],
             output_format=output_format,
+            max_buffer_size=MAX_BUFFER_SIZE,
             hooks={"PreToolUse": pre_tool_use} if pre_tool_use else None,
             env=env,
             effort=options.effort,

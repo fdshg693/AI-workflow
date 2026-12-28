@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>サイトの地図</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f6f4,#181b1a);--card:light-dark(#fff,#232726);--ink:light-dark(#1d2523,#e7ebe9);--sub:light-dark(#5b6764,#a2adaa);--line:light-dark(#d6dbd8,#3a413f);--accent:light-dark(#0b6b5b,#5cc9b3);--warn:light-dark(#9a4b00,#f0ab62);--soft:light-dark(#e3efec,#24403a)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Yu Gothic UI","Hiragino Sans",sans-serif;overflow-wrap:anywhere}
+header.top{padding:20px 24px 12px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:16px 0 4px}
+.sub{color:var(--sub);font-size:13px}
+.notice{border-left:4px solid var(--warn);background:var(--card);padding:8px 12px;margin:8px 0}
+.panes{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;padding:0 24px;align-items:start}
+.board{position:relative;overflow-x:auto;display:flex;gap:44px;padding:4px 4px 16px}
+.board svg{position:absolute;left:0;top:0;pointer-events:none;z-index:2}
+.col{flex:0 0 196px}.col>p{margin:0 0 8px;font-weight:600;font-size:13px}
+.card{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:0;margin:0 0 12px;cursor:pointer;overflow:hidden}
+.card img{display:block;width:100%;height:92px;object-fit:cover;object-position:top;border-bottom:1px solid var(--line)}
+.card div{padding:6px 9px 8px}.card b{display:block;font-size:14px;line-height:1.35}
+.card small{color:var(--sub);display:block;line-height:1.4}
+.card.on{outline:3px solid var(--accent)}.board.picked .card:not(.on):not(.near){opacity:.38}
+.tag{display:inline-block;font-size:12px;border-radius:4px;padding:0 6px;margin:4px 4px 0 0;background:var(--soft)}
+.tag.warn{background:none;border:1px solid var(--warn);color:var(--warn)}
+aside.detail{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 16px}
+.shots{display:grid;grid-template-columns:3fr 1fr;gap:8px;align-items:start}.shots img{width:100%;border:1px solid var(--line);display:block}
+.shots span{font-size:12px;color:var(--sub)}
+ul{margin:4px 0;padding-left:18px}li{margin:2px 0}
+a{color:var(--accent)}button.link{font:inherit;color:var(--accent);background:none;border:0;padding:0;text-align:left;text-decoration:underline;cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.lists{padding:20px 24px 48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px;align-items:start}
+.lists section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 16px}
+select{font:inherit;max-width:100%}summary{cursor:pointer}
+@media(max-width:900px){.panes{grid-template-columns:minmax(0,1fr)}aside.detail{position:static;max-height:none}}
+</style>
+</head>
+<body>
+<header class="top"><h1 id="title"></h1><div class="sub" id="sub"></div><div id="notices"></div></header>
+<div class="panes">
+  <main><h2>画面のまとまりと、入口からの近さ</h2>
+    <p class="sub">似た画面は 1 枚にまとめています。選ぶと、画像と行き来できる先が出ます。</p>
+    <div class="board" id="board"></div></main>
+  <aside class="detail" id="detail" aria-live="polite" aria-label="選んだ画面"></aside>
+</div>
+<div class="lists" id="lists"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k !== null && k !== '')); return e; };
+const name = url => D.names[url] || short(url);
+const short = url => { try { const u = new URL(url); return u.origin === new URL(D.site).origin ? decodeURI(u.pathname + u.search) : url; } catch { return url; } };
+const outside = (url, text) => /^https?:/.test(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: text || short(url) }) : text || url;
+const groupOf = {}; D.groups.forEach((g, i) => g.urls.forEach(u => groupOf[u] = i));
+const REGION = { header: 'ヘッダー', nav: 'メニュー', main: '本文', aside: '横の欄', footer: 'フッター' };
+const list = (items, render, limit = 8) => {
+  const ul = el('ul'); items.slice(0, limit).forEach(i => ul.append(el('li', {}, ...[render(i)].flat())));
+  if (items.length <= limit) return ul;
+  const more = el('ul'); items.slice(limit).forEach(i => more.append(el('li', {}, ...[render(i)].flat())));
+  return el('div', {}, ul, el('details', {}, el('summary', { textContent: `残り ${items.length - limit} 件` }), more));
+};
+const jump = url => url in groupOf ? el('button', { type: 'button', className: 'link', textContent: name(url), onclick: () => pick(groupOf[url], url) }) : outside(url);
+const problems = p => { const v = Object.values(p.views); return [
+  v.some(x => x.overflow_x) && '横スクロールが出る', p.errors.length && `エラー ${p.errors.length} 件`,
+  p.dead_end && !p.embedded && '行き止まり', p.embedded && '埋め込み'].filter(Boolean); };
+
+$('title').textContent = `${new URL(D.site).host} の地図`; document.title = $('title').textContent;
+const opened = Object.keys(D.pages).length;
+$('sub').textContent = `${D.found} ページを見つけ、${opened} ページを開きました。画面の種類は ${D.groups.length} つです。範囲: ${D.scope}（実行 ${D.run}、${D.seconds} 秒）`;
+const notices = [...D.warnings];
+if (D.status !== 'done') notices.unshift(`途中で止まっています: ${D.reason}`);
+if (D.limited) notices.unshift(`上限の ${D.settings.max_pages} ページに達したので、まだ開いていない画面があります。`);
+notices.forEach(t => $('notices').append(el('p', { className: 'notice', textContent: t })));
+
+const board = $('board'), cards = [];
+const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('aria-hidden', 'true');
+const columns = [...new Set(D.groups.map(g => g.depth))];
+columns.forEach(depth => {
+  const col = el('div', { className: 'col' }, el('p', { textContent: depth === null ? 'リンクが見つからない' : depth === 0 ? '入口' : `${depth} 回の移動` }));
+  D.groups.forEach((g, i) => {
+    if (g.depth !== depth) return;
+    const first = D.pages[g.urls[0]];
+    const body = el('div', {}, el('b', { textContent: g.name }), el('small', { textContent: g.urls.length > 1 ? `${g.label} など` : short(g.urls[0]) }));
+    if (g.urls.length > 1) body.append(el('span', { className: 'tag', textContent: `${g.urls.length} ページ（${g.opened} ページを確認）` }));
+    if (!first) body.append(el('span', { className: 'tag warn', textContent: g.states.includes('broken') ? '開けない' : g.states.includes('auth') ? 'ログインが必要' : g.states.includes('error') ? '開けない' : '未確認' }));
+    new Set(g.urls.filter(u => D.pages[u]).flatMap(u => problems(D.pages[u]))).forEach(t => body.append(el('span', { className: t === '埋め込み' ? 'tag' : 'tag warn', textContent: t.replace(/ \d+ 件/, '') })));
+    const card = el('button', { type: 'button', className: 'card', onclick: () => pick(i) });
+    if (first && first.views.desktop) card.append(el('img', { src: `${D.images}/${first.id}/desktop.jpg`, alt: '', loading: 'lazy' }));
+    card.append(body); cards[i] = card; col.append(card);
+  });
+  board.append(col);
+});
+board.append(svg);
+
+const common = new Set(D.common);
+let current = null;
+function pick(i, url) {
+  current = i;
+  const g = D.groups[i], page = url || g.urls[0], p = D.pages[page];
+  cards.forEach((c, j) => { c.classList.toggle('on', j === i); c.classList.remove('near'); c.setAttribute('aria-pressed', j === i); });
+  board.classList.add('picked');
+  drawEdges();
+  const box = $('detail'); box.replaceChildren(el('h2', { textContent: name(page) })); box.scrollTop = 0;
+  if (g.urls.length > 1) {
+    const select = el('select', { ariaLabel: 'このまとまりのページ', onchange: e => pick(i, e.target.value) });
+    g.urls.forEach(u => select.append(el('option', { value: u, textContent: (D.pages[u] ? '' : '（未確認）') + name(u), selected: u === page })));
+    box.append(select);
+  }
+  box.append(el('p', { className: 'sub' }, outside(page)));
+  if (!p) { box.append(el('p', { textContent: 'このページは開いていません。' })); return; }
+  problems(p).forEach(t => box.append(el('span', { className: t === '埋め込み' ? 'tag' : 'tag warn', textContent: t })));
+  const shots = el('div', { className: 'shots' });
+  for (const [view, label] of [['desktop', 'PC 幅'], ['mobile', 'スマホ幅']]) if (p.views[view])
+    shots.append(el('div', {}, el('span', { textContent: label }), el('a', { href: `${D.images}/${p.id}/${view}-full.jpg`, target: '_blank', title: 'ページ全体の画像を開く' }, el('img', { src: `${D.images}/${p.id}/${view}.jpg`, alt: `${label}の画面` }))));
+  if (shots.children.length) box.append(el('h3', { textContent: '最初の 1 画面（選ぶと全体）' }), shots);
+  const inside = p.links.filter(l => l.to in groupOf && l.to !== page);
+  const own = Object.values(inside.filter(l => !common.has(l.to)).reduce((all, l) => {
+    const same = all[l.to] ??= { ...l, texts: new Set() };
+    same.texts.add(l.text || '表示名なし'); if (l.first_view && !same.first_view) Object.assign(same, { first_view: true, visible: true, region: l.region });
+    return all;
+  }, {}));
+  box.append(el('h3', { textContent: `ここから行ける先（共通メニューを除く ${own.length} 件）` }));
+  box.append(own.length ? list(own, l => [jump(l.to), ` 「${[...l.texts].join('」「')}」 ${REGION[l.region]}${l.kind === 'frame' ? '・埋め込み' : l.visible ? (l.first_view ? '' : '・下の方') : '・隠れている'}`]) : el('p', { textContent: 'ありません。' }));
+  box.append(el('h3', { textContent: `ここへ来られるページ（${p.from.length} 件）` }), p.from.length ? list(p.from, jump, 5) : el('p', { textContent: '開いたページの中にはありません。' }));
+  if (p.states.length) box.append(el('h3', { textContent: 'リンクでない操作' }), el('p', { textContent: p.states.join('、') }));
+  if (p.errors.length) box.append(el('h3', { textContent: '読み込み中のエラー' }), list(p.errors, e => `${e.text} ${e.url}`, 3));
+  for (const [view, label] of [['desktop', 'PC 幅'], ['mobile', 'スマホ幅']]) if (p.views[view] && p.views[view].overflow_x)
+    box.append(el('p', { textContent: `${label}で横に ${p.views[view].overflow_x}px はみ出しています。${p.views[view].overflowing.join('、')}` }));
+  if (matchMedia('(max-width:900px)').matches) box.scrollIntoView();
+}
+function drawEdges() {
+  svg.replaceChildren();
+  svg.setAttribute('width', board.scrollWidth); svg.setAttribute('height', board.scrollHeight);
+  if (current === null) return;
+  const label = D.groups[current].label, index = Object.fromEntries(D.groups.map((g, i) => [g.label, i]));
+  const at = c => { const b = board.getBoundingClientRect(), r = c.getBoundingClientRect(); return { l: r.left - b.left + board.scrollLeft, r: r.right - b.left + board.scrollLeft, y: r.top - b.top + 22 }; };
+  for (const [a, b] of D.edges) {
+    if (a !== label && b !== label) continue;
+    const other = index[a === label ? b : a]; cards[other].classList.add('near');
+    if (a !== label || D.groups[other].urls.every(u => common.has(u))) continue;
+    const s = at(cards[current]), t = at(cards[other]), forward = t.l > s.l, x1 = forward ? s.r : s.l, x2 = forward ? t.l : t.r, bend = forward ? 26 : -26;
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', `M${x1},${s.y} C${x1 + bend},${s.y} ${x2 - bend},${t.y} ${x2},${t.y}`);
+    path.setAttribute('style', 'fill:none;stroke:var(--accent);stroke-width:2'); svg.append(path);
+    const dot = document.createElementNS(svg.namespaceURI, 'circle'); dot.setAttribute('cx', x2); dot.setAttribute('cy', t.y); dot.setAttribute('r', 4); dot.setAttribute('style', 'fill:var(--accent)'); svg.append(dot);
+  }
+}
+addEventListener('resize', drawEdges); addEventListener('load', drawEdges);
+
+const section = (title, note, ...body) => $('lists').append(el('section', {}, el('h2', { textContent: title }), note ? el('p', { className: 'sub', textContent: note }) : '', ...body));
+const from = urls => urls.length ? [' ← ', jump(urls[0]), urls.length > 1 ? ` ほか ${urls.length - 1} 件` : ''] : [];
+if (D.common.length) section('共通メニュー', 'ほとんどのページから行ける先です。図の線からは除いています。', list(D.common, jump, 20));
+if (D.broken.length) section(`壊れたリンク（${D.broken.length} 件）`, '', list(D.broken, b => [outside(b.url), ` ${b.status}`, ...from(b.from)]));
+if (D.moved.length) section(`別のページへ移る URL（${D.moved.length} 件）`, '存在しないページをトップへ戻すサイトでは、ここに壊れたリンクが混ざります。', list(D.moved, m => [outside(m.url), ' → ', jump(m.to), ...from(m.from)]));
+const dead = Object.keys(D.pages).filter(u => D.pages[u].dead_end && !D.pages[u].embedded);
+if (dead.length) section(`行き止まり（${dead.length} 件）`, '範囲の中の、ほかのページへのリンクが無い画面です。', list(dead, jump));
+if (D.has_sitemap) section(`どこからもリンクされていないページ（${D.orphans.length} 件）`, 'sitemap.xml にあり、開いたページにはリンクが無かったものです。', D.orphans.length ? list(D.orphans, jump) : el('p', { textContent: 'ありません。' }));
+if (D.failed.length) section(`開けなかったページ（${D.failed.length} 件）`, '', list(D.failed, f => [outside(f.url), f.state === 'auth' ? ' ログインが必要' : ` ${f.reason}`]));
+const missing = [];
+if (D.unopened.length) missing.push(el('h3', { textContent: `見つけたが開いていないページ（${D.unopened.length} 件）` }), list(D.unopened, u => outside(u, name(u)), 5));
+const skipped = Object.entries(D.skipped);
+if (skipped.length) missing.push(el('h3', { textContent: `たどらなかった URL（${skipped.length} 件）` }), list(skipped, ([u, why]) => `${short(u)}（${why}）`, 5));
+const external = Object.entries(D.external);
+if (external.length) missing.push(el('h3', { textContent: `範囲の外へのリンク（${external.length} 件）` }), list(external, ([u, t]) => outside(u, t || short(u)), 5));
+const files = Object.entries(D.files).filter(([, f]) => !(f.status >= 400));
+if (files.length) missing.push(el('h3', { textContent: `ファイル（${files.length} 件）` }), list(files, ([u, f]) => `${short(u)}（${f.status || '状態は未確認'}）`, 5));
+const states = Object.entries(D.pages).filter(([, p]) => p.states.length);
+missing.push(el('h3', { textContent: 'リンクに現れない移動' }), el('p', { textContent: `ボタンやフォームの先の画面は見ていません。${states.length} ページに操作があります。${D.hash_routes ? `「#」で切り替わる画面へのリンクも ${D.hash_routes} 件ありました。` : ''}` }));
+if (states.length) missing.push(list(states, ([u, p]) => [jump(u), `: ${p.states.slice(0, 5).join('、')}${p.states.length > 5 ? ' など' : ''}`], 5));
+section('見ていないもの', '', ...missing);
+if (D.groups.length) pick(0);
+</script>
+</body>
+</html>

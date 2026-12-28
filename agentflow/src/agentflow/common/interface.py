@@ -78,6 +78,8 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     - protected_paths: 書き換え・読み取りをさせないファイル。pre-deny のコアは事前に拒否する。どのコアでも共通層が事後検査する
     - writable_paths: 書き込みを許す範囲（ファイルか、その下すべてを許すディレクトリ）。None なら制限しない。
       空の tuple はどこにも書かせない。読み取りは制限しない。capabilities.write_scope が True のコアにだけ渡る
+    - readable_paths: 読み取り（検索・一覧を含む）を許す範囲。書き方は writable_paths と同じで、None なら制限しない。
+      capabilities.read_scope が True のコアにだけ渡る
     - timeout_seconds は共通層が強制するので、コアは見なくてよい
     - log_dir: ログディレクトリ（agent.jsonl の親）。コアが専用 home など自分の記録を置くときはこの下に置く
       （common.paths.core_home(request.log_dir, "<name>_home")）。None なら既定のログディレクトリ
@@ -99,6 +101,7 @@ class AgentRequest(Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
     provider: ProviderT | None = None
     protected_paths: tuple[Path, ...] = ()
     writable_paths: tuple[Path, ...] | None = None
+    readable_paths: tuple[Path, ...] | None = None
     timeout_seconds: float | None = None
     on_event: Callable[[AgentEvent], None] | None = None
     log_dir: Path | None = None
@@ -157,6 +160,7 @@ class CoreCapabilities:
     - protection: "pre-deny" はフック等で保護ファイルへのアクセスを事前に拒否できる。"post-check" は共通層の事後検査だけ
     - system_prompt: "native" は SDK にシステムプロンプトを渡せる。"prepend" は共通層がプロンプトの先頭に入れる
     - write_scope: request.writable_paths の外への書き込みを事前に拒否できるか。False のコアに指定すると共通層がエラーにする
+    - read_scope: request.readable_paths の外の読み取りを事前に拒否できるか。扱いは write_scope と同じ
     - tool_guidance: ワークフローがプロンプトに足してよい、そのコア向けのツールの使い方（1〜2 行。空でもよい）
     - ask: request.ask の MCP サーバーをエージェントに渡せるか。False のコアに指定すると共通層がエラーにする
     - full_access: access="full" に対応するか。False のコアに指定すると、黙って狭い権限で動かさず共通層がエラーにする
@@ -168,6 +172,7 @@ class CoreCapabilities:
     system_prompt: Literal["native", "prepend"]
     tool_guidance: str = ""
     write_scope: bool = False
+    read_scope: bool = False
     ask: bool = False
     full_access: bool = False
     answer_schema: bool = False
@@ -225,6 +230,7 @@ class Core(ABC, Generic[ConfigT, ProviderT, LimitsT, OptionsT]):
       得られなければ answer_error に理由を入れ、それだけを理由に status を failed にしない
     - capabilities.protection == "pre-deny" なら request.protected_paths へのアクセスを事前に拒否する
     - capabilities.write_scope なら request.writable_paths の外への書き込みを事前に拒否する（読み取りは許す）
+    - capabilities.read_scope なら request.readable_paths の外の読み取り・検索を事前に拒否する
     - capabilities.ask なら request.ask の MCP サーバーを渡し、呼び出しを ask.timeout_seconds まで待つ。
       許可するのはこのツールだけで、ほかのツールの権限は変えない
     - capabilities.system_prompt == "native" なら request.system_prompt を SDK に渡す（"prepend" なら常に None が来る）

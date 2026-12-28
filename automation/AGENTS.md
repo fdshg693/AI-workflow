@@ -8,7 +8,8 @@
 | ----------------------------- | ------------------------------------------------------------------------------------------ |
 | `automation/runner/`          | `CommandSpec` の解決、シェルなしの同期実行、出力の中継・保存。結果の解釈は呼び出し側が扱う |
 | `automation/triggers/<name>/` | いつ・何を契機に、どのトリガー値でコマンドを起動するか                                     |
-| `automation/cli.py`           | トリガーごとの Typer を `automation <name> …` に束ねるだけ                                 |
+| `automation/cli.py`           | トリガーごとの Typer を `automation <name> …` に束ね、`init` を足す                        |
+| `automation/setup.py`         | `automation init`。見本を写すだけで、同期はしない                                          |
 
 - `runner` は automation の他のモジュールを import しない。各トリガーは `runner` と自分自身だけを import し、トリガー同士は import しない。`tests/test_import_boundaries.py` が AST で検査する。
 - 実行内容（アクション）はトリガーから import せず、`command` の argv として起動する。
@@ -21,13 +22,20 @@
 - `cwd` の既定は設定 YAML のあるディレクトリ。相対 `cwd` もそこを基準にする。実行ファイルにディレクトリを含む相対パスを指定した場合は `cwd` 基準、ファイル名だけなら実行環境が検索する。
 - `timeout_seconds` は任意の正の秒数。タイムアウト時は子プロセスをまとめて終了し、その時点までの標準出力と標準エラーを返す。ISSUE トリガーの route では必須。
 
+## 設定の場所
+
+- **設定は自動で探さない。** どのコマンドも YAML のパスを必ず受け取る。`sync` は YAML に無い登録を消すので、違う YAML を拾うと、動いているジョブが消える。
+- 別の環境では `automation init` が `~/.config/automation/timer.yaml` を作る。ほかの標準の場所（`~/.config/automation/`・clone の `config/`）に `timer.yaml` があれば知らせる。
+- 見本の記録とログの場所は、YAML と同じフォルダの `data/` の下にする。`../data` のように外を指すと、`~/.config/` に写したときに無関係なフォルダへ書く。clone の中では `.gitignore` の `data/` が効く。
+
 ## 時刻トリガー（`automation timer`）
 
 設定は `config/timer.yaml`（見本は [timer.example.yaml](config/timer.example.yaml)、実ファイルは gitignore 済み）。公開するトリガー値は `job_name`（ジョブ名）と `started_at`（`run` の起動時刻、UTC の ISO 8601）。
 
 ```yaml
-history_dir: ../data/timer # 省略可。既定は timer-history。相対パスは YAML のフォルダ基準
+history_dir: data/timer # 省略可。既定は timer-history。相対パスは YAML のフォルダ基準
 keep_runs: 100 # 省略可。ジョブごとに残す回数
+extra_path: ["~/.local/bin"] # 省略可。ジョブと on_change の PATH の先頭に加える。絶対パスか ~/ で始まるパス
 on_change: # 省略可。ジョブが失敗に変わったときと直ったときに起動する（CommandSpec）
   command: ["/path/to/notify", { trigger: job_name }, { trigger: event }]
 jobs:
@@ -53,6 +61,7 @@ jobs:
 
 - `sync` は有効なジョブを OS のスケジューラーへ登録し、無効にしたジョブや YAML から外したジョブを登録解除する。同期には、その環境で管理する全ジョブを含む YAML を使う。スケジューラーは同期時の Python と YAML を絶対パスで参照し、`python -I -m automation.cli timer run -- <YAML> <ジョブ名>` を起動する（macOS は `--launch-agent`、Windows は `--scheduled` が `--` の前に付く）。移動後は再同期する。
 - `run` は起動のたびに YAML を読み直す。コマンド・引数・`cwd`・タイムアウトの編集は次回起動から反映され、時刻・周期・登録の変更は `sync` で反映する。終了コードは子プロセスの値、起動・設定エラーは 1、タイムアウトは 124、シグナル n による終了は 128+n、無効・削除済みジョブのスキップは 0。
+- `extra_path` は OS の登録に入れず、`run` のたびに YAML から足す。登録の内容を変えると、launchd と systemd の照合に触り、再同期も要るため。実行ファイルの検索にも効くよう、`runner` が自分の PATH を実行の間だけ変える（Windows の検索は、子に渡す環境ではなく親の PATH を見る）。
 - Windows は `schtasks.exe` で `\Automation\<name>` 配下を管理する。登録内容を照会しないため、有効なジョブは同期のたびに `/F` で上書きする。1 件の失敗では止めずに残りを適用する。
 - macOS はログインユーザーの `gui/<uid>` に登録する。plist は `~/Library/LaunchAgents/com.fdshg693.automation.timer.<hash>.plist`、出力は `~/Library/Logs/automation/`。ジョブ名に基づくラベル、plist の管理形式、ロード済みサービスの登録元を検証して操作対象を決める。同期はロックファイルで直列化し、1 件の失敗で止める。途中で残った未ロードの plist は次の同期で修復する。
 - Linux（WSL を含む）は systemd のユーザーインスタンス（`systemctl --user`）に登録する。ユニットは `~/.config/systemd/user/automation-timer-<hash>.service` と `.timer`（`<hash>` はジョブ名の SHA-256）、出力は journald。`.service` の管理形式（`ExecStart=` の起動引数）と、読み込み元（`FragmentPath`）が置いたファイルであることを検証して操作対象を決める。差分は生成したユニットファイルの内容との比較で決める。`daily`/`weekly` は `Persistent=true`。削除時は状態ファイル `~/.local/share/systemd/timers/stamp-<unit>.timer` も消す。同期はロックファイルで直列化し、1 件の失敗で止める。途中で残ったユニットは次の同期で修復する。root での実行と、ユーザーマネージャーに接続できない環境は拒否する。

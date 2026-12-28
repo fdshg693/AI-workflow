@@ -337,7 +337,7 @@ def test_run_enables_sigterm_handling_only_for_launch_agent(
         plist = plistlib.loads(build_plist(job, path, tmp_path / "logs"))
         argv = plist["ProgramArguments"][4:]
 
-    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm):
+    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm, extra_path=()):
         assert argv == job.command
         assert cwd == tmp_path.resolve()
         assert timeout_seconds == 1

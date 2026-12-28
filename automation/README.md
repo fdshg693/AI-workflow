@@ -2,11 +2,41 @@
 
 トリガーを契機に、設定したコマンドを共通ランナーで実行する。現在のトリガーは時刻（`automation timer`）と GitHub ISSUE（`automation issue`）。設計と設定項目は [AGENTS.md](AGENTS.md) を参照する。
 
-`automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>`、macOS のログインユーザーの LaunchAgent、Linux（WSL を含む）の systemd のユーザーインスタンス（`systemctl --user`）のタイマーに登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。同期にはその環境で管理する全ジョブを含む YAML を使う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
+`automation timer sync` は YAML の有効ジョブを Windows タスクスケジューラの `\Automation\<name>`、macOS のログインユーザーの LaunchAgent、Linux（WSL を含む）の systemd のユーザーインスタンス（`systemctl --user`）のタイマーに登録する。無効化したジョブや YAML から外したジョブは次の同期で登録解除される。**同期に使う YAML は、端末に 1 つだけにする。** リポジトリごとに YAML を作って同期すると、互いのジョブの登録を消し合う。スケジューラーは `automation timer run` を通して設定を読み直し、対象ジョブを一度実行する。
+
+## 別のリポジトリで使う
+
+一度だけ入れると、どのフォルダでも `automation` で動く。次は、どのフォルダで実行してもよい（`skill-tools` が、設定にある AI の clone から入れる）。
+
+```sh
+skill-tools tools install automation
+automation init          # ~/.config/automation/timer.yaml を見本から作る
+```
+
+- `skill-tools` が無ければ、AI の clone（`workflow/` を含むアンブレラ）のルートで `uv tool install --editable workflow/automation` を実行しても同じ。使い方のスキルは `skill-tools skills install automation-cli` で入る。
+- 設定は自動では探さない。どのコマンドにも YAML のパスを渡す。違う YAML を拾って同期すると、動いているジョブの登録が消えるため。
+- `init` は見本を写すだけで、登録はしない。既に `timer.yaml` があれば、上書きせずに止まる。`automation init <フォルダ>` で置き場所を選べる。`XDG_CONFIG_HOME` があれば、`~/.config` の代わりにその下に作る。
+- 見本のジョブはすべて無効。ジョブを書き、`automation timer run <YAML> <ジョブ名>` で 1 回動かし、`automation timer sync <YAML> --dry-run` で登録の変化を確かめてから `sync` する。
+- 登録には、`sync` を実行した Python の場所が入る。アンブレラの `uv run` で登録した端末が、入れた `automation` に乗り換えるには、同じ YAML で一度 `automation timer sync` し直す。以後は両方から同期しない。
+- コードは clone のものをそのまま使うので、clone は消さない。この README の `uv run --locked automation …` は、`automation …` に読み替える。
+
+### スケジューラーからの PATH を補う
+
+macOS と Linux のスケジューラーから起動すると、PATH は `/usr/bin:/bin:/usr/sbin:/sbin` だけになる。`~/.local/bin` や Homebrew のコマンド（`gh`・`docker` など）を、ジョブやその子プロセスが使うなら、YAML のトップレベルに書く。
+
+```yaml
+extra_path:
+  - ~/.local/bin
+  - /opt/homebrew/bin
+```
+
+- 全ジョブと `on_change` の PATH の先頭に加わる。手動の `timer run` でも同じ。
+- 書けるのは絶対パスか `~/` で始まるパス。1 要素に 1 フォルダ。無いフォルダを書いてもエラーにならない。
+- 起動のたびに読むので、書き換えても再同期は要らない。
 
 ## 設定と手動実行
 
-アンブレラのルートで `uv sync --locked` を実行し、初回は [timer.example.yaml](config/timer.example.yaml) を `config/timer.yaml` にコピーする。設定例のジョブを使う場合は、実行ファイルなどのパスを編集して対象だけを有効にする。
+アンブレラのルートで `uv sync --locked` を実行し、初回は [timer.example.yaml](config/timer.example.yaml) を `config/timer.yaml` にコピーする（端末に `~/.config/automation/timer.yaml` が既にあれば、作らずにそれを使う）。設定例のジョブを使う場合は、実行ファイルなどのパスを編集して対象だけを有効にする。
 
 ```powershell
 $jobs = 'workflow/automation/config/timer.yaml'
@@ -88,7 +118,7 @@ uv run --locked automation timer list "$jobs"
 単体 clone のルートでは、`jobs=automation/config/timer.yaml` とし、`uv run --project automation automation timer …` で実行する。`sync --dry-run` で作成・更新・修復・削除の対象を確認してから同期する。`list` は登録済みの plist とロード状態、YAML から外れて次回削除される登録を表示する。別の YAML を使って同期すると、そこに含まれない既存ジョブが削除対象になる。
 
 - plist は `~/Library/LaunchAgents/com.fdshg693.automation.timer.<hash>.plist` に置かれ、GUI ログインでロードされる。ログアウトや電源オフ中の実行は繰り越さない。
-- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。`launchd` の標準 PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。Homebrew などのツールには実行ファイルの絶対パスを指定する。
+- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。`launchd` の標準 PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。Homebrew などのツールには実行ファイルの絶対パスを指定するか、[`extra_path`](#スケジューラーからの-path-を補う) を書く。
 - `daily` と `weekly` は macOS のローカル時刻で発火し、スリープ中に予定された回は復帰時にまとめて起動する。タイムゾーンの切り替わりや、夏時間の移行で欠落・重複する時刻の実行は保証しない。
 - `interval` は 1〜71,582,788 分。初回ロード・再ロード時は指定周期が経過してから初回発火する。スリープ中や実行中の回は繰り越さない。変更のないロード済みジョブは再同期しても再ロードされない。
 - 標準出力と標準エラーは `~/Library/Logs/automation/<label>.stdout.log` と `<label>.stderr.log` に保存される。登録解除後もログは残る。
@@ -132,7 +162,7 @@ uv run --locked automation timer list "$jobs"
 - 前提: WSL では `/etc/wsl.conf` の `[boot]` に `systemd=true` が要る（`wsl --install` で入れた Ubuntu は既定で有効）。ログインしていない間もタイマーを動かすには `loginctl enable-linger "$USER"` を実行する。linger はユーザーマネージャーをログインなしで起動・維持するだけで、WSL を起こし続けはしない。
 - WSL では、WSL が動いている間だけ発火する。systemd のタイマーは WSL を起こし続けず、シェルや Windows から起動したプロセスが全部終わると、既定 15 秒（`.wslconfig` の `instanceIdleTimeout`）でディストリビューションが止まる。Windows の起動だけでは WSL は起動しない。
 - ユニットは `~/.config/systemd/user/automation-timer-<hash>.service` と `.timer` に置かれる。`<hash>` はジョブ名の SHA-256。`sync` は `daemon-reload` のあと `.timer` を `enable --now` する。同期は `~/.local/state/automation/timer-sync.lock` で直列化し、1 件の失敗で止める。途中で残ったユニット（`.service` だけ、reload 前など）は次の同期で修復する。
-- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。ユニットの PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。mise や uv で入れたツールには実行ファイルの絶対パスを指定する。
+- スケジューラーは同期時の Python と YAML を絶対パスで参照する。環境を作り直したり、YAML を移動したりしたら、移動先から再同期する。ユニットの PATH は `/usr/bin:/bin:/usr/sbin:/sbin`。mise や uv で入れたツールには実行ファイルの絶対パスを指定するか、[`extra_path`](#スケジューラーからの-path-を補う) を書く。
 - `daily` と `weekly` はローカル時刻の `OnCalendar=` で発火し、`Persistent=true` を付ける。電源オフや WSL の停止で逃した回は、次にタイマーが起動したときに 1 回だけ実行する（何回逃しても 1 回）。新しく登録したジョブで過去の回を追い実行することはない。
 - `interval` は 1 分以上。有効化から指定周期が経過して初回発火し、以後は前回の起動から周期ごとに発火する。更新・修復・WSL の再起動のたびに周期の起点がずれる。実行が周期より長いと回を重ねず、終了直後に 1 回起動する。停止中に逃した回は繰り越さない。
 - 出力は journald に保存される（履歴のログにも同じ内容が残る）。`journalctl --user -u automation-timer-<hash>.service` で見る。
@@ -254,7 +284,7 @@ GUI ログイン中の対象ユーザーで、`uv run --locked automation timer 
 | `[execution]` の `command`（任意のコマンド）                                                                                             | 対応する route の `command`                                     | 省略時の既定 worker は持たない。使うコマンドは route に明示する                                                                                                                                                                                                                                                  |
 | `[github]` `allowed_logins`                                                                                                              | `allowed_logins`                                                | 同じ意味。空なら collaborator と照合する                                                                                                                                                                                                                                                                         |
 | `[limits]` `max_issues_per_cycle`                                                                                                        | `max_issues_per_cycle`（トップレベル）                          | 同じ意味。起動前の認可で飛ばした ISSUE は数えない                                                                                                                                                                                                                                                                |
-| `[paths]` `state_db_path`・`log_dir`                                                                                                     | `state_db_path`・`log_dir`                                      | 相対パスは設定 YAML のあるディレクトリ基準。見本の `../data/state.db`・`../data/logs` は `workflow/automation/data/` を指す                                                                                                                                                                                      |
+| `[paths]` `state_db_path`・`log_dir`                                                                                                     | `state_db_path`・`log_dir`                                      | 相対パスは設定 YAML のあるディレクトリ基準。見本の `data/state.db`・`data/logs` は、設定を `workflow/automation/config/` に置けば `workflow/automation/config/data/` を指す                                                                                                                                      |
 | `issue-agent/config.toml` の `[models]`・`[limits]`（`max_turns`・`agent_timeout_seconds`・`max_budget_usd`）・`[paths]` `worktree_root` | `issue-to-pr/config.toml`（同名の節）                           | 同じ値を使える。既定の `worktree_root`（`../../../ai-worktrees`）は新しい深さでアンブレラの親の `ai-worktrees` に解決する                                                                                                                                                                                        |
 | `[limits]` `worker_timeout_seconds`                                                                                                      | `issue-to-pr/config.toml` の `[limits]` `total_timeout_seconds` | 名前だけ変わる。route の `timeout_seconds` はこれより長くする                                                                                                                                                                                                                                                    |
 | `issue-agent/.env`（`ANTHROPIC_API_KEY`）                                                                                                | `workflow/issue-to-pr/.env`                                     | 内容をそのまま移す。どちらも gitignore 済みで、Git には載らない                                                                                                                                                                                                                                                  |
@@ -269,8 +299,8 @@ GUI ログイン中の対象ユーザーで、`uv run --locked automation timer 
 
 ### 状態とログ
 
-- `state.db`: 旧 `workflow/schedule/issue-agent/data/state.db` を `workflow/automation/data/state.db` にコピーする。移動はしない。スキーマは変えていないので、`automation issue attempts show` で既存の試行記録がそのまま見える。ISSUE 番号がキーなので、対象リポジトリごとに DB を分ける。
-- `logs/`: 旧 `workflow/schedule/issue-agent/data/logs/` を `workflow/automation/data/logs/` にコピーする。`state.db` の `log_file` 列には旧ログの絶対パスが入っているため、旧ログは消さずに残す。新しいログは新しい `log_dir` に保存される。
+- `state.db`: 旧 `workflow/schedule/issue-agent/data/state.db` を `workflow/automation/config/data/state.db`（設定の `state_db_path`）にコピーする。移動はしない。スキーマは変えていないので、`automation issue attempts show` で既存の試行記録がそのまま見える。ISSUE 番号がキーなので、対象リポジトリごとに DB を分ける。
+- `logs/`: 旧 `workflow/schedule/issue-agent/data/logs/` を `workflow/automation/config/data/logs/`（設定の `log_dir`）にコピーする。`state.db` の `log_file` 列には旧ログの絶対パスが入っているため、旧ログは消さずに残す。新しいログは新しい `log_dir` に保存される。
 - 旧版へ戻す場合に備え、旧の `data/` は移行が終わるまで消さない。
 
 ### 旧登録の確認と削除
@@ -312,7 +342,7 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 1. 新構成の全ジョブを `enabled: false` にして `automation timer sync` で登録解除する。起動済みの処理（`issue-to-pr` や子プロセス）が終わったことを確認する。
 2. `workflow/` を旧リビジョンに切り替える。旧リビジョンは `f9390fd^`（`schedule/ai-schedule` と `schedule/issue-agent` が旧の形で残っている最後のコミット）。
-3. 1 の時点で控えた旧の設定（`jobs.yaml`・`config.toml`・`.env`）を戻す。状態は控えではなく**最新の** `workflow/automation/data/state.db` を旧の `schedule/issue-agent/data/state.db` にコピーする。切替後に増えた試行記録を旧版でも使い、同じ ISSUE の二重処理を防ぐため。ログも同様に新しいものを戻す。
+3. 1 の時点で控えた旧の設定（`jobs.yaml`・`config.toml`・`.env`）を戻す。状態は控えではなく**最新の**記録（設定の `state_db_path`）を旧の `schedule/issue-agent/data/state.db` にコピーする。切替後に増えた試行記録を旧版でも使い、同じ ISSUE の二重処理を防ぐため。ログも同様に新しいものを戻す。
 4. 旧版で `uv run --locked ai-schedule sync <旧 jobs.yaml>` を実行し、`ai-schedule list` で旧ジョブが登録されたことを確認する。旧ジョブが起動することも確認する。
 
 ## macOS での確認手順

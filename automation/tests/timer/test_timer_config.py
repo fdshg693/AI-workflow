@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,8 @@ def test_load_config_parses_example() -> None:
     config = load_config(Path(__file__).resolve().parents[2] / "config/timer.example.yaml")
     assert config.jobs
     assert not any(job.enabled for job in config.jobs)
+    assert config.history_dir == Path(__file__).resolve().parents[2] / "config/data/timer"
+    assert config.extra_path == []
 
 
 @pytest.mark.parametrize(
@@ -224,3 +227,20 @@ def test_job_command_cannot_use_on_change_values(tmp_path: Path) -> None:
     }
     with pytest.raises(ValidationError):
         load_config(write(tmp_path / "jobs.yaml", yaml.safe_dump({"jobs": [job]})))
+
+
+def test_load_config_expands_home_in_extra_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    text = yaml.safe_dump({"extra_path": ["~/.local/bin", str(tmp_path / "bin")]})
+    config = load_config(write(tmp_path / "jobs.yaml", text))
+    assert config.extra_path == [tmp_path / ".local/bin", tmp_path / "bin"]
+
+
+@pytest.mark.parametrize(
+    "value", ["bin", "~/bin", ["bin"], ["../bin"], [""], ["~/a" + os.pathsep + "b"]]
+)
+def test_load_config_rejects_invalid_extra_path(tmp_path: Path, value: object) -> None:
+    path = write(tmp_path / "jobs.yaml", yaml.safe_dump({"extra_path": value}))
+    with pytest.raises(ValidationError):
+        load_config(path)

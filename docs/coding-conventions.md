@@ -25,7 +25,7 @@ status: draft
 6. **秘密情報は設定ファイルに書かない。** API キー・トークン・秘密鍵のパスは `.env`（見本は `.env.example`）か環境変数から読む。`config.toml` に秘密情報らしきキー（`*_key`、`*_token`、`*_secret`）があれば読み込み時にエラーで止める。
 7. **`config.toml` が無いときは、黙って見本を読まずにエラーで止める。** メッセージには探したパスと、作り方（`cp config.example.toml config.toml`。`init` があるものは `init`）を出す。
 
-**例外（automation）:** `automation` はモデルを扱わないため、設定を YAML にする（`config/timer.yaml`・`config/github-issue.yaml`、見本はそれぞれ `*.example.yaml`）。モデルを扱う `issue-to-pr` だけが `config.toml` を使う。
+**例外（automation）:** `automation` はモデルを扱わないため、設定を YAML にする（`config/timer.yaml`・`config/github-issue.yaml`、見本はそれぞれ `*.example.yaml`）。モデルを扱う `issue-to-pr` だけが `config.toml` を使う。設定は自動で探さず、必ずパスで受け取る。`timer sync` は YAML に無い登録を消すので、違う YAML を拾うと動いているジョブが消えるため。
 
 Cursor のプランナーが子エージェント用に選ぶモデルは、SDK の利用可能モデル一覧から選ぶためカタログ外も許容する。
 

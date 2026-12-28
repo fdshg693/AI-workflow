@@ -36,6 +36,7 @@ def notify(fired: Fired, *, handle_sigterm: bool = False) -> None:
         cwd=resolved.cwd,
         timeout_seconds=resolved.timeout_seconds,
         handle_sigterm=handle_sigterm,
+        extra_path=fired.extra_path,
     )
     error = _error(result, resolved.timeout_seconds)
     if error is not None:

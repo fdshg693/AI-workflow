@@ -229,7 +229,7 @@ def test_stop_request_during_notification_leaves_state_unsent(
     monkeypatch.setattr(timer_cli, "system", lambda: platform)
     handled = []
 
-    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm):
+    def run_command(argv, *, cwd, timeout_seconds, handle_sigterm, extra_path=()):
         handled.append(handle_sigterm)
         return RunResult(returncode=-15, stopped=True)
 
@@ -249,3 +249,29 @@ def test_edit_during_the_run_does_not_change_the_notification(timer: Timer, monk
     monkeypatch.setattr(fire_module, "run_command", edit_then_run)
     timer.run("failed")
     assert timer.events == ["failure"]
+
+
+def test_job_and_on_change_get_extra_path_first(tmp_path: Path) -> None:
+    script = (
+        "import os, sys; print(sys.argv[1], os.environ['PATH'].split(os.pathsep)[0]); sys.exit(3)"
+    )
+    job = {
+        "name": "job",
+        "command": [sys.executable, "-c", script, "job"],
+        "schedule": {"type": "interval", "minutes": 10},
+    }
+    config = tmp_path / "jobs.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "extra_path": [str(tmp_path / "bin")],
+                "on_change": {"command": [sys.executable, "-c", script, "notify"]},
+                "jobs": [job],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(cli.app, ["timer", "run", str(config), "job"])
+    assert result.exit_code == 3
+    assert f"job {tmp_path / 'bin'}" in result.output
+    assert f"notify {tmp_path / 'bin'}" in result.output

@@ -26,6 +26,7 @@ class Fired:
     base_dir: Path
     """設定 YAML のディレクトリ。"""
     history: History
+    extra_path: list[Path]
     recorded: bool = False
     """開始と終了の両方を履歴に書けた。"""
     log_file: Path | None = None
@@ -84,8 +85,11 @@ def fire(
         cwd=resolved.cwd,
         timeout_seconds=resolved.timeout_seconds,
         handle_sigterm=handle_sigterm,
+        extra_path=settings.extra_path,
     )
-    fired = Fired(job, result, started_at, settings.on_change, config.parent, history)
+    fired = Fired(
+        job, result, started_at, settings.on_change, config.parent, history, settings.extra_path
+    )
     return fired if run is None else _record_finish(history, run, fired)
 
 

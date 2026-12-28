@@ -42,8 +42,8 @@ def test_example_loads_and_resolves_paths_against_config_directory() -> None:
     assert config.repo == "AI"
     assert config.allowed_logins == []
     assert config.max_issues_per_cycle == 1
-    assert config.state_db_path == (EXAMPLE.parent / "../data/state.db").resolve()
-    assert config.log_dir == (EXAMPLE.parent / "../data/logs").resolve()
+    assert config.state_db_path == (EXAMPLE.parent / "data/state.db").resolve()
+    assert config.log_dir == (EXAMPLE.parent / "data/logs").resolve()
     assert [route.label for route in config.routes] == ["tool:claude-code", "tool:echo"]
     assert all(route.timeout_seconds > 0 for route in config.routes)
 

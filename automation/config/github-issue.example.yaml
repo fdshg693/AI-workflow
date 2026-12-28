@@ -15,8 +15,8 @@ allowed_logins: []
 max_issues_per_cycle: 1
 
 # 試行記録（SQLite、ISSUE 番号がキー）とコマンドのログ。
-state_db_path: ../data/state.db
-log_dir: ../data/logs
+state_db_path: data/state.db
+log_dir: data/logs
 
 # routes は先頭から順に検索する。1 つの ISSUE に複数のラベルがあれば、先頭に近い route だけが起動する。
 # command の後続要素は固定文字列か {trigger: <名前>}。公開される名前は repository・issue_number・label。

@@ -141,3 +141,20 @@ def test_child_ending_itself_with_sigterm_is_not_a_stop_request() -> None:
     )
     assert result.returncode == -signal.SIGTERM
     assert not result.stopped
+
+
+@pytest.mark.parametrize("path", ["/before", None])
+def test_run_command_prepends_extra_path_only_while_running(monkeypatch, path: str | None) -> None:
+    if path is None:
+        monkeypatch.delenv("PATH")
+    else:
+        monkeypatch.setenv("PATH", path)
+    executable = Path(sys.executable)
+    result = run_command(
+        [executable.name, "-c", "import os; print(os.environ['PATH'])"],
+        extra_path=[executable.parent, Path("/second")],
+    )
+    assert result.launch_error is None
+    expected = [str(executable.parent), str(Path("/second")), *([path] if path else [])]
+    assert result.stdout.decode().strip().split(os.pathsep) == expected
+    assert os.environ.get("PATH") == path

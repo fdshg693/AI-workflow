@@ -66,8 +66,8 @@ type: Plan Step
 
 ## 作業単位
 
-- [ ] `extra_path`
-- [ ] 見本の相対パスと `init`
+- [x] `extra_path`
+- [x] 見本の相対パスと `init`
 - [ ] README・スキル・登録
 - [ ] 別リポジトリの新しいセッションでの試行（`init` → ジョブを 1 つ書く → `timer run` → `timer history` → `sync --dry-run`）と修正
 

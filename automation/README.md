@@ -101,6 +101,9 @@ uv run --locked automation timer sync $jobs
 uv run --locked automation timer list $jobs
 ```
 
+- 登録には `schtasks` の既定の条件を使う。登録したユーザーがログオンしている間だけ動き、バッテリー駆動中は始まらず、電源オフやスリープで逃した回は後から実行しない。
+- 条件は、タスクスケジューラの画面で `\Automation\<name>` を開くと確かめて変えられる。ただし、有効なジョブは `sync` のたびに上書きされ、変えた条件は元に戻る。
+
 ## macOS で登録する
 
 対象ユーザーの GUI ログイン中に、そのユーザーで実行する。アンブレラのルートで次を実行する。

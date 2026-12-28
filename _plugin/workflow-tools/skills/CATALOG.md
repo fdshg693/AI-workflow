@@ -20,6 +20,25 @@ meta:
   version: 1.3.9
 ---
 
+- automation-cli
+---
+name: automation-cli
+description: コマンドを決まった時刻や間隔で自動実行する `automation` CLI の使い方を説明する。Windows タスクスケジューラ・macOS LaunchAgent・Linux（WSL）の systemd タイマーに、1 つの YAML から登録する。「毎朝このスクリプトを動かして」「30 分ごとに実行したい」「定期ジョブが動いていないので調べて」「ジョブが失敗したら知らせてほしい」「定期実行を止めて」と頼まれたとき、`timer sync` で既存の登録が消えないかを確かめたいときに使う。GitHub の ISSUE をきっかけにコマンドを起動できるかの案内も含む。Claude Code の会話内の繰り返しやクラウドの定期実行、cron の直接の編集、automation 自体の改善は対象外。
+# 前提条件: `automation` が PATH 上にあり、timer.yaml が用意済みであること（`skill-tools tools install automation`、`automation init`）。このスキルはインストール・設定の作成は一切行わない
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: automation
+  requires_env: none
+  dependencies: none
+  requires_install: uv tool install --editable workflow/automation
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: automation CLI でコマンドを定期実行し、登録の変化を確かめ、失敗を調べる
+  version: 1.0.0
+---
+
 - site-review-cli
 ---
 name: site-review-cli

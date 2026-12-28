@@ -68,8 +68,15 @@ type: Plan Step
 
 - [x] `extra_path`
 - [x] 見本の相対パスと `init`
-- [ ] README・スキル・登録
-- [ ] 別リポジトリの新しいセッションでの試行（`init` → ジョブを 1 つ書く → `timer run` → `timer history` → `sync --dry-run`）と修正
+- [x] README・スキル・登録
+- [x] 別リポジトリの新しいセッションでの試行（`init` → ジョブを 1 つ書く → `timer run` → `timer history` → `sync --dry-run`）と修正
+
+## 実行中に判明した変更
+
+- 見本の記録とログは、YAML と同じフォルダの `data/` の下にした（`data/timer`・`data/state.db`・`data/logs`）。`automation/.gitignore` の `data/` が `config/data/` にも効くので、clone の中でもコミットされない。
+- `extra_path` は `runner` の `run_command` が受け取り、実行の間だけ自分の PATH を変える。Windows の実行ファイルの検索が親の PATH を見るため。
+- 試行は `claude -p`（sonnet）の新しいセッションで 1 回。導入から `sync --dry-run` まで進んだ。登録（`sync`）とスケジューラーからの起動は、この端末では試していない。macOS と Linux での `extra_path` も実機では未確認。
+- 試行で足りないと分かった、Windows で動く条件（ログオン中・AC 電源）、`XDG_CONFIG_HOME`、Python の選び方を足した。
 
 ## 進め方
 

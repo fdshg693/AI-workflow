@@ -1,5 +1,5 @@
 {
   "name": "workflow-tools",
-  "version": "0.2.0",
-  "description": "Usage skills for the installable workflow CLIs (agentflow-workflows: run coding agents in repeated fresh sessions driven by a TODO file; site-review: map a website with screenshots and review its navigation and design)"
+  "version": "0.3.0",
+  "description": "Usage skills for the installable workflow CLIs (agentflow-workflows: run coding agents in repeated fresh sessions driven by a TODO file; automation: run commands on a schedule; site-review: map a website with screenshots and review its navigation and design)"
 }

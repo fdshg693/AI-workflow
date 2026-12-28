@@ -2,7 +2,7 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここには、この場所で動かすものと、別の環境に入れて使うものの両方を置く。別の環境で使うもの（現在は `agentflow-workflows` と `site-review`）は、`registry/repo-tools.yaml` への登録、clone の外に置ける設定、使い方スキル（[`_plugin/workflow-tools`](_plugin/workflow-tools/README.md)）の 3 つを揃える。揃わないものは、この場所で動かすものとして、その README に書く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
+`tools/` の配布 CLI と違い、ここには、この場所で動かすものと、別の環境に入れて使うものの両方を置く。別の環境で使うもの（現在は `agentflow-workflows`・`automation`・`site-review`）は、`registry/repo-tools.yaml` への登録、clone の外に置ける設定、使い方スキル（[`_plugin/workflow-tools`](_plugin/workflow-tools/README.md)）の 3 つを揃える。揃わないものは、この場所で動かすものとして、その README に書く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
@@ -37,6 +37,8 @@ flowchart LR
 ```
 
 - [automation](automation/README.md) — 時刻トリガー（Windows タスクスケジューラ・macOS LaunchAgent・Linux（WSL）の systemd --user タイマーへの同期と実行）と GitHub ISSUE トリガー（ラベルの検知・認可・試行記録）、両者が使う共通ランナー。旧 `schedule/` からの移行手順と、macOS・Windows・Linux（WSL）の確認項目を含む
+  - 他のリポジトリで使う: `skill-tools tools install automation` のあと、`automation init`。手順は [「別のリポジトリで使う」](automation/README.md#別のリポジトリで使う)
+  - 使い方スキル: [`automation-cli`](_plugin/workflow-tools/skills/automation-cli/SKILL.md)（`skill-tools skills install automation-cli`）
 - [issue-to-pr](issue-to-pr/README.md) — 認可済みの ISSUE 1 件を PR にする Docker worker。ISSUE の監視は持たず、automation の route から起動される
 - [claude-docker](claude-docker/README.md) — Git スナップショットを使い捨て Docker コンテナに渡し、Claude の実行結果と差分を返す
 

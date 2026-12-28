@@ -19,3 +19,23 @@ meta:
   description: agentflow-workflows CLI のワークフロー選択・安全な起動・結果の読み方
   version: 1.3.9
 ---
+
+- site-review-cli
+---
+name: site-review-cli
+description: Web サイトを巡回して画面つきの地図（HTML）を作り、移動の分かりやすさとデザインを AI で評価する `site-review` CLI の使い方を説明する。「このサイトの画面を一覧にして」「サイトの地図を作って」「リンク切れや迷いやすい所を探して」「サイトのデザインを評価して」「指摘を直したので、直ったか確かめて」と頼まれたとき、課金される操作とされない操作を区別したいとき、site-review の終了コードやレポートの読み方に迷うときに使う。決まった操作が動くかのテスト（E2E テスト）と、site-review 自体の改善は対象外。
+# 前提条件: `site-review` と `playwright-cli` が PATH 上にあること（`skill-tools tools install site-review`）。`run` には設定ファイルも要る。このスキルはインストール・設定の作成は一切行わない
+# ANTHROPIC_API_KEY が無ければ claude CLI のログインを使うので、requires_env は none
+# このスキルの設計意図は同階層の README.md 参照（人間のメンテナ向け）
+meta:
+  tag: []
+  requires_repo_tools: site-review
+  requires_env: none
+  dependencies: playwright-cli
+  requires_install: uv tool install --editable workflow/site-review
+  requires_hooks: none
+  requires_skills: none
+  status: experimental
+  description: site-review CLI でサイトの地図を作り、評価し、直ったかを確かめる流れと結果の読み方
+  version: 1.0.0
+---

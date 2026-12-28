@@ -2,7 +2,7 @@
 
 人間が自然言語で書いたテストストーリーを、AIがブラウザを操作しながら実行し、再実行可能なPlaywrightテストコード（`.spec.ts`）として生成するツール。[docs/roadmap/](docs/roadmap/)のStep1〜8（縦の一本通し〜最低限の安全策）まで実装済み。
 
-Playwright の研究用クローンから移設した実験アプリ。ブラウザ操作は `playwright-cli`（使い方は `using-playwright-cli` スキル）、検証用のテストサイトはアンブレラの `tools/browser/test-sites/`。
+Playwright の研究用クローンから移設した実験アプリ。この場所で動かすもので、別の環境に入れて使う形にはしていない。ブラウザ操作は `playwright-cli`（使い方は `using-playwright-cli` スキル）、検証用のテストサイトはアンブレラの `tools/browser/test-sites/`。
 
 ## ドキュメント
 

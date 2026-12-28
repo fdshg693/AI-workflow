@@ -2,7 +2,7 @@
 
 単なる CLI 利用を超えた、手元で組み替えて使うカスタマイズ可能なワークフローの置き場。AI コーディングツールの CLI ラッパー、Docker での隔離実行、トリガーで起動する自動実行などを置く。
 
-`tools/` の配布 CLI と違い、ここに置くものは既定では `registry/repo-tools.yaml` に登録せず、付属スキルも持たない。例外は、他のリポジトリから使うインストール型の CLI（現在は `agentflow-workflows` だけ）。これは登録し、使い方スキルを [`_plugin/workflow-tools`](_plugin/workflow-tools/README.md) に置く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
+`tools/` の配布 CLI と違い、ここには、この場所で動かすものと、別の環境に入れて使うものの両方を置く。別の環境で使うもの（現在は `agentflow-workflows` と `site-review`）は、`registry/repo-tools.yaml` への登録、clone の外に置ける設定、使い方スキル（[`_plugin/workflow-tools`](_plugin/workflow-tools/README.md)）の 3 つを揃える。揃わないものは、この場所で動かすものとして、その README に書く。基準の全文はアンブレラの `maintenance/docs/repo-layout.md` の「置き場所の判定基準」。
 
 ## 規約
 
@@ -49,3 +49,5 @@ flowchart LR
 ### サイトの評価
 
 - [site-review](site-review/README.md) — サイトを巡回して、画面つきの地図を 1 枚の HTML にする（`map`。課金なし）。続けて、移動の直感性とデザインを AI で評価してレポートにする（`run`。課金あり）。繰り返し使うと指摘が台帳に溜まり、前回との差が出る。ログインが要るサイトにも対応する
+  - 他のリポジトリで使う: `skill-tools tools install site-review` のあと、任意のフォルダで `site-review map <URL>`。手順は [「別のリポジトリで使う」](site-review/README.md#別のリポジトリで使う)
+  - 使い方スキル: [`site-review-cli`](_plugin/workflow-tools/skills/site-review-cli/SKILL.md)（`skill-tools skills install site-review-cli`）

@@ -3,7 +3,7 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   01-site-review-install: done
-  02-site-review-skill: todo
+  02-site-review-skill: done
   03-automation: todo
   04-issue-to-pr-install: todo
   05-issue-to-pr-skill: todo

@@ -61,6 +61,9 @@ class Record:
     guidance: str = ""
     """止まったステップについての、利用者の指示。"""
 
+    note: str = ""
+    """起動者が `--note` で添えた補足。全部の役の指示文と、承認の依頼に載せる。"""
+
     plan_report: dict[str, str] = field(default_factory=dict)
     """プランを書いた役の報告（決定事項・依頼との差・残るリスク）。承認の依頼に載せる。"""
 

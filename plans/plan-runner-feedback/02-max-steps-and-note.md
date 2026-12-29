@@ -61,9 +61,14 @@ type: Plan Step
 
 - [x] `agentflow`: 正常に止めるフックと停止理由、テスト、`AGENTS.md`・`run-records.md`
 - [x] `plan_runner`: `--max-steps`、テスト、文書
-- [ ] `plan_runner`: `--note`、テスト、文書
+- [x] `plan_runner`: `--note`、テスト、文書
 
 ## 進め方
 
 - **実行主体**: メインエージェント。
-- 検証（アンブレラのルートから。2 つは並行に流してよい）: `uv run --directory workflow/agentflow pytest` と、Step 1 と同じコマンド。共通層を変えるので、最後に `auto_refactor` を含む `agentflow-workflows` の全テストも 1 回流す。
+- 検証（アンブレラのルートから。2 つは並行に流してよい）: `uv run --directory workflow/agentflow pytest src` と、Step 1 と同じコマンド。共通層を変えるので、最後に `auto_refactor` を含む `agentflow-workflows` の全テストも 1 回流す。
+
+## 実行中に判明した変更
+
+- 止めるフックの名前は `LoopHooks.planned_stop`。
+- `agentflow` の検証は `src` を指定する。省くと、手元の `logs/`（gitignore 済み）に残った Codex のプラグインのテストまで集めて失敗する。

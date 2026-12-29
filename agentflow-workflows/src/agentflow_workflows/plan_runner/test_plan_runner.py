@@ -469,6 +469,39 @@ def test_max_steps_keeps_the_exit_code_of_an_unanswered_approval(launch, workdir
     assert launch([], request="", plan=PLAN, max_steps=1) == (3, [])
 
 
+# --- --note ---
+
+
+def test_note_reaches_every_role_and_approval_and_survives_restarts(
+    launch, workdir, record, capsys
+):
+    _handwritten(workdir, plan_text("planning-breakdown"))
+    options = {"request": "", "plan": PLAN}
+    _, requests = launch(WRITTEN, note=" main へは入れない ", **options)
+    out = capsys.readouterr().out
+    assert "起動した側からの補足（--note）" in out  # 承認の依頼
+
+    # 渡さなければ前のまま。承認も取り直さない
+    _, more = launch(
+        [implemented(), step(findings()), reported(), step(answer(), plan=None)],
+        [APPROVE, APPROVE],
+        **options,
+    )
+    assert len(requests + more) == 7
+    assert all("main へは入れない" in request.prompt for request in requests + more)
+    assert record()["note"] == "main へは入れない"
+
+
+def test_note_can_be_replaced_and_removed_without_a_new_approval(launch, workdir, record):
+    _handwritten(workdir, two_steps(status="ready"))
+    options = {"request": "", "plan": PLAN, "max_iterations": 1}
+    launch([did("in-progress")], [APPROVE], note="古い注意", **options)
+    _, [replaced] = launch([did("done")], note="新しい注意", **options)
+    assert "新しい注意" in replaced.prompt and "古い注意" not in replaced.prompt
+    _, [removed] = launch([did("done", "done")], note="", **options)
+    assert "起動した側からの補足" not in removed.prompt and record()["note"] == ""
+
+
 def test_other_peoples_changes_are_told_apart(launch, workdir):
     (workdir / "theirs.txt").write_text("x", encoding="utf-8")
     ready = plan_text("ready")
@@ -518,6 +551,26 @@ def test_max_steps_must_be_positive(config_file, value, capsys):
         plan_runner.main(["依頼", "--max-steps", value, "--config", str(config_file)])
     assert exc.value.code == 2
     assert "1 以上の整数" in capsys.readouterr().err
+
+
+def test_note_needs_a_plan(config_file, capsys):
+    with pytest.raises(SystemExit) as exc:
+        plan_runner.main(["依頼", "--note", "x", "--config", str(config_file)])
+    assert exc.value.code == 2
+    assert "--plan と一緒に" in capsys.readouterr().err
+
+
+def test_main_passes_the_step_limit_and_the_note(config_file, monkeypatch):
+    seen = {}
+
+    async def run(request, workdir, config, **options):
+        seen.update(options)
+        return 0
+
+    monkeypatch.setattr(plan_runner, "run", run)
+    argv = ["--plan", "plans/foo", "--max-steps", "2", "--note", "", "--config", str(config_file)]
+    assert plan_runner.main(argv) == 0
+    assert (seen["max_steps"], seen["note"]) == (2, "")
 
 
 def test_core_without_full_access_is_refused_at_start(config_file, monkeypatch, capsys):

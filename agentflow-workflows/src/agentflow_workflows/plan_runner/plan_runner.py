@@ -224,7 +224,7 @@ class _Runner:
                 lambda: prompts.delete_context(plan, record),
             ),
         }[stage.kind]
-        return ApprovalRequest(question, context(), answered)
+        return ApprovalRequest(question, prompts.with_note(context(), record), answered)
 
     def call(self, iteration: int, stage: Stage, plan: Plan | None) -> IterationCall:
         record = self.record
@@ -465,10 +465,12 @@ async def run(
     argv: Sequence[str] | None = None,
     log_dir: Path | None = None,
     max_steps: int | None = None,
+    note: str | None = None,
 ) -> int:
     """request（依頼）か plan（続けるプラン）のどちらかを渡す。
 
     max_steps を渡すと、この起動でその数のステップを終えたところで、正常に止まる。
+    note（plan に添える補足）は記録に残り、続きの起動でも効く。None なら前のまま、空文字なら消す。
     承認を取るので、最後まで進めるには options.ask が要る。log_dir は、--log-dir を付けて動かしているときだけ渡す
     （再開の案内に載せる）。
     """
@@ -498,6 +500,10 @@ async def run(
             f"続き: {record.runs[-1]}（使った額の累計 ${record.spent_usd:.2f}）\n記録: {record.file}",
             flush=True,
         )
+    if note is not None:
+        record.note = note.strip()
+    if record.note:
+        print(f"補足（--note）: {record.note}", flush=True)
     record.runs.append(recorder.run_id)
     if not options.verify:
         record.verify_failed = False  # 検証を外して起動し直したら、直ったかを確かめられない
@@ -584,6 +590,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="続けるプラン（フォルダか .md。相対パスは --workdir から）。手で書いたプランも渡せる",
     )
     parser.add_argument(
+        "--note",
+        default=None,
+        metavar="TEXT",
+        help="--plan に添える補足。全部の役と承認の依頼に載せる。続きの起動でも効き、渡し直すと置き換え、空文字で消す",
+    )
+    parser.add_argument(
         "--max-steps",
         type=_step_count,
         default=None,
@@ -602,6 +614,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.request.strip()) == (args.plan is not None):
         parser.error("依頼か --plan のどちらか一方を渡してください")
+    if args.note is not None and args.plan is None:
+        parser.error(
+            "--note は --plan と一緒に使ってください（依頼から始めるなら、依頼の文に書く）"
+        )
     args.ask = True  # 承認を取るので、いつも有効
     check_args(parser, args, config)
     try:
@@ -634,6 +650,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             argv=recorded_argv(WORKFLOW, argv),
             log_dir=paths.log_dir if args.log_dir is not None else None,
             max_steps=args.max_steps,
+            note=args.note,
         )
     )
 

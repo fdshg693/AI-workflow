@@ -59,6 +59,13 @@ _VERIFY = """
 
 {commands}
 """
+_NOTE = """\
+## 起動した側からの補足
+
+プランの本文と食い違えば、この補足を優先する。ただし、承認で利用者が後から答えたこと（削除の了承など）は、補足より優先する。
+
+{note}
+"""
 _READS = """
 ファイルは読むだけで、何も変更しない。
 """
@@ -198,6 +205,8 @@ def prompt(
         parts.append(f"## 元の依頼\n\n{record.request}")
     if record.topic:
         parts.append(f"## 決まった題材\n\n{record.topic}")
+    if record.note:
+        parts.append(_NOTE.format(note=record.note))
     if plan is not None:
         parts.append(f"## プラン\n\n{plan.path}\n\n{plan.format_steps()}")
         if stage.component == "write" and not plan.steps:
@@ -278,6 +287,13 @@ def _diff_section(diff: str) -> str:
 
 
 # --- 承認の依頼 ---
+
+
+def with_note(context: str, record: Record) -> str:
+    """承認の依頼に、起動した側の補足を足す。概要が長くても見落とさないように、先頭に置く。"""
+    if not record.note:
+        return context
+    return f"### 起動した側からの補足（--note）\n\n{record.note}\n\n---\n\n{context}"
 
 
 def plan_approval(plan: Plan, record: Record) -> str:

@@ -291,7 +291,39 @@ def test_missing_steps_are_told_to_the_user_and_the_writer(launch, workdir, stat
     _, requests = launch([step(report())], request="", plan=PLAN, max_iterations=1)
     assert "プランに足りないもの" in requests[0].prompt
     out = capsys.readouterr().out
-    assert "steps がありません" in out and "99-wrap-up: todo" in out
+    assert "steps がありません" in out and "99-wrap-up: todo" in out and "status: ready" in out
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "told"),
+    [
+        ("ready", "todo", ""),
+        ("implementing-started", "in-progress", ""),
+        ("draft", "todo", "プランの修正の役"),
+        ("planning-breakdown", "todo", "作成とレビューの役"),
+    ],
+)
+def test_status_that_costs_an_extra_role_is_told(launch, workdir, status, state, told, capsys):
+    _handwritten(workdir, plan_text(status, state))
+    launch([step(report())] if told else [], request="", plan=PLAN, max_iterations=1)
+    out = capsys.readouterr().out
+    assert ("status が ready ではない" in out) == bool(told) and told in out
+
+
+@pytest.mark.parametrize("status", ["draft", "planning-breakdown"])
+def test_fixing_the_status_before_any_role_finishes_goes_straight_to_approval(
+    launch, workdir, status
+):
+    """案内を見て止め、ready に直して起動し直せば、役を動かさずに承認になる。"""
+
+    def interrupt(request):
+        raise KeyboardInterrupt
+
+    _handwritten(workdir, plan_text(status))
+    with pytest.raises(KeyboardInterrupt):
+        launch([FakeStep(action=interrupt)], request="", plan=PLAN)
+    (workdir / PLAN).write_text(plan_text("ready"), encoding="utf-8")
+    assert launch([], request="", plan=PLAN) == (3, [])
 
 
 def test_progress_written_by_the_reviser_still_needs_approval(launch, workdir):

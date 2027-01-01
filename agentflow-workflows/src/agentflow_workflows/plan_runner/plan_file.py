@@ -23,11 +23,13 @@ SHAPE = f"""\
 概要（単一ファイルならそのファイル）の先頭に要る形:
 ---
 type: Plan
+status: ready
 steps:
   01-first: todo
   99-wrap-up: todo
 ---
-steps は、ステップの名前と状態（{" / ".join(STATES)}）を実行順に並べる。最後は締め（報告と後片付け）のステップで、実装されない。"""
+steps は、ステップの名前と状態（{" / ".join(STATES)}）を実行順に並べる。最後は締め（報告と後片付け）のステップで、実装されない。
+status は、始める前なら ready、途中まで進んでいれば implementing- で始まる値にする。"""
 _NOT_PLANS = {"agents.md", "claude.md", "readme.md"}
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---", re.DOTALL)

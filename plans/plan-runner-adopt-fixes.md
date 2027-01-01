@@ -3,8 +3,8 @@ type: Plan
 status: implementing-in-progress
 steps: # 上から実行順
   uncommitted-plan: done # 未コミットのプランを「ほかの人のもの」と伝えない
-  status-in-shape: todo # 要る形の見本と文書に status を足す
-  wrap-up: todo
+  status-in-shape: done # 要る形の見本と文書に status を足す
+  wrap-up: in-progress
 ---
 
 # plan_runner の手書きプラン引き取りの残り 2 件 実装プラン
@@ -72,4 +72,10 @@ steps: # 上から実行順
 
 ## 報告事項
 
+なし（実行中に気づいたことは、その場で直した）。
+
 ## 完了記録
+
+- **完了範囲**: 未コミットのプランを「ほかの人のもの」と伝えないようにした（0.3.59）。要る形の見本・起動時の案内・文書に `status: ready` を足した（0.3.60）。スキルは 1.4.3。
+- **検証結果**: `agentflow-workflows` の `auto_refactor` 以外の 427 件が成功。実 API での起動は、課金されるので行っていない。
+- **計画との差分**: `planning-*` の `status` を案内どおりに直して起動し直しても、古い記録のせいで作成とレビューが動くと差分レビューで分かり、役が結果を残す前なら `status` を見直すようにした。

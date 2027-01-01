@@ -150,15 +150,29 @@ class _Runner:
         self.record.spent_usd = total
         self.record.save()
 
-    def announce_missing_steps(self) -> None:
-        """steps の無いプランなら、足りない形を起動した側に知らせる（書き足すのは次の役）。"""
+    def announce_missing_shape(self) -> None:
+        """引き取ったプランに足りない形を、起動した側に知らせる（直すのは次の役）。"""
         try:
             plan = self.plan()
         except PlanError:
             return  # 続く prepare が理由を出して止める
-        if plan is not None and not plan.steps:
+        if plan is None:
+            return
+        if not plan.steps:
             print(
                 f"このプランには steps がありません。次の役が書き足し、承認を求めます。\n{plan_file.SHAPE}",
+                flush=True,
+            )
+        elif (
+            self.record.adopted
+            and _untouched(self.record)  # 役が動いた後では、もう防げない
+            and not plan.started
+            and plan.status != "ready"
+        ):
+            doing = "作成とレビュー" if plan.status.startswith("planning-") else "プランの修正"
+            print(
+                f"status が ready ではない（{plan.status or '無し'}）ので、承認の前に{doing}の役を動かします。"
+                "内容が固まっているなら、止めて ready に直すと、その分の費用がかかりません。",
                 flush=True,
             )
 
@@ -439,9 +453,11 @@ def open_record(
     if plan is not None:
         relative = plan_file.locate(workdir, plan).relative_to(workdir).as_posix()
     found = records.find(directory, workdir, request=request, plan=relative)
-    if found is not None:
-        return found
     adopted = plan_file.load(workdir / relative) if relative is not None else None
+    if found is not None:
+        if adopted is not None and not found.done and _untouched(found):
+            found.done = _done_by_status(adopted)  # 起動時の案内を見て、status を直したかもしれない
+        return found
     record = Record(
         file=directory / f"{run_id}.json",
         workdir=str(workdir),
@@ -453,10 +469,19 @@ def open_record(
         known_plans=sorted(plan_file.find_plans(workdir)),
     )
     if adopted is not None:
-        # レビューしたかは記録に無いので、status で決める。承認は、どの状態で引き取っても取る
-        if not adopted.status.startswith("planning-"):
-            record.done = ["draft", "review", "revise"]
+        record.done = _done_by_status(adopted)
     return record
+
+
+def _done_by_status(plan: Plan) -> list[str]:
+    """引き取ったプランの、済んだ段階。レビューしたかは記録に無いので status で決める。承認はどの状態でも取る。"""
+    return [] if plan.status.startswith("planning-") else ["draft", "review", "revise"]
+
+
+def _untouched(record: Record) -> bool:
+    """引き取ってから、まだどの役も結果を残していないか。"""
+    started = record.handoff or record.plan_report or record.findings or record.approved
+    return record.adopted and not started
 
 
 async def run(
@@ -527,7 +552,7 @@ async def run(
         log_dir=log_dir,
         max_steps=max_steps,
     )
-    runner.announce_missing_steps()
+    runner.announce_missing_shape()
     try:
         return await run_loop(
             workdir,

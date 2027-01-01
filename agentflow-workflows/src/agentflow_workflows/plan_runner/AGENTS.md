@@ -48,6 +48,7 @@
 ## 引き取るプランに要る形
 
 - 概要（単一ファイルならそのファイル）の frontmatter に、`type: Plan` と `steps` が要る。`steps` の値は `plan_file.STATES` の 4 つだけ
+- `status` は、始める前なら `ready`。ほかの値なら、承認の前に `revise`（`planning-*` なら `draft` から）が動く。断らずに、最初の起動で知らせる
 - `steps` が無くても断らない。起動時に要る形（`plan_file.SHAPE`）を表示し、次の書く役（`revise`、`planning-*` なら `draft`）に書き足させる。`revise` の後も無ければ、本文が変わっていても停滞と数える
 - `steps` の最後の要素は締め（報告と後片付け）として扱い、`unit` では実装しない。名前が `wrap-up` で終わらないか、そのファイルに「触るファイル」「作業単位」の節があれば、承認の文で知らせる（止めはしない。単一ファイルは名前だけで見る）
 - プランのルールは、プランのフォルダから作業先のルートの手前までにある `AGENTS.md` を近い順に案内する。無ければ `plans/AGENTS.md`。ルート直下のものは、普段の指示として読まれるので載せない
@@ -63,7 +64,7 @@
 
 ## 変更するとき
 
-- プランのルールを指示文に写さない。正本は作業先の `plans/AGENTS.md` から辿れるガイド。`steps` の値だけは例外で、アプリが解釈する契約なので `plan_file.STATES` から作って載せる
+- プランのルールを指示文に写さない。正本は作業先の `plans/AGENTS.md` から辿れるガイド。例外は `steps` の値（`plan_file.STATES`）と、`steps` が無いときの形（`plan_file.SHAPE`）だけ。アプリが解釈する契約なので載せる
 - `plan_file.py` の読み方は、アンブレラの `plans/lint_plans.py` と合わせる。`test_plan_file.py` が見本で比べる（アンブレラの外では飛ばす）
 - 段階を足したら `stage.py` の `COMPONENTS` か `AFTER_APPROVAL`、`answers.py`、`prompts.py`、`_LABELS` に足す
 - `full` の役に、質問と承認に自分で答えるコマンド（`asks answer`・`asks reply`）を渡さない（`DENIED_COMMANDS`）

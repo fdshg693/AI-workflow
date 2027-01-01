@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   uncommitted-plan: done # 未コミットのプランを「ほかの人のもの」と伝えない
   status-in-shape: done # 要る形の見本と文書に status を足す
-  wrap-up: in-progress
+  wrap-up: paused
 ---
 
 # plan_runner の手書きプラン引き取りの残り 2 件 実装プラン

@@ -4,7 +4,7 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-handwritten-plans: done
   02-max-steps-and-note: done
-  03-skill-and-feedback: todo
+  03-skill-and-feedback: in-progress
   99-wrap-up: todo
 ---
 

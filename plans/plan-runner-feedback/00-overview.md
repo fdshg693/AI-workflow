@@ -4,8 +4,8 @@ status: implementing-in-progress
 steps: # 上から実行順
   01-handwritten-plans: done
   02-max-steps-and-note: done
-  03-skill-and-feedback: in-progress
-  99-wrap-up: todo
+  03-skill-and-feedback: done
+  99-wrap-up: paused
 ---
 
 # plan_runner に届いた FB への対応 実装プラン - 概要

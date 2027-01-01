@@ -395,7 +395,7 @@ class SystemPromptTest(unittest.TestCase):
         text = build_system_prompt(Path("/work"), "補足の一行")
         for name in ("Read", "Write", "Edit", "Glob", "Grep", "Bash"):
             self.assertNotIn(name, text)
-        self.assertIn("/work/RESULT.json", text)
+        self.assertIn(str(Path("/work/RESULT.json")), text)
         self.assertIn("補足の一行", text)
         self.assertIn('{"action": "complete"}', text)  # テンプレートの {{ }} が残っていない
         self.assertNotIn("{{", text)

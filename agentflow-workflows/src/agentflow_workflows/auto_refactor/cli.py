@@ -166,6 +166,15 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_platform() -> None:
+    """残ったプロセスの片付け・ファイルロック・venv の場所が POSIX 専用なので、何かを作る前に止める。"""
+    if sys.platform == "win32":
+        raise ConfigError(
+            "auto_refactor は Windows では動きません（ファイルロックと、テストが残したプロセスの片付けが"
+            " POSIX 専用）。macOS か Linux（WSL を含む）で動かしてください"
+        )
+
+
 def _check_dependencies(command: str) -> None:
     """テストの記録を読むのに要る coverage は extra なので、クローンを作る前・課金の前に確かめる。"""
     if command in _NEEDS_COVERAGE and importlib.util.find_spec("coverage") is None:
@@ -449,6 +458,7 @@ def _gate(ws: Workspace, args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        _check_platform()
         _check_dependencies(args.command)
         if args.command == "create":
             return _create(args)

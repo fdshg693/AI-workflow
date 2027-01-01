@@ -3,6 +3,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -176,7 +177,7 @@ def test_git_info(tmp_path):
     info = git_info(tmp_path)
     assert info["head"] is None  # まだコミットが無い
     assert info["branch"] == "dogfood/x"
-    assert info["common_dir"] == str((tmp_path / ".git").resolve())
+    assert Path(info["common_dir"]) == (tmp_path / ".git").resolve()  # git は Windows でも / で返す
 
 
 def test_git_info_reads_non_ascii_branch(tmp_path):

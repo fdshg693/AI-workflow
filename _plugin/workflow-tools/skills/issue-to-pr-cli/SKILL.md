@@ -13,7 +13,7 @@ meta:
   requires_skills: none
   status: experimental
   description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
-  version: 1.1.0
+  version: 1.1.1
 ---
 
 # issue-to-pr CLI の使い方
@@ -92,6 +92,7 @@ issue-to-pr --repository <owner/repo> --issue-number <番号> --checkout <手元
 1 で PR まで進んだリポジトリで行う。`poll` を `timer.yaml` のジョブとして `automation timer run` で 1 回動かすときも、ここの確認を先に済ませる（ジョブの書き方は 3）。先に確かめること:
 
 - `automation --help` が動くか
+- `gh --version` が 2.48 以上か。古いと `poll` が `unknown flag: --slurp` で止まる（Ubuntu 24.04 の標準は 2.45）。定期実行では、`extra_path` に書いたフォルダの `gh` が使われるので、そちらの版も見る
 - `~/.config/automation/github-issue.yaml`（`XDG_CONFIG_HOME` があれば `$XDG_CONFIG_HOME/automation/`）があるか。無ければ README の [ラベルから起動する](https://github.com/fdshg693/AI-workflow/blob/main/issue-to-pr/README.md#ラベルから起動する) を案内して止まる
 - その YAML の中身:
   - `repository` が対象と一致する。1 つの YAML で見張れるのは 1 つのリポジトリで、`state_db_path` もリポジトリごとに分ける

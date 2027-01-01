@@ -19,6 +19,18 @@ import pytest
 from agentflow_workflows.auto_refactor import config, workspace
 
 REPO_ROOT = config.PROJECT_DIR.parents[4]
+
+
+def pytest_collection_modifyitems(items):
+    """auto_refactor は Windows を対象にしない（cli.py の _check_platform）。"""
+    if sys.platform != "win32":
+        return
+    skip = pytest.mark.skip(reason="auto_refactor は Windows では動かない")
+    for item in items:  # ほかのフォルダのテストも渡ってくる
+        if item.path.is_relative_to(Path(__file__).parent):
+            item.add_marker(skip)
+
+
 PACKAGE = "libs/shapes"
 OTHER = "libs/other"  # PACKAGE を読むのに、利用者として登録していないグループ
 

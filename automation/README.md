@@ -192,6 +192,8 @@ journalctl --user -u "$unit.service" -n 50
 
 GitHub ISSUE のラベルを検知し、認可された ISSUE に route のコマンドを 1 回だけ起動する。監視は読み取りだけで、GitHub にはコメントもラベルも書き込まない。設計と設定項目は [AGENTS.md](AGENTS.md#issue-トリガーautomation-issue) を参照する。
 
+`gh` は 2.48 以上が要る（`gh api --slurp` を使う）。古いと `unknown flag: --slurp` で止まる。Ubuntu 24.04 の標準の `gh` は 2.45 なので、新しい `gh` を入れる。別のフォルダに入れたら、スケジューラーからも使えるよう `timer.yaml` の `extra_path` に書く。
+
 設定は `automation init --issue` で作る（見本は [github-issue.example.yaml](config/github-issue.example.yaml)。置き場所は `timer.yaml` と同じ `~/.config/automation/`）。clone の中で使うなら、見本を `config/github-issue.yaml` にコピーしてもよい。1 つの設定は 1 つのリポジトリを監視する。`routes` のラベルごとに起動するコマンドを書き、見本では `tool:claude-code` を [`issue-to-pr`](../issue-to-pr/README.md) へつなぐ。`issue-to-pr` と `--checkout`（対象リポジトリの手元の clone）は、絶対パスに置き換える。`tool:echo` は引数を表示するだけの動作確認用。
 
 ```powershell
@@ -404,7 +406,7 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 
 ## Linux（WSL）での確認項目
 
-状態: 2026-12-15 に Ubuntu 24.04 on WSL2（systemd 255、linger なし）で確認した。確認用のジョブだけを含む YAML を使い、確認後に `systemctl --user list-unit-files 'automation-timer-*'` が 0 件であることを確かめた。
+状態: 2026-12-15 に Ubuntu 24.04 on WSL2（systemd 255、linger なし）で確認した。確認用のジョブだけを含む YAML を使い、確認後に `systemctl --user list-unit-files 'automation-timer-*'` が 0 件であることを確かめた。 8〜10 は 2026-12-29 に Ubuntu 24.04.4（systemd 255、linger あり）で確認した。登録済みのジョブがある YAML に確認用のジョブを足し、確認後に消して同期し、元のジョブの登録だけが残ることを確かめた。
 
 1. `sync --dry-run`・`sync`・`list` で `interval` 1 分のジョブを 3 件登録し、`list-timers` で有効化から 1 分後に初回発火した。`journalctl --user -u <unit>.service` に起動と終了が記録された。— 確認済み
 2. 子コマンドが受け取った引数で、`{trigger: job_name}`（日本語・空白を含む）・`{trigger: started_at}`・二重引用符を含む固定引数がそれぞれ 1 つの値で届いた。— 確認済み
@@ -413,5 +415,8 @@ schtasks /Delete /TN '\AI-Schedule\<残っていたタスク名>' /F   # 残っ�
 5. `command` の引数を同期せずに編集し、次の回から新しい引数で起動した。— 確認済み
 6. `enabled: false` にしたジョブと YAML から外したジョブを同期し、そのジョブの `.service`・`.timer` だけが消えた。`daily` のジョブでは状態ファイル `stamp-<unit>.timer` も消えた。— 確認済み
 7. `wsl --shutdown` で WSL を止めている間に逃した `daily` の回が、起動後に `Persistent=true` で 1 回だけ実行されること。— 未確認（`systemctl --user restart` での追い実行は実装前の調査で確認済み）
+8. `interval` 1 分のジョブで、`.service` に `AUTOMATION_TIMER_SCHEDULED=1` が入り、systemd が起動した回が `automation timer history` と `timer list` の「最後の成功」に「スケジューラー」と出た。`timer run` で手動で起動した回は「手動」と出た。— 確認済み
+9. `/usr/bin` に無い `uv`（mise の shims のフォルダにだけある）を、`command` の先頭に書いたジョブと、子プロセスから呼ぶジョブが、`extra_path` にそのフォルダを書くと systemd からの回で成功した。`extra_path` を消すと、再同期せずに次の回から、前者は「起動エラー」、後者は「失敗」になった。— 確認済み
+10. `automation issue poll` のジョブを systemd から起動し、`issue-to-pr` がテスト用リポジトリに PR を作って ISSUE に返信した。Ubuntu 標準の `gh` 2.45 では ISSUE の認可を調べる所で失敗したので、新しい `gh`（2.108）のフォルダを `extra_path` に書いて通した。— 確認済み
 
 設定項目の詳細は [AGENTS.md](AGENTS.md) を参照。

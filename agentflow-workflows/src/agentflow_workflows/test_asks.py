@@ -171,7 +171,7 @@ def test_answer_reads_long_text(make_run, capsys, monkeypatch, tmp_path, source)
     put(recorder.asks_dir)
     text = "1 行目 \"引用\" 'と' $HOME\n2 行目"
     path = tmp_path / "answer.md"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     if source == "stdin":
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
         path = "-"

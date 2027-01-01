@@ -441,6 +441,48 @@ def test_max_iterations_with_failed_verify_has_no_warning(loop):
     )
 
 
+# --- max_steps（予定の区切り） ---
+
+
+def test_planned_stop_on_the_last_iteration_is_a_normal_end(loop):
+    """上限の回・停滞の上限の回でも、完了ではない正常な終わりになる。"""
+    actual = loop.run(
+        step(),
+        max_iterations=1,
+        max_stagnant=1,
+        commit=True,
+        finished=say("finished", False),
+        planned_stop=say("planned_stop", "1 件を終えました"),
+        made_progress=say("made_progress", False),
+        remaining_message=say("remaining_message", "続きから: x"),
+        verify=(ALWAYS_PASS,),
+    )
+
+    assert actual == ending(
+        "prepare 1\n"
+        "  agent: agent\n"
+        "after_run\n" + PASS + "コミット: <hash> dogfood(test_loop): iter 1 success\n"
+        "finished\n"
+        "planned_stop\n"
+        "\n1 件を終えました。予定どおり止まります。\n"
+        "remaining_message\n"
+        "続きから: x\n",
+        0,
+        "max_steps",
+        files={"01": RAN | VERIFY | COMMIT},
+        calls=1,
+        limits=(1, 1),
+    )
+
+
+def test_planned_stop_is_not_asked_when_all_done(loop):
+    actual = loop.run(
+        step(), step(), finished=iter([False, True]).__next__, planned_stop=say("planned_stop")
+    )
+    assert (actual.code, actual.meta["stop_reason"], actual.calls) == (0, "all_done", 2)
+    assert actual.out.count("planned_stop") == 1
+
+
 # --- max_cost / max_minutes ---
 
 

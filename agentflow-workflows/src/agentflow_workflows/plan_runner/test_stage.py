@@ -1,5 +1,6 @@
 """次の段階の決め方と、プランごとの記録。"""
 
+import json
 from pathlib import Path
 from typing import get_args
 
@@ -140,6 +141,16 @@ def test_record_round_trip_and_lookup(tmp_path):
     first.finished = True
     first.save()
     assert find(request="依頼") is None  # 終わった依頼と同じ文なら、新しく始める
+
+
+def test_record_written_before_a_field_was_added_is_readable(tmp_path):
+    record = make_record()
+    record.file = tmp_path / "1.json"
+    record.save()
+    data = json.loads(record.file.read_text(encoding="utf-8"))
+    del data["note"]
+    record.file.write_text(json.dumps(data), encoding="utf-8")
+    assert records.load(record.file) == record
 
 
 def test_broken_record_is_not_ignored(tmp_path):

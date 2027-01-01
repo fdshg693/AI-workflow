@@ -46,6 +46,7 @@ StopReason = Literal[
     "max_iterations",
     "max_cost",
     "max_minutes",
+    "max_steps",
     "commit_failed",
     "awaiting_approval",
     "cancelled",

@@ -6,7 +6,9 @@
 
 全完了は反復の後（コミットの後・停滞判定の前）に `LoopHooks` の `finished` で判定する。上限の回に完了しても `all_done`・exit 0 で終わり、確かめるだけの反復ディレクトリは作らない。`stop.json` が書かれるのは、起動時点で全完了しているときと、`prepare` が中断を返したとき、[承認](ask.md#承認)の答えが期限までに無かったときだけ。
 
-`max_iterations`・`max_cost`・`max_minutes` と承認待ち（`awaiting_approval`）で止まったときは、使う側が `LoopHooks` の `remaining_message` で渡した文（残りの量や再開の方法）を添えて表示する。
+予定の区切り（`LoopHooks` の `planned_stop`）で止まると、完了ではないが正常な終わりとして `max_steps`・exit 0 になる。完了判定の後・停滞判定の前に見るので、上限の回でも `max_iterations` にならない。`stop.json` は書かない。
+
+`max_iterations`・`max_cost`・`max_minutes`・`max_steps` と承認待ち（`awaiting_approval`）で止まったときは、使う側が `LoopHooks` の `remaining_message` で渡した文（残りの量や再開の方法）を添えて表示する。
 
 使う側が `resume_note` を渡して（前の実行の続きから）起動すると、同じログディレクトリの記録から、ワークフローと workdir の実パスが一致し `stop_reason` が `all_done` 以外の最新の実行を探し、`meta.json` の `resumed_from` に残す（起動時に `続き: <run_id>` と出し、`runs show` の冒頭にも出す）。見つからなければ null。
 
@@ -16,7 +18,7 @@
   - 入力: 目標・argv・workdir・`config.toml` のパスと SHA-256（中身は写さない）・`log_dir`・上限（`limits`。`max_iterations` と `max_stagnant`。`max_total_cost_usd`・`max_total_minutes` は指定したときだけ）・開始時の Git の `head` / `branch` / `common_dir`（workdir が Git 管理下のときだけ）
   - モデル: 使ったコンポーネントのエイリアスとコア。`configured_models` は設定から決まるコンポーネントごとのエイリアス（使う側が渡したときだけ。無ければ null）
   - 続き: `resumed_from`（続きにあたる前の `run_id`。無ければ null）
-  - 結果: 開始/終了時刻・`exit_code`・`error`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `max_cost` / `max_minutes` / `commit_failed` / `awaiting_approval` / `cancelled` / `error`）・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null）。`max_cost`・`max_minutes`（実行全体の費用・時間の上限）は反復を始める前に止めるので、その回のディレクトリは無い（`--wait` のやり直しを見送って止まったときだけは、失敗した回のディレクトリがある）。`max_cost` の判定では額が分からない回を 1 回の上限で数えるので、画面に出る「使った額」は合計と違うことがある
+  - 結果: 開始/終了時刻・`exit_code`・`error`・`stop_reason`（`all_done` / `prepare_stopped` / `agent_failed` / `stagnant` / `max_iterations` / `max_cost` / `max_minutes` / `max_steps` / `commit_failed` / `awaiting_approval` / `cancelled` / `error`）・合計（反復数・`cost_usd`・トークン。`cost_usd` が null のコアが混じると合計も null）。`max_cost`・`max_minutes`（実行全体の費用・時間の上限）は反復を始める前に止めるので、その回のディレクトリは無い（`--wait` のやり直しを見送って止まったときだけは、失敗した回のディレクトリがある）。`max_cost` の判定では額が分からない回を 1 回の上限で数えるので、画面に出る「使った額」は合計と違うことがある
   - 待機: `waiting`（`{"reason", "until"}`。`--wait` でやり直しを待っている間だけある。`until` は再開の予定時刻）。待っている間に強制終了すると残るので、`until` を過ぎていれば待っているとみなさない
 - `events.jsonl` — エージェントの進捗イベント。1 行に `ts` / `iteration` / `kind` / `text`。`kind` が `tool` の行には、入力があれば `input`（何に対して呼んだかの 1 行の要約。長い値を縮めて 200 文字まで。古い記録には無い）
   - `kind` が `tool_result` の行はツールの結果。`text` にツール名、`output` に結果（1 行にし、中ほどを省いて 500 文字まで。空なら空文字列）、`is_error` に失敗したか。`--show` の値によらず記録する。結果を流さないコアと古い記録には無い

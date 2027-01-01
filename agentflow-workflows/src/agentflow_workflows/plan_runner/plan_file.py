@@ -14,8 +14,22 @@ from pathlib import Path
 
 OVERVIEW = "00-overview.md"
 PLANS_DIR = "plans"
+RULES_FILE = "AGENTS.md"
 STATES = ("todo", "in-progress", "paused", "done")
 UNITS_SECTION = "作業単位"
+FILES_SECTION = "触るファイル"
+WRAP_UP = "wrap-up"
+SHAPE = f"""\
+概要（単一ファイルならそのファイル）の先頭に要る形:
+---
+type: Plan
+status: ready
+steps:
+  01-first: todo
+  99-wrap-up: todo
+---
+steps は、ステップの名前と状態（{" / ".join(STATES)}）を実行順に並べる。最後は締め（報告と後片付け）のステップで、実装されない。
+status は、始める前なら ready、途中まで進んでいれば implementing- で始まる値にする。"""
 _NOT_PLANS = {"agents.md", "claude.md", "readme.md"}
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---", re.DOTALL)
@@ -69,6 +83,9 @@ class Plan:
     units: dict[str, int] = field(default_factory=dict)
     """ステップ → チェックの付いた作業単位の数。"""
 
+    ends_with_wrap_up: bool = True
+    """最後のステップが締めに見えるか。見えなければ、実装されないことを承認のときに知らせる。"""
+
     digest: str = ""
     """本文の要約値。承認した内容から変わったかを見る。"""
 
@@ -80,6 +97,10 @@ class Plan:
     def location(self) -> Path:
         """人に見せる場所（フォルダ方式はフォルダ）。"""
         return self.path.parent if self.is_folder else self.path
+
+    def files(self, workdir: Path) -> Path:
+        """Git の一覧から除くときのパス。workdir の直下に置いた概要では、全部を除かないように、そのファイルだけ。"""
+        return self.path if self.location == workdir.resolve() else self.location
 
     @property
     def last_step(self) -> str:
@@ -119,6 +140,20 @@ def locate(workdir: Path, given: str | Path) -> Path:
     return path
 
 
+def nearby_rules(workdir: Path, plan: Path) -> list[str]:
+    """プランのフォルダから上へたどって見つかる AGENTS.md（近い順。workdir からの相対パス）。
+
+    workdir の直下のものは入れない。プランのルールとは限らず、普段の指示として別に読まれる。
+    """
+    root, found = workdir.resolve(), []
+    for folder in plan.resolve().parents:
+        if folder == root or not folder.is_relative_to(root):
+            break
+        if (folder / RULES_FILE).is_file():
+            found.append((folder / RULES_FILE).relative_to(root).as_posix())
+    return found
+
+
 def load(path: Path) -> Plan:
     """プランを読む。形が合わなければ PlanError。"""
     try:
@@ -128,12 +163,14 @@ def load(path: Path) -> Plan:
     except (OSError, UnicodeDecodeError) as exc:
         raise PlanError(f"プランを読めません: {exc}") from exc
     if head.get("type") != "Plan":
-        raise PlanError(f"プランではありません（frontmatter の type が Plan でない）: {path}")
+        raise PlanError(
+            f"プランではありません（frontmatter の type が Plan でない）: {path}\n{SHAPE}"
+        )
     steps, status = head.get("steps"), head.get("status")
     steps = steps if isinstance(steps, dict) else {}
     unknown = [f"{name}: {state}" for name, state in steps.items() if state not in STATES]
     if unknown:
-        raise PlanError(f"steps の値が不正です（{', '.join(unknown)}）: {path}")
+        raise PlanError(f"steps の値が不正です（{', '.join(unknown)}）: {path}\n{SHAPE}")
     digest = hashlib.sha256()
     for file, text in texts.items():
         digest.update(f"{file.name}\0{text}\0".encode())
@@ -143,8 +180,24 @@ def load(path: Path) -> Plan:
         steps=dict(steps),
         has_thread="thread" in head,
         units={file.stem: checked_units(text) for file, text in texts.items()},
+        ends_with_wrap_up=_ends_with_wrap_up(path, steps, texts),
         digest=digest.hexdigest(),
     )
+
+
+def _ends_with_wrap_up(path: Path, steps: dict[str, str], texts: dict[Path, str]) -> bool:
+    """名前が wrap-up で終わり、そのファイルに実装ステップの節が無いか。
+
+    単一ファイルのプランは名前だけで見る（本体に「触るファイル」が必ずあるため）。
+    """
+    if not steps:
+        return True  # 足りないことは別に知らせる
+    last = list(steps)[-1]
+    if not last.endswith(WRAP_UP):
+        return False
+    text = texts.get(path.parent / f"{last}.md", "") if path.name == OVERVIEW else ""
+    headings = [line[3:].strip() for line in text.split("\n") if line.startswith("## ")]
+    return not any(heading.startswith((FILES_SECTION, UNITS_SECTION)) for heading in headings)
 
 
 def checked_units(text: str) -> int:

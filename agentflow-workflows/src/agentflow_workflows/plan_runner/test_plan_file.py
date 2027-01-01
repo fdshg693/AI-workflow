@@ -11,6 +11,7 @@ from agentflow_workflows.plan_runner.plan_file import (
     find_plans,
     load,
     locate,
+    nearby_rules,
     parse_frontmatter,
 )
 
@@ -80,10 +81,10 @@ def test_digest_follows_the_steps_but_not_line_endings_or_progress(tmp_path):
 def test_unreadable_plans(tmp_path):
     path = tmp_path / "a.md"
     path.write_text("---\ntype: Plan Step\n---\n", encoding="utf-8")
-    with pytest.raises(PlanError, match="type"):
+    with pytest.raises(PlanError, match="type が Plan でない.*\n[^$]*99-wrap-up: todo"):
         load(path)
     path.write_text("---\ntype: Plan\nsteps:\n  a: finished\n---\n", encoding="utf-8")
-    with pytest.raises(PlanError, match="a: finished"):
+    with pytest.raises(PlanError, match="a: finished[^$]*todo / in-progress / paused / done"):
         load(path)
 
 
@@ -93,6 +94,44 @@ def test_find_plans(tmp_path):
     (folder.parent / "memo.md").write_text("メモ", encoding="utf-8")
     (folder.parent / "small.md").write_text("---\ntype: Plan\n---\n", encoding="utf-8")
     assert find_plans(tmp_path) == {"plans/foo/00-overview.md", "plans/small.md"}
+
+
+@pytest.mark.parametrize(
+    ("last", "body", "expected"),
+    [
+        ("99-wrap-up", "## 報告事項\n", True),
+        ("99-wrap-up", None, True),
+        ("02-form", "## 報告事項\n", False),
+        ("99-wrap-up", "## 触るファイル\n", False),
+        ("99-wrap-up", "## 作業単位\n", False),
+    ],
+)
+def test_last_step_that_does_not_look_like_a_wrap_up(tmp_path, last, body, expected):
+    overview = _folder(tmp_path) / "00-overview.md"
+    text = overview.read_text(encoding="utf-8").replace("99-wrap-up", last)
+    overview.write_text(text, encoding="utf-8")
+    if body is not None:
+        (overview.parent / f"{last}.md").write_text(body, encoding="utf-8")
+    assert load(overview).ends_with_wrap_up is expected
+
+
+def test_single_file_plan_is_judged_only_by_the_name(tmp_path):
+    path = tmp_path / "a.md"
+    text = "---\ntype: Plan\nsteps:\n  implement: todo\n  wrap-up: todo\n---\n## 触るファイル\n"
+    path.write_text(text, encoding="utf-8")
+    assert load(path).ends_with_wrap_up
+    path.write_text(text.replace("  wrap-up: todo\n", ""), encoding="utf-8")
+    assert not load(path).ends_with_wrap_up
+
+
+def test_nearby_rules_go_up_to_just_below_the_workdir(tmp_path):
+    overview = _folder(tmp_path) / "00-overview.md"
+    (tmp_path / "AGENTS.md").write_text("全体", encoding="utf-8")
+    assert nearby_rules(tmp_path, overview) == []
+    for folder in ("plans", "plans/foo"):
+        (tmp_path / folder / "AGENTS.md").write_text("ルール", encoding="utf-8")
+    assert nearby_rules(tmp_path, overview) == ["plans/foo/AGENTS.md", "plans/AGENTS.md"]
+    assert nearby_rules(tmp_path, tmp_path / "root.md") == []
 
 
 UMBRELLA_PLANS = Path(__file__).resolve().parents[5] / "plans"

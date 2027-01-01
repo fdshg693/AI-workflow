@@ -34,7 +34,7 @@ class Record:
     """プランのパス（workdir から）。まだ書いていなければ None。"""
 
     preexisting: list[str] = field(default_factory=list)
-    """最初の起動の時点で、作業ツリーに既にあった変更。利用者のものとして触らせない。"""
+    """最初の起動の時点で、作業ツリーに既にあった変更。利用者のものとして触らせない。引き取ったプラン自身は除く。"""
 
     known_plans: list[str] = field(default_factory=list)
     """最初の起動の時点であったプラン。答えが得られなくても、新しくできたプランを見分ける。"""
@@ -60,6 +60,9 @@ class Record:
 
     guidance: str = ""
     """止まったステップについての、利用者の指示。"""
+
+    note: str = ""
+    """起動者が `--note` で添えた補足。全部の役の指示文と、承認の依頼に載せる。"""
 
     plan_report: dict[str, str] = field(default_factory=dict)
     """プランを書いた役の報告（決定事項・依頼との差・残るリスク）。承認の依頼に載せる。"""

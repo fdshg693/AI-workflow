@@ -1,6 +1,7 @@
 """`agentflow-workflows` コマンドと、そこから通したワークフローの動きのテスト。"""
 
 import inspect
+import sys
 import tomllib
 from pathlib import Path
 
@@ -119,6 +120,13 @@ def test_auto_refactor_keeps_its_own_config(capsys):
         cli.main(["auto_refactor", "--help"])
     assert exc.value.code == 0
     assert capsys.readouterr().out.startswith("usage: agentflow-workflows auto_refactor")
+
+
+def test_auto_refactor_refuses_windows(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "win32")
+    code, out, err = run_cli(capsys, "auto_refactor", "--home", str(tmp_path), "list")
+    assert code == 2 and out == ""
+    assert "Windows では動きません" in err and "WSL" in err
 
 
 def test_workflow_help_uses_the_command_name(capsys):

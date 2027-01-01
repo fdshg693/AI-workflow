@@ -294,7 +294,7 @@ def test_external_timeout_cleans_up(stub, request_data, phase):
 
 def test_missing_api_key(stub, request_data, monkeypatch):
     monkeypatch.delenv("CURSOR_API_KEY")
-    with pytest.raises(RuntimeError, match=r"CURSOR_API_KEY.*agentflow/\.env"):
+    with pytest.raises(RuntimeError, match=r"CURSOR_API_KEY.*agentflow[\\/]\.env"):
         asyncio.run(CORE.run(request_data))
     assert stub.bridges == []
 

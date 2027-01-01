@@ -7,6 +7,7 @@
 import asyncio
 import json
 import re
+import shlex
 import sys
 from dataclasses import dataclass, replace
 
@@ -93,7 +94,8 @@ def ending(out, code, stop_reason, *, files, calls, error=None, limits=(5, 2), t
 def mask(text, recorder):
     """実行のたびに変わる 5 つ（パス・実行 ID・Python のパス・秒数・ハッシュ）だけを置き換える。"""
     text = text.replace(str(recorder.run_dir), "<run_dir>").replace(recorder.run_id, "<run_id>")
-    text = text.replace(sys.executable, "<python>")
+    # 検証のコマンドは shlex.join で作る。Windows のパスは \ を含むので、引用符が付く
+    text = text.replace(shlex.quote(sys.executable), "<python>")
     text = re.sub(r"(?<= コマンド、)\d+\.\d(?= 秒）)", "<秒>", text)
     return re.sub(r"(?m)^コミット: [0-9a-f]{8} ", "コミット: <hash> ", text)
 

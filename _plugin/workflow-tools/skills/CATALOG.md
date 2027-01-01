@@ -55,7 +55,7 @@ meta:
   requires_skills: none
   status: experimental
   description: ISSUE 1 件を Docker の中の Claude で PR にし、ラベルからの起動と定期実行へ段階的に広げる
-  version: 1.1.0
+  version: 1.1.1
 ---
 
 - site-review-cli

@@ -96,6 +96,10 @@ class Plan:
         """人に見せる場所（フォルダ方式はフォルダ）。"""
         return self.path.parent if self.is_folder else self.path
 
+    def files(self, workdir: Path) -> Path:
+        """Git の一覧から除くときのパス。workdir の直下に置いた概要では、全部を除かないように、そのファイルだけ。"""
+        return self.path if self.location == workdir.resolve() else self.location
+
     @property
     def last_step(self) -> str:
         return list(self.steps)[-1] if self.steps else ""

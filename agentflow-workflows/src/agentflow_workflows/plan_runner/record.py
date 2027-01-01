@@ -34,7 +34,7 @@ class Record:
     """プランのパス（workdir から）。まだ書いていなければ None。"""
 
     preexisting: list[str] = field(default_factory=list)
-    """最初の起動の時点で、作業ツリーに既にあった変更。利用者のものとして触らせない。"""
+    """最初の起動の時点で、作業ツリーに既にあった変更。利用者のものとして触らせない。引き取ったプラン自身は除く。"""
 
     known_plans: list[str] = field(default_factory=list)
     """最初の起動の時点であったプラン。答えが得られなくても、新しくできたプランを見分ける。"""

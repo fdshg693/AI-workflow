@@ -13,7 +13,7 @@ from agentflow.common.interface import AgentResult
 from agentflow.common.loop import run_loop
 from agentflow.common.test_git_step import git, make_repo
 from agentflow_workflows.command import PACKAGE_ROOT
-from agentflow_workflows.plan_runner import plan_runner
+from agentflow_workflows.plan_runner import git_state, plan_file, plan_runner
 
 PLAN = "plans/foo.md"
 APPROVE, STOP = {"selected": [1]}, {"selected": [3]}
@@ -235,6 +235,46 @@ def test_adopting_a_handwritten_plan_always_needs_approval(
     else:
         assert (code, requests) == (3, [])
         assert "手書き" in capsys.readouterr().out  # 報告が無いので、概要を載せる
+
+
+@pytest.mark.parametrize("where", ["plans/foo.md", "plans/foo/00-overview.md", "00-overview.md"])
+@pytest.mark.parametrize("sub", ["", "app[1]"])
+def test_uncommitted_plan_is_not_told_as_someone_elses(launch, workdir, where, sub):
+    """未コミットで渡したプランは一覧に出さず、ほかの人の変更は（作業フォルダの外のものも）残す。"""
+    target = workdir / sub
+    plan = target / where
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    (workdir / "outside.txt").write_text("他人", encoding="utf-8")
+    (target / "mine.txt").write_text("他人", encoding="utf-8")
+    plan.write_text(plan_text("implementing-started", "in-progress"), encoding="utf-8")
+    git(workdir, "add", "--intent-to-add", "-A")  # フォルダにまとめず、1 つずつ出させる
+    prefix = f"{sub}/" if sub else ""
+    files = git_state.changed_files(target, plan_file.load(plan).files(target))
+    assert sorted(files) == sorted(["outside.txt", f"{prefix}mine.txt"])
+
+
+def test_uncommitted_plan_and_folders_from_before_in_the_prompt(launch, workdir, record):
+    _handwritten(workdir, plan_text("implementing-started", "in-progress"))
+    (workdir / "plans" / "notes.md").write_text("他人", encoding="utf-8")
+
+    def commit_plan(request):
+        git(request.workdir, "add", PLAN)
+        git(request.workdir, "commit", "-q", "-m", "plan")
+
+    first = replace(step(executed()), action=commit_plan)
+    _, requests = launch([first, implemented()], [APPROVE], request="", plan=PLAN, max_iterations=2)
+    assert record()["preexisting"] == ["plans/"]  # Git がまとめて出すので、文で補う
+    assert "進めているプランのファイルは" in requests[0].system_prompt
+    # プランのコミットで個別に出るようになっても、始めた後に増えたとはみなさない
+    assert "始めた後に増えた" not in requests[1].prompt
+
+
+def test_uncommitted_plan_alone_is_left_out_of_the_prompt(launch, workdir, record):
+    _handwritten(workdir, plan_text("implementing-started", "in-progress"))
+    _, requests = launch([step(executed())], [APPROVE], request="", plan=PLAN, max_iterations=1)
+    assert record()["preexisting"] == []
+    assert "未コミットの変更（ほかの人のもの" not in requests[0].prompt
+    assert "始めた後に増えた" not in requests[0].prompt
 
 
 NO_STEPS = "---\ntype: Plan\nstatus: {}\n---\n\n手書き\n"

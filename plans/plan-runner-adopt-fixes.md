@@ -1,8 +1,8 @@
 ---
 type: Plan
-status: ready
+status: implementing-in-progress
 steps: # 上から実行順
-  uncommitted-plan: todo # 未コミットのプランを「ほかの人のもの」と伝えない
+  uncommitted-plan: done # 未コミットのプランを「ほかの人のもの」と伝えない
   status-in-shape: todo # 要る形の見本と文書に status を足す
   wrap-up: todo
 ---

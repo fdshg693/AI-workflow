@@ -230,13 +230,20 @@ class _Runner:
         record = self.record
         assert stage.component is not None
         resolved = self.resolve(stage.component)
-        known = set(record.preexisting)
-        dirty = [name for name in git_state.changed_files(self.workdir) if name not in known]
+        # 未追跡のフォルダは「plans/」のようにまとまって記録されるので、その中の名前も前からあったとみなす
+        folders = tuple(name for name in record.preexisting if name.endswith("/"))
+        dirty = [
+            name
+            for name in git_state.changed_files(
+                self.workdir, plan.files(self.workdir) if plan is not None else None
+            )
+            if name not in record.preexisting and not name.startswith(folders)
+        ]
         diff = ""
         if stage.kind == "review_diff":
             assert plan is not None
             diff = git_state.work_diff(
-                self.workdir, record.start_commit, plan.location, record.umbrella_commits
+                self.workdir, record.start_commit, plan.files(self.workdir), record.umbrella_commits
             )
         target = f"（{stage.step}）" if stage.step else ""
         print(
@@ -434,6 +441,7 @@ def open_record(
     found = records.find(directory, workdir, request=request, plan=relative)
     if found is not None:
         return found
+    adopted = plan_file.load(workdir / relative) if relative is not None else None
     record = Record(
         file=directory / f"{run_id}.json",
         workdir=str(workdir),
@@ -441,12 +449,12 @@ def open_record(
         start_commit=start,
         adopted=relative is not None,
         plan=relative,
-        preexisting=git_state.changed_files(workdir),
+        preexisting=git_state.changed_files(workdir, adopted.files(workdir) if adopted else None),
         known_plans=sorted(plan_file.find_plans(workdir)),
     )
-    if relative is not None:
+    if adopted is not None:
         # レビューしたかは記録に無いので、status で決める。承認は、どの状態で引き取っても取る
-        if not plan_file.load(workdir / relative).status.startswith("planning-"):
+        if not adopted.status.startswith("planning-"):
             record.done = ["draft", "review", "revise"]
     return record
 

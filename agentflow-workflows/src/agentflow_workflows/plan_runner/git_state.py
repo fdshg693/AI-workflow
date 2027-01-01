@@ -28,9 +28,18 @@ def head(workdir: Path) -> str | None:
     return out.strip() if out else None
 
 
-def changed_files(workdir: Path) -> list[str]:
-    """未コミットの変更と未追跡のファイル（リポジトリのルートから）。"""
-    out = git(workdir, "status", "--porcelain=v1", "-z") or ""
+def _without(workdir: Path, plan: Path) -> str:
+    """plan（フォルダかファイル）を除く pathspec。名前の記号は、パターンとして読ませない。"""
+    return f":(exclude,literal){plan.relative_to(workdir).as_posix()}"
+
+
+def changed_files(workdir: Path, plan: Path | None = None) -> list[str]:
+    """未コミットの変更と未追跡のファイル（リポジトリのルートから）。plan（プランのフォルダかファイル）は除く。
+
+    未追跡のフォルダは 1 行にまとまるので、plan の隣にも未追跡のファイルがあると、親フォルダに含まれて出る。
+    """
+    only = ["--", ":/", _without(workdir, plan)] if plan is not None else []
+    out = git(workdir, "status", "--porcelain=v1", "-z", *only) or ""
     files: list[str] = []
     entries = iter(out.split("\0"))
     for entry in entries:
@@ -44,8 +53,7 @@ def changed_files(workdir: Path) -> list[str]:
 
 def work_diff(workdir: Path, start: str, plan: Path, umbrella_commits: Sequence[str]) -> str:
     """start から今までのコミットの差分（plan = プランのフォルダかファイルを除く）と、アンブレラ側のコミットの差分。"""
-    exclude = f":(exclude){plan.relative_to(workdir).as_posix()}"
-    parts = [git(workdir, "diff", start, "HEAD", "--", ".", exclude) or ""]
+    parts = [git(workdir, "diff", start, "HEAD", "--", ".", _without(workdir, plan)) or ""]
     outer = (git(workdir, "rev-parse", "--show-superproject-working-tree") or "").strip()
     for commit in umbrella_commits if outer else ():
         shown = git(Path(outer), "show", "--end-of-options", commit)
